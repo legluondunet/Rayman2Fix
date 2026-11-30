@@ -168,6 +168,16 @@ def install(root: pathlib.Path) -> None:
                       "        h: (y1 - y0) as u32, rgba: rgba_out,\n"
                       "        four_three_loading: loading_art, pipeline: !l.bypass })")
     d = replace_exact(d,
+                      "        let same = g.lfb_size == (img.w, img.h);",
+                      "        let (restored, source_report) = if img.four_three_loading && !g.frame.front {\n"
+                      "            crate::loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline)\n"
+                      "        } else { (None, String::new()) };\n"
+                      "        let upload = restored.as_deref().unwrap_or(&img.rgba);\n"
+                      "        let same = g.lfb_size == (img.w, img.h);")
+    d = replace_exact(d,
+                      "img.rgba.as_ptr().cast());",
+                      "upload.as_ptr().cast());", 2)
+    d = replace_exact(d,
                       "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };",
                       "let filter = if img.four_three_loading || crate::config::get().lfb_linear { LINEAR } else { NEAREST };")
     d = replace_exact(d,
@@ -192,7 +202,7 @@ def install(root: pathlib.Path) -> None:
                       "            if img.four_three_loading && !g.frame.front {\n"
                       "                crate::loading_image_fix::loading_drawn();\n"
                       "                crate::render_probe::loading_drawn(g.frame.ow, g.frame.oh);\n"
-                      "                crate::render_probe::loading_source(&img.rgba, img.w, img.h);\n"
+                      "                crate::render_probe::loading_source(&source_report);\n"
                       "            }")
     d = replace_exact(d,
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };",

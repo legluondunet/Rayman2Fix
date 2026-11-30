@@ -1,4 +1,4 @@
-//! Read-only identification of retail Rayman 2 loading illustrations.
+//! Source-assisted RGB24 recovery for retail Rayman 2 loading illustrations.
 //! No shipped artwork: read the user's local CNT, decode GF888 and compare
 //! compact colour samples against the corrected native LFB upload.
 use std::path::Path;
@@ -10,7 +10,7 @@ const NY: usize = 12;
 const N: usize = NX * NY;
 type Samples = [[u8; 3]; N];
 
-struct Art { name: String, normal: Samples, flipped: Samples }
+struct Art { name: String, normal: Samples, flipped: Samples, rgb: Vec<u8> }
 fn u32_at(b: &[u8], p: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(p..p.checked_add(4)?)?.try_into().ok()?))
 }
@@ -93,7 +93,7 @@ fn decode_cnt(b: &[u8]) -> Option<Vec<Art>> {
         // Only complete four-byte words are XOR encoded.
         for i in 0..(size/4*4) { gf[i] ^= key[i%4]; }
         let rgb = decode_gf(&gf)?;
-        out.push(Art { name, normal:samples(&rgb,W,H,3,false), flipped:samples(&rgb,W,H,3,true) });
+        out.push(Art { name, normal:samples(&rgb,W,H,3,false), flipped:samples(&rgb,W,H,3,true), rgb });
     }
     Some(out)
 }
@@ -118,22 +118,131 @@ fn score(a: &Samples, b: &Samples) -> u32 {
     let keep = N*4/5;
     errors[..keep].iter().sum::<u32>()*100/(3*keep as u32)
 }
-pub fn identify(rgba: &[u8], w: u32, h: u32) -> String {
-    if (w,h) != (1024,768) || rgba.len() != 1024*768*4 { return "status=invalid-frame".into(); }
-    static ARCHIVE: OnceLock<Option<Vec<Art>>> = OnceLock::new();
-    let Some(art) = ARCHIVE.get_or_init(read_archive).as_ref() else { return "status=archive-unavailable-or-unsupported".into(); };
-    let frame = samples(rgba,w as usize,h as usize,4,false);
-    let mut ranks = Vec::with_capacity(art.len()*2);
-    for a in art {
-        ranks.push((score(&frame,&a.normal),a.name.as_str(),"normal"));
-        ranks.push((score(&frame,&a.flipped),a.name.as_str(),"flipped"));
+// The only allowed change is recovery of low colour bits lost in RGB565.
+// Unknown scaling, a blank frame, uncertain image identity, a chroma/blend
+// path or native overlay pixels must fall back to the original upload.
+const FW: usize = 1024;
+const FH: usize = 768;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum Scale { NearestOrigin, NearestCenter, LinearOrigin, LinearCenter }
+const SCALES: [Scale;4] = [Scale::NearestOrigin,Scale::NearestCenter,Scale::LinearOrigin,Scale::LinearCenter];
+fn axis(p: usize, src: usize, dst: usize, mode: Scale) -> (usize,usize,u32) {
+    let v = match mode {
+        Scale::NearestOrigin => (p*src/dst)*256,
+        Scale::NearestCenter => ((2*p+1)*src/(2*dst))*256,
+        Scale::LinearOrigin => p*src*256/dst,
+        Scale::LinearCenter => ((2*p+1)*src*128/dst).saturating_sub(128),
+    }.min((src-1)*256);
+    let lo = v/256;
+    (lo,(lo+1).min(src-1),(v%256) as u32)
+}
+fn source_pixel(rgb:&[u8],x:usize,y:usize,flip:bool,mode:Scale)->[u8;3] {
+    let (x0,x1,fx)=axis(x,W,FW,mode);
+    let (mut y0,mut y1,fy)=axis(y,H,FH,mode);
+    if flip { y0=H-1-y0; y1=H-1-y1; }
+    let mut out=[0;3];
+    for c in 0..3 {
+        let v=|xx,yy| u32::from(rgb[(yy*W+xx)*3+c]);
+        let top=v(x0,y0)*(256-fx)+v(x1,y0)*fx;
+        let bot=v(x0,y1)*(256-fx)+v(x1,y1)*fx;
+        out[c]=((top*(256-fy)+bot*fy+32768)/65536) as u8;
     }
-    ranks.sort_unstable_by_key(|v| v.0);
-    let best = ranks[0];
-    let next = ranks.get(1).map(|r|r.0).unwrap_or(u32::MAX);
-    // Diagnostic only: a provisional match requires low error and a margin.
-    let status = if best.0 <= 1200 && next.saturating_sub(best.0) >= 400 { "candidate" } else { "ambiguous" };
-    format!("status={} name={} orientation={} score_x100={} runner_x100={} archive_images={}",status,best.1,best.2,best.0,next,art.len())
+    out
+}
+fn same565(a:&[u8],b:&[u8])->bool {
+    a[0]>>3==b[0]>>3 && a[1]>>2==b[1]>>2 && a[2]>>3==b[2]>>3
+}
+fn informative(a:&[u8],b:&[u8])->bool {
+    a[..3].iter().chain(b[..3].iter()).any(|&v|v>24)
+}
+fn agreement(frame:&[u8],rgb:&[u8],flip:bool,mode:Scale)->(u32,u32) {
+    let (mut seen,mut hits)=(0u32,0u32);
+    for gy in 0..36 {
+        for gx in 0..48 {
+            let x=(2*gx+1)*FW/96;
+            let y=(2*gy+1)*FH/72;
+            let p=&frame[(y*FW+x)*4..][..4];
+            let q=source_pixel(rgb,x,y,flip,mode);
+            if p[3]!=255 || !informative(p,&q) {continue;}
+            seen+=1;
+            if same565(p,&q) {hits+=1;}
+        }
+    }
+    // A black frame or a tiny logo is not sufficient proof of identity.
+    (if seen>=64 { hits*1000/seen } else {0},seen)
+}
+struct Scaled { index:usize,flip:bool,mode:Scale,rgb:Vec<u8> }
+thread_local! {
+    static SCALED: std::cell::RefCell<Option<Scaled>> = const { std::cell::RefCell::new(None) };
+}
+fn recover_pixels(frame:&[u8],src:&[u8])->(Option<Vec<u8>>,usize,usize) {
+    if frame.len()/4 != src.len()/3 || frame.len()%4!=0 || src.len()%3!=0 {
+        return (None,0,0);
+    }
+    let mut out=frame.to_vec();
+    let (mut matched,mut changed)=(0,0);
+    for ((p,q),dst) in frame.chunks_exact(4).zip(src.chunks_exact(3)).zip(out.chunks_exact_mut(4)) {
+        if p[3]!=255 || !same565(p,q) {continue;}
+        matched+=1;
+        if p[..3]!=q[..3] { dst[..3].copy_from_slice(q); changed+=1; }
+    }
+    // Unmatched pixels, including native progress-bar pixels, remain exact.
+    // Refuse the entire result if the reconstruction disagrees broadly.
+    if matched*100 < (frame.len()/4)*85 || changed==0 {return (None,matched,0);}
+    (Some(out),matched,changed)
+}
+pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
+    if (w,h)!=(FW as u32,FH as u32) || rgba.len()!=FW*FH*4 {
+        return (None,"status=invalid-frame".into());
+    }
+    static ARCHIVE: OnceLock<Option<Vec<Art>>> = OnceLock::new();
+    let Some(art)=ARCHIVE.get_or_init(read_archive).as_ref() else {
+        return (None,"status=archive-unavailable-or-unsupported".into());
+    };
+    let frame=samples(rgba,FW,FH,4,false);
+    let mut coarse=Vec::with_capacity(art.len()*2);
+    for (i,a) in art.iter().enumerate() {
+        coarse.push((score(&frame,&a.normal),i,false));
+        coarse.push((score(&frame,&a.flipped),i,true));
+    }
+    coarse.sort_unstable_by_key(|r|r.0);
+    // Keep the coarse classifier for diagnostics, then validate the six
+    // best distinct image/orientation candidates with exact RGB565 samples.
+    // Ambiguous coarse scores alone never authorize changing pixels.
+    let first=coarse[0];
+    let runner=coarse.get(1).map(|r|r.0).unwrap_or(u32::MAX);
+    let mut dense=Vec::new();
+    for &(err,i,flip) in coarse.iter().take(6) {
+        if err>1200 {continue;}
+        let mut best=(0,0,Scale::NearestOrigin);
+        for mode in SCALES {
+            let (rate,seen)=agreement(rgba,&art[i].rgb,flip,mode);
+            if rate>best.0 {best=(rate,seen,mode);}
+        }
+        dense.push((best.0,i,flip,best.2,best.1));
+    }
+    dense.sort_unstable_by_key(|r|std::cmp::Reverse(r.0));
+    let coarse_status=if first.0<=1200 && runner.saturating_sub(first.0)>=400 {"candidate"} else {"ambiguous"};
+    let base=format!("status={} name={} orientation={} score_x100={} runner_x100={} archive_images={}",coarse_status,art[first.1].name,if first.2{"flipped"}else{"normal"},first.0,runner,art.len());
+    let Some(&(rate,i,flip,mode,seen))=dense.first() else {
+        return (None,format!("{base} restore=native reason=no-dense-candidate"));
+    };
+    let second=dense.get(1).map(|r|r.0).unwrap_or(0);
+    let detail=format!("{base} dense_name={} dense_flip={} scaler={:?} exact_permille={} runner_permille={} informative_samples={}",art[i].name,flip,mode,rate,second,seen);
+    if !allow || rate<900 || rate.saturating_sub(second)<100 {
+        return (None,format!("{detail} restore=native reason=guard"));
+    }
+    let (out,matched,changed)=SCALED.with(|cell| {
+        let mut cache=cell.borrow_mut();
+        if !cache.as_ref().is_some_and(|c|c.index==i && c.flip==flip && c.mode==mode) {
+            let mut rgb=Vec::with_capacity(FW*FH*3);
+            for y in 0..FH {for x in 0..FW {rgb.extend(source_pixel(&art[i].rgb,x,y,flip,mode));}}
+            *cache=Some(Scaled{index:i,flip,mode,rgb});
+        }
+        recover_pixels(rgba,&cache.as_ref().unwrap().rgb)
+    });
+    let route=if out.is_some() {"rgb24"} else {"native"};
+    (out,format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}"))
 }
 #[cfg(test)]
 mod tests {
@@ -168,6 +277,40 @@ mod tests {
         let a=decode_cnt(&b).unwrap();assert_eq!(a[0].name,"test.gf");
         assert_eq!(a[0].normal[0],[230,100,12]);
         assert!(decode_cnt(&b[..b.len()-1]).is_none());
+    }
+    #[test] fn exact_recovery_preserves_native_overlay_and_alpha() {
+        let mut frame=vec![0u8;100*4];
+        let mut src=vec![0u8;100*3];
+        for i in 0..100 {
+            frame[i*4..i*4+4].copy_from_slice(&[80,100,160,255]);
+            src[i*3..i*3+3].copy_from_slice(&[85,103,166]);
+        }
+        frame[0..4].copy_from_slice(&[255,0,0,255]); // progress bar
+        frame[4..8].copy_from_slice(&[80,100,160,0]); // unwritten
+        let (out,matched,changed)=recover_pixels(&frame,&src);
+        let out=out.unwrap();
+        assert_eq!((matched,changed),(98,98));
+        assert_eq!(&out[..8],&frame[..8]);
+        assert_eq!(&out[8..12],&[85,103,166,255]);
+        for i in 0..20 {frame[i*4..i*4+4].copy_from_slice(&[255,0,0,255]);}
+        assert!(recover_pixels(&frame,&src).0.is_none());
+    }
+    #[test] fn exact_scaler_and_blank_guard() {
+        let mut rgb=vec![0;W*H*3];
+        for y in 0..H {for x in 0..W {
+            let p=(y*W+x)*3;
+            rgb[p]=(x%256) as u8;rgb[p+1]=(y%256) as u8;rgb[p+2]=128;
+        }}
+        let mut frame=Vec::new();
+        for y in 0..FH {for x in 0..FW {
+            let p=source_pixel(&rgb,x,y,true,Scale::LinearCenter);
+            frame.extend([p[0]&248,p[1]&252,p[2]&248,255]);
+        }}
+        assert_eq!(agreement(&frame,&rgb,true,Scale::LinearCenter).0,1000);
+        assert!(agreement(&frame,&rgb,false,Scale::LinearCenter).0<900);
+        let black=vec![0;W*H*3];
+        let mut blank=vec![0;FW*FH*4];for p in blank.chunks_exact_mut(4){p[3]=255;}
+        assert_eq!(agreement(&blank,&black,false,Scale::NearestOrigin),(0,0));
     }
     #[test] fn trimmed_score_tolerates_bar_but_rejects_wrong_image() {
         let a=[[100,150,200];N];let mut b=a;

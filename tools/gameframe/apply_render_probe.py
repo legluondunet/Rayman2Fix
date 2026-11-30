@@ -163,7 +163,7 @@ pub fn loading_drawn(output_w: u32, output_h: u32) {
     if !active() { return; }
     LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = Some((output_w,output_h)));
 }
-pub fn loading_source(rgba: &[u8], w: u32, h: u32) {
+pub fn loading_source(report: &str) {
     if !active() { return; }
     let sample = LOADING_PRESENTATION.with(|p| {
         let mut p = p.borrow_mut();
@@ -171,7 +171,7 @@ pub fn loading_source(rgba: &[u8], w: u32, h: u32) {
         p.source_frames = p.source_frames.saturating_add(1);
         matches!(p.source_frames,1|8|24)
     });
-    if sample { line(&format!("LOADING-SOURCE: {}",crate::loading_art_source::identify(rgba,w,h))); }
+    if sample { line(&format!("LOADING-SOURCE: {report}")); }
 }
 pub fn loading_cancelled() {
     if !active() { return; }
