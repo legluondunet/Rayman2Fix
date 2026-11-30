@@ -277,6 +277,57 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
     let route=if out.is_some() {"rgb24"} else {"native"};
     (out,format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}"))
 }
+// Diagnostic-only calibration. Eight small, disjoint, high-information
+// patches preserve every subpixel phase of the 5:8 scale. Only the probe
+// calls this, and only on the first observation of each candidate name.
+pub fn calibration_patches(rgba:&[u8],w:u32,h:u32)->Vec<String> {
+    if (w,h)!=(FW as u32,FH as u32) || rgba.len()!=FW*FH*4 {return Vec::new();}
+    let mut ranked=Vec::new();
+    for gy in 0..12 {for gx in 0..16 {
+        let x=gx*64+25;let y=gy*64+25;
+        let mut lo=[255u8;3];let mut hi=[0u8;3];let mut opaque=true;
+        for dy in 0..8 {for dx in 0..8 {
+            let p=&rgba[((y+dy)*FW+x+dx)*4..][..4];
+            opaque &= p[3]==255;
+            for c in 0..3 {lo[c]=lo[c].min(p[c]);hi[c]=hi[c].max(p[c]);}
+        }}
+        let range=(0..3).map(|c|u32::from(hi[c]-lo[c])).sum::<u32>();
+        if opaque && range>12 {ranked.push((range,x,y));}
+    }}
+    ranked.sort_unstable_by_key(|r|std::cmp::Reverse(r.0));
+    // Four highly textured and four moderately textured patches.
+    let mut chosen:Vec<_>=ranked.iter().take(4).copied().collect();
+    let middle=ranked.len()/2;
+    chosen.extend(ranked.iter().skip(middle.max(4)).take(4).copied());
+    chosen.into_iter().map(|(_,x,y)| {
+        use std::fmt::Write;
+        let mut hex=String::with_capacity(256);
+        for dy in 0..8 {for dx in 0..8 {
+            let p=&rgba[((y+dy)*FW+x+dx)*4..][..4];
+            let word=(u16::from(p[0]>>3)<<11)|(u16::from(p[1]>>2)<<5)|u16::from(p[2]>>3);
+            let _=write!(hex,"{word:04x}");
+        }}
+        format!("x={x} y={y} w=8 h=8 words565={hex}")
+    }).collect()
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Delta {pub x0:usize,pub y0:usize,pub x1:usize,pub y1:usize,pub pixels:usize}
+pub fn frame_delta(a:&[u8],b:&[u8],w:usize,h:usize)->Option<Delta> {
+    if w==0 || h==0 || w.checked_mul(h)?.checked_mul(4)?!=a.len() || a.len()!=b.len(){return None;}
+    let mut d=Delta{x0:w,y0:h,x1:0,y1:0,pixels:0};
+    for (i,(p,q)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+        if p==q {continue;}
+        let (x,y)=(i%w,i/w);
+        d.x0=d.x0.min(x);d.y0=d.y0.min(y);
+        d.x1=d.x1.max(x+1);d.y1=d.y1.max(y+1);d.pixels+=1;
+    }
+    (d.pixels>0).then_some(d)
+}
+impl Delta {
+    pub fn union(self,other:Self)->Self {
+        Self{x0:self.x0.min(other.x0),y0:self.y0.min(other.y0),x1:self.x1.max(other.x1),y1:self.y1.max(other.y1),pixels:self.pixels.saturating_add(other.pixels)}
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +378,24 @@ mod tests {
         assert_eq!(&out[8..12],&[85,103,166,255]);
         for i in 0..20 {frame[i*4..i*4+4].copy_from_slice(&[255,0,0,255]);}
         assert!(recover_pixels(&frame,&src,Quant::Shift).0.is_none());
+    }
+    #[test] fn native_delta_exclusive_bounds_and_union() {
+        let a=vec![0;8*6*4];let mut b=a.clone();
+        b[(2*8+3)*4]=1;b[(4*8+6)*4+2]=7;
+        let d=frame_delta(&a,&b,8,6).unwrap();
+        assert_eq!(d,Delta{x0:3,y0:2,x1:7,y1:5,pixels:2});
+        assert_eq!(frame_delta(&a,&a,8,6),None);
+        assert_eq!(frame_delta(&a,&b,0,6),None);
+        assert_eq!(d.union(Delta{x0:1,y0:3,x1:2,y1:6,pixels:1}),Delta{x0:1,y0:2,x1:7,y1:6,pixels:3});
+    }
+    #[test] fn calibration_is_bounded_and_ignores_blank_frames() {
+        let mut rgba=vec![0;FW*FH*4];
+        for p in rgba.chunks_exact_mut(4){p[3]=255;}
+        assert!(calibration_patches(&rgba,FW as u32,FH as u32).is_empty());
+        for (i,p) in rgba.chunks_exact_mut(4).enumerate(){p[0]=(i%256) as u8;p[1]=((i/FW)%256) as u8;}
+        let patches=calibration_patches(&rgba,FW as u32,FH as u32);
+        assert!(!patches.is_empty() && patches.len()<=8);
+        for p in patches {assert_eq!(p.split("words565=").nth(1).unwrap().len(),256);}
     }
     #[test] fn alternate_quantization_models() {
         assert_eq!(quantize(128,0,Quant::NormalizedFloor),15);

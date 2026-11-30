@@ -53,6 +53,7 @@ class LoadingImageFixTests(unittest.TestCase):
             self.assertIn("img.four_three_loading || crate::config::get().lfb_linear",renderer)
             self.assertIn("img.four_three_loading && !g.frame.front",renderer)
             self.assertIn("render_probe::loading_drawn(g.frame.ow, g.frame.oh)",renderer)
+            self.assertIn("render_probe::loading_source(&source_report, &img.rgba, img.w, img.h)",renderer)
             self.assertIn("render_probe::loading_presented()",renderer)
             self.assertNotIn("thread::sleep",renderer)
             self.assertIn("loading_image_fix::before_present();",renderer)

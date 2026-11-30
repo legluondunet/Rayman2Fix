@@ -154,6 +154,12 @@ struct LoadingPresentation {
     episode: Option<(Instant,u32)>,
     reports: u32,
     source_frames: u32,
+    calibration_names: Vec<String>,
+    previous_name: String,
+    previous_frame: Vec<u8>,
+    delta: Option<crate::loading_art_source::Delta>,
+    delta_pairs: u32,
+    compared_pairs: u32,
 }
 thread_local! {
     static LOADING_PRESENTATION: std::cell::RefCell<LoadingPresentation> =
@@ -163,15 +169,47 @@ pub fn loading_drawn(output_w: u32, output_h: u32) {
     if !active() { return; }
     LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = Some((output_w,output_h)));
 }
-pub fn loading_source(report: &str) {
+fn flush_loading_delta(p:&mut LoadingPresentation) {
+    if !p.previous_name.is_empty() && p.compared_pairs>0 {
+        if let Some(d)=p.delta {
+            line(&format!("LOADING-DELTA: name={} compared_pairs={} changed_pairs={} bounds={}..{},{}..{} accumulated_changed_pixels={} coordinates=upload-top-left exclusive_end=1",p.previous_name,p.compared_pairs,p.delta_pairs,d.x0,d.x1,d.y0,d.y1,d.pixels));
+        } else {
+            line(&format!("LOADING-DELTA: name={} compared_pairs={} changed_pairs=0 bounds=none",p.previous_name,p.compared_pairs));
+        }
+    }
+    p.previous_name.clear();p.previous_frame.clear();p.delta=None;p.delta_pairs=0;p.compared_pairs=0;
+}
+pub fn loading_source(report: &str,rgba:&[u8],w:u32,h:u32) {
     if !active() { return; }
-    let sample = LOADING_PRESENTATION.with(|p| {
+    LOADING_PRESENTATION.with(|p| {
         let mut p = p.borrow_mut();
-        if p.reports >= 32 { return false; }
+        if p.reports >= 32 { return; }
         p.source_frames = p.source_frames.saturating_add(1);
-        matches!(p.source_frames,1|8|24)
+        if matches!(p.source_frames,1|8|24) {line(&format!("LOADING-SOURCE: {report}"));}
+        if (w,h)!=(1024,768) || rgba.len()!=1024*768*4 {return;}
+        let Some(name)=report.split_whitespace().find_map(|s|s.strip_prefix("dense_name=")) else {
+            flush_loading_delta(&mut p);return;
+        };
+        if p.previous_name!=name {
+            flush_loading_delta(&mut p);
+            p.previous_name=name.to_owned();
+        } else if p.previous_frame.len()==rgba.len() {
+            p.compared_pairs+=1;
+            if let Some(d)=crate::loading_art_source::frame_delta(&p.previous_frame,rgba,w as usize,h as usize) {
+                p.delta_pairs+=1;
+                p.delta=Some(p.delta.map_or(d,|old|old.union(d)));
+            }
+        }
+        p.previous_frame.clear();p.previous_frame.extend_from_slice(rgba);
+        // Keep only small samples in the user-enabled local log, no dumps.
+        if p.calibration_names.len()<8 && !p.calibration_names.iter().any(|n|n==name) {
+            let patches=crate::loading_art_source::calibration_patches(rgba,w,h);
+            if !patches.is_empty() {
+                p.calibration_names.push(name.to_owned());
+                for patch in patches {line(&format!("LOADING-CALIBRATION: name={name} {patch}"));}
+            }
+        }
     });
-    if sample { line(&format!("LOADING-SOURCE: {report}")); }
 }
 pub fn loading_cancelled() {
     if !active() { return; }
@@ -194,12 +232,13 @@ pub fn loading_presented() {
             }
             (None,Some((start,n))) => {
                 p.source_frames = 0;
+                flush_loading_delta(&mut p);
                 if p.reports < 32 {
                     line(&format!("LOADING-PRESENT: stage=end candidate_swaps={} elapsed_ms={} timing=swap-return candidate=1",n,now.duration_since(start).as_millis()));
                     p.reports += 1;
                 }
             }
-            (None,None) => { p.source_frames = 0; }
+            (None,None) => { p.source_frames = 0; flush_loading_delta(&mut p); }
         }
     });
 }

@@ -202,7 +202,7 @@ def install(root: pathlib.Path) -> None:
                       "            if img.four_three_loading && !g.frame.front {\n"
                       "                crate::loading_image_fix::loading_drawn();\n"
                       "                crate::render_probe::loading_drawn(g.frame.ow, g.frame.oh);\n"
-                      "                crate::render_probe::loading_source(&source_report);\n"
+                      "                crate::render_probe::loading_source(&source_report, &img.rgba, img.w, img.h);\n"
                       "            }")
     d = replace_exact(d,
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };",
