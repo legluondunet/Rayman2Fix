@@ -4,6 +4,7 @@
 #include "rayman2fix/controller_info_layout.hpp"
 #include "rayman2fix/controller_info_composite.hpp"
 #include "rayman2fix/controller_info_activity.hpp"
+#include "rayman2fix/controller_info_hd.hpp"
 #include <vector>
 #include "rayman2fix/black_frame_filter.hpp"
 #include "rayman2fix/gamepad_menu_bridge.hpp"
@@ -21,6 +22,20 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        const auto empty=pad_hd_pixel({},pad_hd_coverage(0,0),0);
+        const auto tint=pad_hd_pixel({},pad_hd_coverage(200,200),0);
+        const auto edge=pad_hd_pixel({},pad_hd_coverage(100,0),0);
+        const auto opaque=pad_hd_pixel({255,0,0,255,255,255},{16,0},0);
+        check(!empty.a && tint.a==140 && edge.a==255 && edge.r==246 &&
+              opaque.r==255 && !opaque.b && opaque.a==255,"HD premultiplied panel alpha and palette");
+        const auto placement=pad_info_placement(.75f);
+        const auto lights=pad_hd_lights(placement,PadLabelFamily::xbox,{(1u<<LightEast)|(1u<<LightLS)});
+        check(lights.count==2 && lights.rects[0].x0<lights.rects[0].x1 &&
+              lights.rects[0].x0>placement.x && lights.rects[0].y0>kPadInfoY,
+              "HD dynamic light rectangles stay inside the centered panel");
+        check(pad_hd_lights(placement,PadLabelFamily::xbox,{}).count==0,"no stale lights");
+    }
     {
         TargetedPadTrace trace;
         PadTransitionGate input;

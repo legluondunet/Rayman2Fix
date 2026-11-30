@@ -60,6 +60,18 @@ int main(){
                 scene[0]==0xffffu && scene[45u*kPadInfoWidth+20u]!=0xffffu;
         }
     }
+    if(ok){
+        std::vector<std::uint8_t> hd;
+        ok=prepare_controller_info_hd_overlay(make_pad_info_view(PadInfoLocale::fr,true,PadLabelFamily::xbox),hd);
+        if(ok){
+            const auto at=[&](unsigned x,unsigned y,unsigned c){return hd[(std::size_t(y)*kPadHdWidth+x)*4+c];};
+            ok=hd.size()==kPadHdBytes && at(0,0,3)==0 &&
+                at(200,40,3)==140 && at(920,370,3)==255 &&
+                at(920,370,0)>at(920,370,2);
+            for(std::size_t i=0;ok&&i<hd.size();i+=4)
+                ok=hd[i]<=hd[i+3]&&hd[i+1]<=hd[i+3]&&hd[i+2]<=hd[i+3];
+        }
+    }
     if(old && old!=HGDI_ERROR)SelectObject(dc,old);
     DeleteObject(bitmap);DeleteDC(dc);
     if(ok)std::cout<<"24 localized controller diagram variants rendered without clipping\n";

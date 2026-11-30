@@ -191,15 +191,15 @@ static bool draw_controller_info(HDC dc,const PadInfoView& view,COLORREF canvas,
 bool draw_controller_info_preview(HDC dc,const PadInfoView& view) noexcept {
     return draw_controller_info(dc,view,bg,true);
 }
-bool prepare_controller_info_overlay(const PadInfoView& view,
-                                     std::vector<PadOverlayPixel>& output) noexcept {
+static bool recover_controller_info(const PadInfoView& view,
+    std::vector<PadOverlayPixel>* output,std::vector<std::uint8_t>* hd) noexcept {
     try {
         HDC dc=CreateCompatibleDC(nullptr);
         if(!dc)return false;
         struct DCGuard {HDC dc;~DCGuard(){DeleteDC(dc);}} guard{dc};
         BITMAPINFO bmi{};
         bmi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-        constexpr int supersample=2;
+        constexpr int supersample=kPadHdScale;
         constexpr int pixel_width=kPadInfoWidth*supersample;
         constexpr int pixel_height=kPadInfoHeight*supersample;
         constexpr std::size_t pixel_count=std::size_t(pixel_width)*pixel_height;
@@ -220,6 +220,17 @@ bool prepare_controller_info_overlay(const PadInfoView& view,
         if(!draw_controller_info(dc,view,RGB(0,0,0),false)||!GdiFlush())return false;
         std::vector<std::uint32_t> black(pixels,pixels+pixel_count);
         if(!draw_controller_info(dc,view,RGB(255,255,255),false)||!GdiFlush())return false;
+        if(hd){
+            std::vector<std::uint8_t> staged(kPadHdBytes);
+            for(unsigned y=0;y<kPadHdHeight;++y)for(unsigned x=0;x<kPadHdWidth;++x){
+                const auto i=std::size_t(y)*kPadHdWidth+x;
+                const auto p=pad_hd_pixel(pad_overlay_from_dib(black[i],pixels[i]),
+                    pad_hd_coverage(x,y),pad_tint_shade(int(y/kPadHdScale)));
+                staged[i*4]=p.r;staged[i*4+1]=p.g;staged[i*4+2]=p.b;staged[i*4+3]=p.a;
+            }
+            hd->swap(staged);return true;
+        }
+        if(!output)return false;
         std::vector<PadOverlayPixel> staged(kPadInfoPixels);
         for(int y=0;y<kPadInfoHeight;++y)for(int x=0;x<kPadInfoWidth;++x){
             unsigned sum[6]{};
@@ -233,9 +244,15 @@ bool prepare_controller_info_overlay(const PadInfoView& view,
             staged[std::size_t(y)*kPadInfoWidth+x]={std::uint8_t(sum[0]),std::uint8_t(sum[1]),std::uint8_t(sum[2]),
                 std::uint8_t(sum[3]),std::uint8_t(sum[4]),std::uint8_t(sum[5])};
         }
-        output.swap(staged);
+        output->swap(staged);
         return true;
     }catch(...){return false;}
+}
+bool prepare_controller_info_overlay(const PadInfoView& view,std::vector<PadOverlayPixel>& output) noexcept {
+    return recover_controller_info(view,&output,nullptr);
+}
+bool prepare_controller_info_hd_overlay(const PadInfoView& view,std::vector<std::uint8_t>& output) noexcept {
+    return recover_controller_info(view,nullptr,&output);
 }
 } // namespace r2fix
 #endif
