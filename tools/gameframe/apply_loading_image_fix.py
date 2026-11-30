@@ -8,7 +8,7 @@ The full-screen 2D image is also expanded from 4:3 to the native wide
 window. Fix ONLY this exact 1024x768 RGB565+ABGR full-screen transfer.
 Use linear reconstruction for the recognized image and record candidate
 presentation intervals. Pace consecutive recognized loading swaps at a
-60 ms minimum interval, preserving native progress steps and global FPS.
+70 ms minimum interval, preserving native progress steps and global FPS.
 """
 from __future__ import annotations
 
@@ -23,9 +23,9 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 // Experimental per-loading-frame cadence, not a game-wide FPS limit.
-// 35 native progress swaps span at least 34 * 60 ms ~= 2.04 seconds.
+// 35 native progress swaps span at least 34 * 70 ms ~= 2.38 seconds.
 // Never wait for the first candidate or any non-loading swap.
-pub const LOADING_PERIOD_MS: u64 = 60;
+pub const LOADING_PERIOD_MS: u64 = 70;
 const PERIOD: Duration = Duration::from_millis(LOADING_PERIOD_MS);
 
 thread_local! {
@@ -91,9 +91,10 @@ mod tests {
     fn cadence_only_waits_between_consecutive_candidates() {
         assert_eq!(wait_duration(true, None), Duration::ZERO);
         assert_eq!(wait_duration(false, Some(Duration::ZERO)), Duration::ZERO);
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(16))), Duration::from_millis(44));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(33))), Duration::from_millis(27));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(60))), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(16))), Duration::from_millis(54));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(33))), Duration::from_millis(37));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(60))), Duration::from_millis(10));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(70))), Duration::ZERO);
         assert_eq!(wait_duration(true, Some(Duration::from_secs(2))), Duration::ZERO);
     }
     #[test]
