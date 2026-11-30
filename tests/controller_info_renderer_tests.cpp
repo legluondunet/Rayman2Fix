@@ -29,6 +29,9 @@ int main(){
             const auto center=GetPixel(dc,460,185);
             const auto face=pad_hardware_layout(family).face[0];
             const auto violet=GetPixel(dc,face.x+9,face.y);
+            const auto dpad=pad_hardware_layout(family).dpad;
+            const auto seat=GetPixel(dc,dpad.x+19,dpad.y+19);
+            if(GetBValue(seat)<=GetRValue(seat)){ok=false;break;}
             if(GetRValue(grip)<=GetBValue(grip) || GetRValue(center)<=GetBValue(center) ||
                GetGValue(center)<=GetBValue(center) || GetBValue(violet)<=GetGValue(violet)){ok=false;break;}
         }
@@ -42,6 +45,8 @@ int main(){
             const auto body=overlay[145u*kPadInfoWidth+460u];
             const auto upper=overlay[150u*kPadInfoWidth+450u],lower=overlay[285u*kPadInfoWidth+460u];
             if(upper.r==lower.r&&upper.g==lower.g&&upper.b==lower.b)ok=false;
+            const auto back_badge=overlay[396u*kPadInfoWidth+835u];
+            if(back_badge.ab==0||back_badge.b<=back_badge.r)ok=false;
             unsigned ornament_pixels=0;
             for(unsigned y=8;y<42;++y)for(unsigned x=10;x<70;++x)
                 ornament_pixels+=overlay[y*kPadInfoWidth+x].ar>0;

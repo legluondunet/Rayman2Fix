@@ -141,8 +141,8 @@ inline void draw(Graphics& g,PadLabelFamily family) {
         spiral(g,x,y,13,rgb(222,169,255,200),1.7f);
     }
     const float x=float(hw.dpad.x),y=float(hw.dpad.y);
-    disk(g,x,y,33,rgb(142,85,21));
-    ring(g,x,y,32,rgb(87,43,15),1.6f);
+    disk(g,x,y,33,rgb(67,30,89));
+    ring(g,x,y,32,rgb(43,15,68),1.6f);
     GraphicsPath cross;
     PointF points[]={{x-10,y-30},{x+10,y-30},{x+10,y-10},{x+30,y-10},
       {x+30,y+10},{x+10,y+10},{x+10,y+30},{x-10,y+30},{x-10,y+10},

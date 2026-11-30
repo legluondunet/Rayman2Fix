@@ -49,6 +49,12 @@ bool text_fit(HDC dc,std::string_view input,PadInfoRect box,int max_px,
     }
     return false; // never silently clip/truncate a language
 }
+HPEN fine_pen(COLORREF color,unsigned width=1) {
+    // Geometric pens retain their logical thickness under HD mapping.
+    LOGBRUSH brush{BS_SOLID,color,0};
+    return ExtCreatePen(PS_GEOMETRIC|PS_SOLID|PS_ENDCAP_ROUND|PS_JOIN_ROUND,
+                        width,&brush,0,nullptr);
+}
 void line(HDC dc,int x1,int y1,int x2,int y2){
     MoveToEx(dc,x1,y1,nullptr);LineTo(dc,x2,y2);
 }
@@ -64,7 +70,7 @@ void solid_circle(HDC dc,int x,int y,int radius,COLORREF color){
 // Static ornaments are rendered in both alpha recovery passes, never per frame.
 void panel_ornaments(HDC dc) {
     auto bezier=[&](const POINT* p,int n,COLORREF color,int width){
-        GdiObject pen{CreatePen(PS_SOLID,width,color)};
+        GdiObject pen{fine_pen(color,unsigned(width))};
         if(pen.handle){Selection selected(dc,pen.handle);PolyBezier(dc,p,n);}
     };
     for(int sy:{1,-1})for(int sx:{1,-1}){
@@ -79,7 +85,7 @@ void panel_ornaments(HDC dc) {
             q[i]={ox+sx*tail[i].x,oy+sy*tail[i].y};
             z[i]={ox+sx*accent[i].x,oy+sy*accent[i].y};
         }
-        bezier(p,10,RGB(129,166,55),2);
+        bezier(p,10,RGB(143,177,73),1);
         bezier(q,4,RGB(128,74,164),1);
         bezier(z,4,RGB(128,74,164),1);
     }
@@ -153,15 +159,32 @@ static bool draw_controller_info(HDC dc,const PadInfoView& view,COLORREF canvas,
             const auto endpoint=pad_callout_end(a);
             const int end=endpoint.x,y=endpoint.y;
             // Small terminal dot and restrained leader, no crossing arrowheads.
-            GdiObject leader{CreatePen(PS_SOLID,1,RGB(246,221,153))};
+            GdiObject leader{fine_pen(RGB(246,221,153))};
             if(!leader.handle)return false;
             Selection lp(dc,leader.handle);
             line(dc,a.anchor.x,a.anchor.y,end,y);
             solid_circle(dc,a.anchor.x,a.anchor.y,2,RGB(255,237,183));
             ok=label(dc,view,a.row,a.box,a.left?DT_RIGHT:DT_LEFT)&&ok;
         }
-        std::string back(view.back);back+=": ";back+=view.back_control;
-        ok=text_fit(dc,back,kPadInfoBack,15,10,muted,false,DT_RIGHT)&&ok;
+        // A localized caption plus the same physical face symbol as the pad.
+        if(view.family==PadLabelFamily::generic){
+            std::string back(view.back);back+=": ";back+=view.back_control;
+            ok=text_fit(dc,back,kPadInfoBack,15,10,muted,false,DT_RIGHT)&&ok;
+        }else{
+            constexpr int x=kPadInfoBack.right-10,y=(kPadInfoBack.top+kPadInfoBack.bottom)/2;
+            const PadInfoRect label_box{kPadInfoBack.left,kPadInfoBack.top,x-15,kPadInfoBack.bottom};
+            ok=text_fit(dc,view.back,label_box,15,10,muted,false,DT_RIGHT)&&ok;
+            solid_circle(dc,x,y,10,RGB(61,23,95));
+            solid_circle(dc,x,y-1,8,RGB(135,64,181));
+            if(view.family==PadLabelFamily::xbox)
+                ok=text_fit(dc,"B",{x-9,y-10,x+10,y+11},14,10,ink,true,DT_CENTER)&&ok;
+            else{
+                GdiObject mark{fine_pen(ink,2)};
+                if(!mark.handle)return false;
+                Selection p(dc,mark.handle),b(dc,GetStockObject(HOLLOW_BRUSH));
+                circle(dc,x,y,5);
+            }
+        }
         return ok;
     }catch(...){return false;}
 }
