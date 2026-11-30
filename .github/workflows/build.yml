@@ -52,6 +52,7 @@ jobs:
           $converted = [regex]::Replace($original, '(?m)^(_[A-Za-z0-9_]+@[0-9]+)=([A-Za-z0-9_]+@[0-9]+)$', '$1=_$2')
           $count = ([regex]::Matches($converted, '(?m)^_[A-Za-z0-9_]+@[0-9]+=_[A-Za-z0-9_]+@[0-9]+$')).Count
           if ($count -ne 156) { throw "Expected 156 Glide exports, got $count" }
+          $converted += "`n_r2fixDrawControllerOverlay@40=_r2fixDrawControllerOverlay@40`n"
           Set-Content -Path $def -Value $converted -Encoding ascii
           python tools/gameframe/apply_fps_limit.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame FPS patch failed' }
@@ -61,6 +62,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame loading image correction failed' }
           python tools/gameframe/apply_intro_logo_hd.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame external logo override patch failed' }
+          python tools/gameframe/apply_controller_hd.py third_party/game-frame
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame controller HD patch failed' }
           $env:RUSTFLAGS = "-C link-arg=/DEF:$def"
           cargo build -p glide --release --target i686-pc-windows-msvc --manifest-path $manifest
           if ($LASTEXITCODE -ne 0) { throw 'GameFrame x86 compilation failed' }

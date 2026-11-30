@@ -5,9 +5,9 @@
 #include "controller_info_atlas.hpp"
 namespace r2fix {
 namespace {
-constexpr COLORREF bg=RGB(15,29,52), blue=RGB(75,149,237),
-                   ink=RGB(255,239,211), muted=RGB(152,226,248),
-                   body=RGB(57,75,100), dark=RGB(19,29,43);
+constexpr COLORREF bg=RGB(22,18,26), gold=RGB(246,211,112),
+                   ink=RGB(255,239,211), muted=RGB(222,181,250),
+                   body=RGB(225,161,28), dark=RGB(65,21,105);
 struct GdiObject {
     HGDIOBJ handle;
     ~GdiObject(){if(handle)DeleteObject(handle);}
@@ -49,6 +49,12 @@ bool text_fit(HDC dc,std::string_view input,PadInfoRect box,int max_px,
     }
     return false; // never silently clip/truncate a language
 }
+HPEN fine_pen(COLORREF color,unsigned width=1) {
+    // Geometric pens retain their logical thickness under HD mapping.
+    LOGBRUSH brush{BS_SOLID,color,0};
+    return ExtCreatePen(PS_GEOMETRIC|PS_SOLID|PS_ENDCAP_ROUND|PS_JOIN_ROUND,
+                        width,&brush,0,nullptr);
+}
 void line(HDC dc,int x1,int y1,int x2,int y2){
     MoveToEx(dc,x1,y1,nullptr);LineTo(dc,x2,y2);
 }
@@ -65,7 +71,7 @@ bool label(HDC dc,const PadInfoView& v,unsigned row,PadInfoRect r,UINT align){
     const auto& item=v.rows[row];
     const auto action=item.action;
     // Subtle offset shadow behind action labels, then the original fitted text.
-    text_fit(dc,action,{r.left,r.top+1,r.right,r.top+26},19,12,RGB(8,24,43),true,align);
+    text_fit(dc,action,{r.left,r.top+1,r.right,r.top+26},19,12,RGB(24,16,24),true,align);
     return text_fit(dc,action,{r.left,r.top,r.right,r.top+25},19,12,ink,true,align) &&
         text_fit(dc,item.control,{r.left,r.top+25,r.right,r.bottom},15,10,muted,false,align);
 }
@@ -80,7 +86,7 @@ bool face(HDC dc,PadLabelFamily family){
         const auto symbol=family==PadLabelFamily::xbox?xbox[i]:
                           family==PadLabelFamily::playstation?ps[i]:generic[i];
         if(family==PadLabelFamily::playstation){
-            GdiObject mark{CreatePen(PS_SOLID,2,ink)};
+            GdiObject mark{CreatePen(PS_SOLID,2,RGB(255,249,224))};
             if(!mark.handle)return false;
             Selection selected(dc,mark.handle), hollow(dc,GetStockObject(HOLLOW_BRUSH));
             if(i==0){line(dc,p.x-5,p.y-5,p.x+6,p.y+6);line(dc,p.x+5,p.y-5,p.x-6,p.y+6);}
@@ -100,7 +106,7 @@ static bool draw_controller_info(HDC dc,const PadInfoView& view,COLORREF canvas,
     struct Restore{HDC dc;int state;~Restore(){RestoreDC(dc,state);}}restore{dc,state};
     try {
         GdiObject background{CreateSolidBrush(canvas)}, shell{CreateSolidBrush(body)},
-                  button{CreateSolidBrush(dark)}, pen{CreatePen(PS_SOLID,1,blue)};
+                  button{CreateSolidBrush(dark)}, pen{CreatePen(PS_SOLID,1,gold)};
         if(!background.handle || !shell.handle || !button.handle || !pen.handle)return false;
         RECT all{0,0,kPadInfoWidth,kPadInfoHeight};
         if(!FillRect(dc,&all,static_cast<HBRUSH>(background.handle)))return false;
@@ -119,30 +125,28 @@ static bool draw_controller_info(HDC dc,const PadInfoView& view,COLORREF canvas,
             const auto endpoint=pad_callout_end(a);
             const int end=endpoint.x,y=endpoint.y;
             // Small terminal dot and restrained leader, no crossing arrowheads.
-            GdiObject leader{CreatePen(PS_SOLID,1,RGB(155,227,249))};
+            GdiObject leader{fine_pen(RGB(246,221,153))};
             if(!leader.handle)return false;
             Selection lp(dc,leader.handle);
             line(dc,a.anchor.x,a.anchor.y,end,y);
-            solid_circle(dc,a.anchor.x,a.anchor.y,2,RGB(200,231,249));
+            solid_circle(dc,a.anchor.x,a.anchor.y,2,RGB(255,237,183));
             ok=label(dc,view,a.row,a.box,a.left?DT_RIGHT:DT_LEFT)&&ok;
         }
-        std::string back(view.back);back+=": ";back+=view.back_control;
-        ok=text_fit(dc,back,kPadInfoBack,15,10,muted,false,DT_RIGHT)&&ok;
         return ok;
     }catch(...){return false;}
 }
 bool draw_controller_info_preview(HDC dc,const PadInfoView& view) noexcept {
     return draw_controller_info(dc,view,bg,true);
 }
-bool prepare_controller_info_overlay(const PadInfoView& view,
-                                     std::vector<PadOverlayPixel>& output) noexcept {
+static bool recover_controller_info(const PadInfoView& view,
+    std::vector<PadOverlayPixel>* output,std::vector<std::uint8_t>* hd) noexcept {
     try {
         HDC dc=CreateCompatibleDC(nullptr);
         if(!dc)return false;
         struct DCGuard {HDC dc;~DCGuard(){DeleteDC(dc);}} guard{dc};
         BITMAPINFO bmi{};
         bmi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-        constexpr int supersample=2;
+        constexpr int supersample=kPadHdScale;
         constexpr int pixel_width=kPadInfoWidth*supersample;
         constexpr int pixel_height=kPadInfoHeight*supersample;
         constexpr std::size_t pixel_count=std::size_t(pixel_width)*pixel_height;
@@ -163,6 +167,17 @@ bool prepare_controller_info_overlay(const PadInfoView& view,
         if(!draw_controller_info(dc,view,RGB(0,0,0),false)||!GdiFlush())return false;
         std::vector<std::uint32_t> black(pixels,pixels+pixel_count);
         if(!draw_controller_info(dc,view,RGB(255,255,255),false)||!GdiFlush())return false;
+        if(hd){
+            std::vector<std::uint8_t> staged(kPadHdBytes);
+            for(unsigned y=0;y<kPadHdHeight;++y)for(unsigned x=0;x<kPadHdWidth;++x){
+                const auto i=std::size_t(y)*kPadHdWidth+x;
+                const auto p=pad_hd_pixel(pad_overlay_from_dib(black[i],pixels[i]),
+                    pad_hd_coverage(x,y),pad_tint_shade(int(y/kPadHdScale)));
+                staged[i*4]=p.r;staged[i*4+1]=p.g;staged[i*4+2]=p.b;staged[i*4+3]=p.a;
+            }
+            hd->swap(staged);return true;
+        }
+        if(!output)return false;
         std::vector<PadOverlayPixel> staged(kPadInfoPixels);
         for(int y=0;y<kPadInfoHeight;++y)for(int x=0;x<kPadInfoWidth;++x){
             unsigned sum[6]{};
@@ -176,9 +191,15 @@ bool prepare_controller_info_overlay(const PadInfoView& view,
             staged[std::size_t(y)*kPadInfoWidth+x]={std::uint8_t(sum[0]),std::uint8_t(sum[1]),std::uint8_t(sum[2]),
                 std::uint8_t(sum[3]),std::uint8_t(sum[4]),std::uint8_t(sum[5])};
         }
-        output.swap(staged);
+        output->swap(staged);
         return true;
     }catch(...){return false;}
+}
+bool prepare_controller_info_overlay(const PadInfoView& view,std::vector<PadOverlayPixel>& output) noexcept {
+    return recover_controller_info(view,&output,nullptr);
+}
+bool prepare_controller_info_hd_overlay(const PadInfoView& view,std::vector<std::uint8_t>& output) noexcept {
+    return recover_controller_info(view,nullptr,&output);
 }
 } // namespace r2fix
 #endif

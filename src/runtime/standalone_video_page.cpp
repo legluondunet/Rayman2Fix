@@ -93,6 +93,10 @@ std::atomic<bool> g_pause_title_restored_logged{false};
 std::atomic<bool> g_pause_title_band_sampled{false};
 GlideRead g_read=nullptr;
 GlideWrite g_write=nullptr;
+// Optional private ABI, not a Glide 2.x API. Legacy LFB remains a fallback.
+using GlideControllerHd=unsigned (WINAPI*)(unsigned,unsigned,unsigned,unsigned,unsigned,
+    unsigned,unsigned,const std::uint8_t*,const PadHdLightRect*,unsigned);
+GlideControllerHd g_controller_hd=nullptr;
 std::array<std::array<char,128>,kVideoInfoRowCount> g_lines{};
 constexpr const char* kRowLabels[kVideoInfoRowCount]{"SORTIE","GPU","PILOTE","RENDU","INTERNE","Rayman2Fix"};
 std::atomic<bool> g_title_preserved_logged{false};
@@ -122,6 +126,8 @@ bool find_glide() noexcept {
         find_export(module,"grLfbReadRegion","_grLfbReadRegion@28"));
     g_write=reinterpret_cast<GlideWrite>(
         find_export(module,"grLfbWriteRegion","_grLfbWriteRegion@32"));
+    g_controller_hd=reinterpret_cast<GlideControllerHd>(
+        find_export(module,"r2fixDrawControllerOverlay","_r2fixDrawControllerOverlay@40"));
     return g_read && g_write;
 }
 std::uint16_t blend_565(std::uint16_t original,
@@ -663,23 +669,82 @@ struct ControllerOverlayCache {
 };
 // Both callers run on the authenticated camera/render thread. No worker,
 // Glide access or game memory writes are needed to prepare the static art.
-ControllerOverlayCache& controller_overlay_cache() {
-    static ControllerOverlayCache cache;
-    return cache;
+struct ControllerHdCache {
+    std::vector<std::uint8_t> rgba;
+    unsigned generation=0;
+    PadInfoLocale locale=PadInfoLocale::en;
+    bool connected=false;
+    bool matches(PadInfoLocale l,bool c) const noexcept {
+        return generation && locale==l && connected==c;
+    }
+    bool prepare(PadInfoLocale l,bool c,PadLabelFamily f,const char* source) noexcept {
+        if(matches(l,c))return true;
+        const auto begin=PadPerfClock::now();
+        if(!prepare_controller_info_hd_overlay(make_pad_info_view(l,c,f),rgba))return false;
+        static unsigned next=0;
+        generation=++next;if(!generation)generation=++next;
+        locale=l;connected=c;
+        if(g_log){
+            char line[200]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-CONTROLLER-PERF: stage=prepare route=gpu-hd source=%s locale=%u family=%u connected=%u elapsed_us=%u",
+                source,unsigned(l),unsigned(f),unsigned(c),pad_perf_us(begin,PadPerfClock::now()));
+            g_log(line);
+        }
+        return true;
+    }
+};
+ControllerHdCache& controller_hd_cache(PadLabelFamily family) {
+    static std::array<ControllerHdCache,3> caches;
+    return caches[family==PadLabelFamily::xbox?1u:family==PadLabelFamily::playstation?2u:0u];
+}
+ControllerOverlayCache& controller_overlay_cache(PadLabelFamily family) {
+    // At most three entries: one per physical layout. Rebuild only a
+    // changed locale/connection state/width, never on a family round-trip.
+    static std::array<ControllerOverlayCache,3> caches;
+    return caches[family==PadLabelFamily::xbox?1u:family==PadLabelFamily::playstation?2u:0u];
 }
 }
 bool warm_controller_info_overlay(PadInfoLocale locale,bool connected,PadLabelFamily family,float hud_scale) noexcept {
     if(!g_configured.load(std::memory_order_acquire))return false;
-    auto& cache=controller_overlay_cache();
+    auto& cache=controller_overlay_cache(family);
     const auto placement=pad_info_placement(hud_scale);
-    return placement.width && cache.prepare(locale,connected,family,"prewarm") && cache.prepare_width(placement.width);
+    if(!placement.width)return false;
+    if(find_glide() && g_controller_hd &&
+       controller_hd_cache(family).prepare(locale,connected,family,"prewarm"))return true;
+    return cache.prepare(locale,connected,family,"prewarm") && cache.prepare_width(placement.width);
 }
 bool draw_controller_info_glide(PadInfoLocale locale,bool connected,PadLabelFamily family,float hud_scale,PadInfoActivity activity) noexcept {
     if(!g_configured.load(std::memory_order_acquire) || !find_glide())return false;
     const auto placement=pad_info_placement(hud_scale);
     if(!placement.width)return false;
     try {
-        auto& cache=controller_overlay_cache();
+        if(g_controller_hd){
+            const auto begin=PadPerfClock::now();
+            auto& hd=controller_hd_cache(family);
+            const bool hit=hd.matches(locale,connected);
+            if(hd.prepare(locale,connected,family,"draw")){
+                const auto lights=pad_hd_lights(placement,family,connected?activity:PadInfoActivity{});
+                const bool queued=g_controller_hd(hd.generation,placement.x,kPadInfoY,placement.width,
+                    kPadInfoHeight,kPadHdWidth,kPadHdHeight,hd.rgba.data(),lights.rects.data(),lights.count)!=0;
+                if(queued){
+                    static unsigned frames=0,reports=0;
+                    ++frames;
+                    if(g_log && reports<32 && (reports<4 || !hit || frames%120u==0)){
+                        ++reports;
+                        char line[220]{};
+                        std::snprintf(line,sizeof(line),
+                            "RUNTIME-CONTROLLER-PERF: stage=draw route=gpu-hd cache_hit=%u read_us=0 composite_us=0 submit_us=%u texture=%ux%u lights=%u ok=1",
+                            unsigned(hit),pad_perf_us(begin,PadPerfClock::now()),kPadHdWidth,kPadHdHeight,lights.count);
+                        g_log(line);
+                    }
+                    return true;
+                }
+            }
+            static bool reported=false;
+            if(!reported&&g_log){reported=true;g_log("RUNTIME-CONTROLLER-HD: submission-refused legacy-lfb-fallback=1");}
+        }
+        auto& cache=controller_overlay_cache(family);
         const auto begin=PadPerfClock::now();
         const bool cache_hit=cache.matches(locale,connected,family) && cache.prepared_width==placement.width;
         if(!cache.prepare(locale,connected,family,"draw") || !cache.prepare_width(placement.width))return false;
@@ -689,6 +754,9 @@ bool draw_controller_info_glide(PadInfoLocale locale,bool connected,PadLabelFami
         if(!g_read(kBackBuffer,placement.x,kPadInfoY,placement.width,kPadInfoHeight,
                    placement.width*2u,scene.data()))return false;
         const auto read_done=PadPerfClock::now();
+        // GameFrame readback is RGB565 even with the game's ABGR
+        // write format. Otherwise the transparent scene swaps R/B.
+        for(auto& pixel:scene)pixel=pad_scene_read_to_write565(pixel);
         if(!composite_prepared_controller(scene.data(),scene.size(),cache.prepared.data(),cache.prepared.size(),placement.width))
             return false;
         if(!apply_pad_info_lights(scene.data(),scene.size(),placement.width,family,connected?activity:PadInfoActivity{}))return false;
