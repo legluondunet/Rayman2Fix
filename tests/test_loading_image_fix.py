@@ -34,6 +34,8 @@ class LoadingImageFixTests(unittest.TestCase):
             base = self.fixtures(tmp)
             install(pathlib.Path(tmp))
             self.assertIn("mod loading_image_fix;",(base/"lib.rs").read_text())
+            self.assertIn("mod loading_art_source;",(base/"lib.rs").read_text())
+            self.assertTrue((base/"loading_art_source.rs").is_file())
             lfb=(base/"api/lfb.rs").read_text()
             self.assertIn("if loading_art",lfb)
             self.assertIn("rgba_argb(l.mode, v, alpha)",lfb)
@@ -72,7 +74,8 @@ class LoadingImageFixTests(unittest.TestCase):
             (root/"loading_image_fix.rs").write_text(MODULE,encoding="utf-8")
             (root/"harness.rs").write_text(
                 "mod consts {pub const COLORFORMAT_ABGR:u32=1;pub const LFB_565:u32=0;}\n"
-                "mod loading_image_fix;\n",encoding="utf-8")
+                "mod loading_image_fix;\nmod loading_art_source;\n",encoding="utf-8")
+            shutil.copyfile(pathlib.Path(__file__).resolve().parents[1]/"tools/gameframe/loading_art_source.rs",root/"loading_art_source.rs")
             binary=root/"loading-tests"
             subprocess.run(["rustc","--edition=2021","--test",str(root/"harness.rs"),"-o",str(binary)],check=True)
             subprocess.run([str(binary)],check=True)

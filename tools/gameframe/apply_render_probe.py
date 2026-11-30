@@ -153,6 +153,7 @@ struct LoadingPresentation {
     drawn: Option<(u32,u32)>,
     episode: Option<(Instant,u32)>,
     reports: u32,
+    source_frames: u32,
 }
 thread_local! {
     static LOADING_PRESENTATION: std::cell::RefCell<LoadingPresentation> =
@@ -161,6 +162,16 @@ thread_local! {
 pub fn loading_drawn(output_w: u32, output_h: u32) {
     if !active() { return; }
     LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = Some((output_w,output_h)));
+}
+pub fn loading_source(rgba: &[u8], w: u32, h: u32) {
+    if !active() { return; }
+    let sample = LOADING_PRESENTATION.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.reports >= 32 { return false; }
+        p.source_frames = p.source_frames.saturating_add(1);
+        matches!(p.source_frames,1|8|24)
+    });
+    if sample { line(&format!("LOADING-SOURCE: {}",crate::loading_art_source::identify(rgba,w,h))); }
 }
 pub fn loading_cancelled() {
     if !active() { return; }
@@ -182,12 +193,13 @@ pub fn loading_presented() {
                 p.episode = Some((start,n.saturating_add(1)));
             }
             (None,Some((start,n))) => {
+                p.source_frames = 0;
                 if p.reports < 32 {
                     line(&format!("LOADING-PRESENT: stage=end candidate_swaps={} elapsed_ms={} timing=swap-return candidate=1",n,now.duration_since(start).as_millis()));
                     p.reports += 1;
                 }
             }
-            (None,None) => {}
+            (None,None) => { p.source_frames = 0; }
         }
     });
 }

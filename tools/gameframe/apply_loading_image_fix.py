@@ -132,12 +132,14 @@ def install(root: pathlib.Path) -> None:
     lfb = base / "api" / "lfb.rs"
     render = base / "render" / "mod.rs"
     module = base / "loading_image_fix.rs"
+    art_module = base / "loading_art_source.rs"
     paths = (lib, cmd, lfb, render)
-    if not all(p.is_file() for p in paths) or module.exists():
+    if not all(p.is_file() for p in paths) or module.exists() or art_module.exists():
         raise SystemExit("Pinned GameFrame files missing or patch already installed")
+    art_source = pathlib.Path(__file__).with_name("loading_art_source.rs").read_text(encoding="utf-8")
     a,b,c,d = (p.read_text(encoding="utf-8") for p in paths)
     a = replace_exact(a, "#[cfg(windows)]\nmod render_probe;",
-                      "#[cfg(windows)]\nmod render_probe;\n#[cfg(windows)]\nmod loading_image_fix;")
+                      "#[cfg(windows)]\nmod render_probe;\n#[cfg(windows)]\nmod loading_image_fix;\n#[cfg(windows)]\nmod loading_art_source;")
     b = replace_exact(b,
                       "    pub rgba: Vec<u8>,\n    /// Through the pixel pipeline",
                       "    pub rgba: Vec<u8>,\n"
@@ -190,6 +192,7 @@ def install(root: pathlib.Path) -> None:
                       "            if img.four_three_loading && !g.frame.front {\n"
                       "                crate::loading_image_fix::loading_drawn();\n"
                       "                crate::render_probe::loading_drawn(g.frame.ow, g.frame.oh);\n"
+                      "                crate::render_probe::loading_source(&img.rgba, img.w, img.h);\n"
                       "            }")
     d = replace_exact(d,
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };",
@@ -211,6 +214,7 @@ def install(root: pathlib.Path) -> None:
     for path,text in zip(paths,(a,b,c,d)):
         path.write_text(text,encoding="utf-8")
     module.write_text(MODULE,encoding="utf-8")
+    art_module.write_text(art_source,encoding="utf-8")
     print("Applied Rayman2Fix RGB565 loading image colors and centered 4:3 canvas")
 
 if __name__ == "__main__":
