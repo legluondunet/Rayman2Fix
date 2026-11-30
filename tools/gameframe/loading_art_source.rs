@@ -124,14 +124,29 @@ fn score(a: &Samples, b: &Samples) -> u32 {
 const FW: usize = 1024;
 const FH: usize = 768;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Scale { NearestOrigin, NearestCenter, LinearOrigin, LinearCenter }
-const SCALES: [Scale;4] = [Scale::NearestOrigin,Scale::NearestCenter,Scale::LinearOrigin,Scale::LinearCenter];
+enum Scale { NearestOrigin, NearestCenter, LinearOrigin, LinearCenter, LinearEndpoints, LinearCenterFloor, LinearOriginFloor }
+const SCALES: [Scale;7] = [Scale::NearestOrigin,Scale::NearestCenter,Scale::LinearOrigin,Scale::LinearCenter,Scale::LinearEndpoints,Scale::LinearCenterFloor,Scale::LinearOriginFloor];
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum Quant { Shift, NormalizedFloor, NormalizedRound, RoundedShift }
+const QUANTS: [Quant;4] = [Quant::Shift,Quant::NormalizedFloor,Quant::NormalizedRound,Quant::RoundedShift];
+fn quantize(v:u8,c:usize,mode:Quant)->u8 {
+    let shift=if c==1 {2} else {3};
+    let max=255u32>>shift;
+    let v=u32::from(v);
+    match mode {
+        Quant::Shift=> (v>>shift) as u8,
+        Quant::NormalizedFloor=> (v*max/255) as u8,
+        Quant::NormalizedRound=> ((v*max+127)/255) as u8,
+        Quant::RoundedShift=> ((v+(1<<(shift-1)))>>shift).min(max) as u8,
+    }
+}
 fn axis(p: usize, src: usize, dst: usize, mode: Scale) -> (usize,usize,u32) {
     let v = match mode {
         Scale::NearestOrigin => (p*src/dst)*256,
         Scale::NearestCenter => ((2*p+1)*src/(2*dst))*256,
-        Scale::LinearOrigin => p*src*256/dst,
-        Scale::LinearCenter => ((2*p+1)*src*128/dst).saturating_sub(128),
+        Scale::LinearOrigin | Scale::LinearOriginFloor => p*src*256/dst,
+        Scale::LinearCenter | Scale::LinearCenterFloor => ((2*p+1)*src*128/dst).saturating_sub(128),
+        Scale::LinearEndpoints => p*(src-1)*256/(dst-1),
     }.min((src-1)*256);
     let lo = v/256;
     (lo,(lo+1).min(src-1),(v%256) as u32)
@@ -145,18 +160,23 @@ fn source_pixel(rgb:&[u8],x:usize,y:usize,flip:bool,mode:Scale)->[u8;3] {
         let v=|xx,yy| u32::from(rgb[(yy*W+xx)*3+c]);
         let top=v(x0,y0)*(256-fx)+v(x1,y0)*fx;
         let bot=v(x0,y1)*(256-fx)+v(x1,y1)*fx;
-        out[c]=((top*(256-fy)+bot*fy+32768)/65536) as u8;
+        let bias=if matches!(mode,Scale::LinearCenterFloor|Scale::LinearOriginFloor) {0} else {32768};
+        out[c]=((top*(256-fy)+bot*fy+bias)/65536) as u8;
     }
     out
 }
-fn same565(a:&[u8],b:&[u8])->bool {
-    a[0]>>3==b[0]>>3 && a[1]>>2==b[1]>>2 && a[2]>>3==b[2]>>3
+fn same565(a:&[u8],b:&[u8],quant:Quant)->bool {
+    (0..3).all(|c|quantize(a[c],c,Quant::Shift)==quantize(b[c],c,quant))
+}
+fn safe_recover(a:&[u8],b:&[u8],quant:Quant)->bool {
+    same565(a,b,quant) && (0..3).all(|c|a[c].abs_diff(b[c])<=if c==1 {7} else {12})
 }
 fn informative(a:&[u8],b:&[u8])->bool {
     a[..3].iter().chain(b[..3].iter()).any(|&v|v>24)
 }
-fn agreement(frame:&[u8],rgb:&[u8],flip:bool,mode:Scale)->(u32,u32) {
-    let (mut seen,mut hits)=(0u32,0u32);
+fn agreements(frame:&[u8],rgb:&[u8],flip:bool,mode:Scale)->([u32;4],u32) {
+    let mut seen=0u32;
+    let mut hits=[0u32;4];
     for gy in 0..36 {
         for gx in 0..48 {
             let x=(2*gx+1)*FW/96;
@@ -165,24 +185,24 @@ fn agreement(frame:&[u8],rgb:&[u8],flip:bool,mode:Scale)->(u32,u32) {
             let q=source_pixel(rgb,x,y,flip,mode);
             if p[3]!=255 || !informative(p,&q) {continue;}
             seen+=1;
-            if same565(p,&q) {hits+=1;}
+            for (i,quant) in QUANTS.iter().enumerate() {if safe_recover(p,&q,*quant) {hits[i]+=1;}}
         }
     }
     // A black frame or a tiny logo is not sufficient proof of identity.
-    (if seen>=64 { hits*1000/seen } else {0},seen)
+    (hits.map(|n|if seen>=64 {n*1000/seen} else {0}),seen)
 }
 struct Scaled { index:usize,flip:bool,mode:Scale,rgb:Vec<u8> }
 thread_local! {
     static SCALED: std::cell::RefCell<Option<Scaled>> = const { std::cell::RefCell::new(None) };
 }
-fn recover_pixels(frame:&[u8],src:&[u8])->(Option<Vec<u8>>,usize,usize) {
+fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant)->(Option<Vec<u8>>,usize,usize) {
     if frame.len()/4 != src.len()/3 || frame.len()%4!=0 || src.len()%3!=0 {
         return (None,0,0);
     }
     let mut out=frame.to_vec();
     let (mut matched,mut changed)=(0,0);
     for ((p,q),dst) in frame.chunks_exact(4).zip(src.chunks_exact(3)).zip(out.chunks_exact_mut(4)) {
-        if p[3]!=255 || !same565(p,q) {continue;}
+        if p[3]!=255 || !safe_recover(p,q,quant) {continue;}
         matched+=1;
         if p[..3]!=q[..3] { dst[..3].copy_from_slice(q); changed+=1; }
     }
@@ -214,23 +234,36 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
     let mut dense=Vec::new();
     for &(err,i,flip) in coarse.iter().take(6) {
         if err>1200 {continue;}
-        let mut best=(0,0,Scale::NearestOrigin);
+        let mut best=(0,0,Scale::NearestOrigin,Quant::Shift);
         for mode in SCALES {
-            let (rate,seen)=agreement(rgba,&art[i].rgb,flip,mode);
-            if rate>best.0 {best=(rate,seen,mode);}
+            let (rates,seen)=agreements(rgba,&art[i].rgb,flip,mode);
+            for (j,rate) in rates.into_iter().enumerate() {
+                if rate>best.0 {best=(rate,seen,mode,QUANTS[j]);}
+            }
         }
-        dense.push((best.0,i,flip,best.2,best.1));
+        dense.push((best.0,i,flip,best.2,best.1,best.3));
     }
     dense.sort_unstable_by_key(|r|std::cmp::Reverse(r.0));
     let coarse_status=if first.0<=1200 && runner.saturating_sub(first.0)>=400 {"candidate"} else {"ambiguous"};
     let base=format!("status={} name={} orientation={} score_x100={} runner_x100={} archive_images={}",coarse_status,art[first.1].name,if first.2{"flipped"}else{"normal"},first.0,runner,art.len());
-    let Some(&(rate,i,flip,mode,seen))=dense.first() else {
+    let Some(&(rate,i,flip,mode,seen,quant))=dense.first() else {
         return (None,format!("{base} restore=native reason=no-dense-candidate"));
     };
     let second=dense.get(1).map(|r|r.0).unwrap_or(0);
-    let detail=format!("{base} dense_name={} dense_flip={} scaler={:?} exact_permille={} runner_permille={} informative_samples={}",art[i].name,flip,mode,rate,second,seen);
+    let detail=format!("{base} dense_name={} dense_flip={} scaler={:?} quant={:?} exact_permille={} runner_permille={} informative_samples={}",art[i].name,flip,mode,quant,rate,second,seen);
     if !allow || rate<900 || rate.saturating_sub(second)<100 {
-        return (None,format!("{detail} restore=native reason=guard"));
+        // Bounded calibration evidence: a small number of coordinate/RGB
+        // pairs, not a framebuffer dump. Only emitted by existing Log=1 probe.
+        let mut pairs=Vec::new();
+        for gy in 0..12 {for gx in 0..16 {
+            let x=(2*gx+1)*FW/32; let y=(2*gy+1)*FH/24;
+            let p=&rgba[(y*FW+x)*4..][..4];
+            let q=source_pixel(&art[i].rgb,x,y,flip,mode);
+            if p[3]==255 && informative(p,&q) && !safe_recover(p,&q,quant) && pairs.len()<16 {
+                pairs.push(format!("{x},{y}:{:02x}{:02x}{:02x}/{:02x}{:02x}{:02x}",p[0],p[1],p[2],q[0],q[1],q[2]));
+            }
+        }}
+        return (None,format!("{detail} restore=native reason=guard samples={}",pairs.join(";")));
     }
     let (out,matched,changed)=SCALED.with(|cell| {
         let mut cache=cell.borrow_mut();
@@ -239,7 +272,7 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
             for y in 0..FH {for x in 0..FW {rgb.extend(source_pixel(&art[i].rgb,x,y,flip,mode));}}
             *cache=Some(Scaled{index:i,flip,mode,rgb});
         }
-        recover_pixels(rgba,&cache.as_ref().unwrap().rgb)
+        recover_pixels(rgba,&cache.as_ref().unwrap().rgb,quant)
     });
     let route=if out.is_some() {"rgb24"} else {"native"};
     (out,format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}"))
@@ -287,13 +320,24 @@ mod tests {
         }
         frame[0..4].copy_from_slice(&[255,0,0,255]); // progress bar
         frame[4..8].copy_from_slice(&[80,100,160,0]); // unwritten
-        let (out,matched,changed)=recover_pixels(&frame,&src);
+        let (out,matched,changed)=recover_pixels(&frame,&src,Quant::Shift);
         let out=out.unwrap();
         assert_eq!((matched,changed),(98,98));
         assert_eq!(&out[..8],&frame[..8]);
         assert_eq!(&out[8..12],&[85,103,166,255]);
         for i in 0..20 {frame[i*4..i*4+4].copy_from_slice(&[255,0,0,255]);}
-        assert!(recover_pixels(&frame,&src).0.is_none());
+        assert!(recover_pixels(&frame,&src,Quant::Shift).0.is_none());
+    }
+    #[test] fn alternate_quantization_models() {
+        assert_eq!(quantize(128,0,Quant::NormalizedFloor),15);
+        assert_eq!(quantize(128,0,Quant::Shift),16);
+        assert_eq!(quantize(128,1,Quant::NormalizedRound),32);
+        assert!(safe_recover(&[123,125,123,255],&[128,128,128],Quant::NormalizedFloor));
+        assert!(!safe_recover(&[255,0,0,255],&[128,128,128],Quant::NormalizedFloor));
+        let src=vec![128;100*3];
+        let frame=[123,125,123,255].repeat(100);
+        assert!(recover_pixels(&frame,&src,Quant::Shift).0.is_none());
+        assert_eq!(recover_pixels(&frame,&src,Quant::NormalizedFloor).2,100);
     }
     #[test] fn exact_scaler_and_blank_guard() {
         let mut rgb=vec![0;W*H*3];
@@ -306,11 +350,11 @@ mod tests {
             let p=source_pixel(&rgb,x,y,true,Scale::LinearCenter);
             frame.extend([p[0]&248,p[1]&252,p[2]&248,255]);
         }}
-        assert_eq!(agreement(&frame,&rgb,true,Scale::LinearCenter).0,1000);
-        assert!(agreement(&frame,&rgb,false,Scale::LinearCenter).0<900);
+        assert_eq!(agreements(&frame,&rgb,true,Scale::LinearCenter).0[0],1000);
+        assert!(agreements(&frame,&rgb,false,Scale::LinearCenter).0[0]<900);
         let black=vec![0;W*H*3];
         let mut blank=vec![0;FW*FH*4];for p in blank.chunks_exact_mut(4){p[3]=255;}
-        assert_eq!(agreement(&blank,&black,false,Scale::NearestOrigin),(0,0));
+        assert_eq!(agreements(&blank,&black,false,Scale::NearestOrigin),([0;4],0));
     }
     #[test] fn trimmed_score_tolerates_bar_but_rejects_wrong_image() {
         let a=[[100,150,200];N];let mut b=a;
