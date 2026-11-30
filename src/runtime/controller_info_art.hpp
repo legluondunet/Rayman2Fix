@@ -114,109 +114,12 @@ inline void shell(Graphics& g,PadLabelFamily family) {
     curve(g,rgb(255,233,147,125),5,{539,132},{574,124},{601,145},{611,181});
     curve(g,rgb(255,252,217,155),2,{313,165},{325,139},{356,122},{391,128});
     curve(g,rgb(255,247,194,135),2,{529,128},{565,116},{596,133},{608,164});
-    // Sweeping spiral decals on both grips; keep the central shell clean.
-    spiral(g,324,295,26,rgb(91,143,27,245),4.8f);
-    spiral(g,596,295,26,rgb(91,143,27,245),4.8f,true);
     curve(g,rgb(255,226,133,120),2,{390,298},{431,290},{489,290},{530,298});
     g.Restore(saved);
     Pen rim(rgb(255,218,95),1.1f);rim.SetLineJoin(LineJoinRound);g.DrawPath(&rim,&p);
 }
-// Original vector ornament set, following the approved botanical mockup.
-// These are part of the existing 3x transparent atlas, not per-frame draws.
-// Tapered shapes and gentle highlights replace the thin GDI strokes.
-inline void ornament_leaf(Graphics& g,PointF a,PointF b,float width,bool golden=false) {
-    const float dx=b.X-a.X,dy=b.Y-a.Y,len=std::sqrt(dx*dx+dy*dy);
-    if(len<.1f)return;
-    const float nx=-dy/len*width,ny=dx/len*width;
-    GraphicsPath p;
-    p.AddBezier(a,{a.X+dx*.27f+nx,a.Y+dy*.27f+ny},
-        {a.X+dx*.68f+nx*.65f,a.Y+dy*.68f+ny*.65f},b);
-    p.AddBezier(b,{a.X+dx*.75f-nx*.35f,a.Y+dy*.75f-ny*.35f},
-        {a.X+dx*.25f-nx*.72f,a.Y+dy*.25f-ny*.72f},a);
-    p.CloseFigure();
-    LinearGradientBrush fill(a,b,golden?rgb(197,116,18):rgb(55,111,19),
-        golden?rgb(255,235,130):rgb(205,235,91));
-    Color colors[]{golden?rgb(177,89,13):rgb(56,106,20),
-        golden?rgb(255,213,74):rgb(154,200,40),
-        golden?rgb(255,243,156):rgb(215,240,111),
-        golden?rgb(237,168,39):rgb(118,163,28)};
-    REAL stops[]{0,.42f,.69f,1};
-    fill.SetInterpolationColors(colors,stops,4);
-    g.FillPath(&fill,&p);
-    curve(g,golden?rgb(255,246,188,155):rgb(240,255,164,145),.8f,
-        {a.X+dx*.18f,a.Y+dy*.18f},{a.X+dx*.36f+nx*.25f,a.Y+dy*.36f+ny*.25f},
-        {a.X+dx*.65f+nx*.21f,a.Y+dy*.65f+ny*.21f},{a.X+dx*.89f,a.Y+dy*.89f});
-}
-inline void ornament_ribbon(Graphics& g,PointF a,PointF b,PointF c,PointF d,
-                            float width,bool green=false) {
-    // A filled, tapering cubic ribbon with a raised highlight, not a wire.
-    GraphicsPath p;
-    p.AddBezier(a,b,c,d);
-    p.AddBezier(d,{c.X,c.Y+width},{b.X,b.Y+width},a);
-    p.CloseFigure();
-    const float top=std::min(std::min(a.Y,b.Y),std::min(c.Y,d.Y))-1.f;
-    const float bottom=std::max(std::max(a.Y,b.Y),std::max(c.Y,d.Y))+width+1.f;
-    LinearGradientBrush fill(PointF(0,top),PointF(0,bottom),
-        green?rgb(196,228,70):rgb(199,131,232),
-        green?rgb(63,119,20):rgb(91,35,132));
-    g.FillPath(&fill,&p);
-    curve(g,green?rgb(224,247,143,190):rgb(224,174,248,190),.85f,a,b,c,d);
-}
-inline void ornament_corner(Graphics& g) {
-    // Compact original motif, mirrored to all four corners.
-    ornament_ribbon(g,{3,58},{-1,18},{22,0},{75,9},5.5f);
-    ornament_ribbon(g,{13,25},{37,-2},{62,15},{104,2},6.5f,true);
-    ornament_leaf(g,{25,13},{66,1},6.5f);
-    ornament_leaf(g,{6,48},{11,23},5.2f);
-    ornament_leaf(g,{9,33},{21,15},4.4f);
-    spiral(g,36,24,10,rgb(74,31,109),5.2f);
-    spiral(g,36,24,10,rgb(167,90,207),3.7f);
-    spiral(g,36,23.5f,9.7f,rgb(225,172,244,170),.85f);
-    ornament_leaf(g,{8,10},{2,2},2.4f,true);
-    ornament_leaf(g,{13,7},{11,-1},2.5f,true);
-    ornament_leaf(g,{18,7},{22,0},2.3f,true);
-}
-inline void ornament_center(Graphics& g,bool footer) {
-    // Symmetric foliage and spiral seal. Header is kept clear of the title
-    // and triggers; footer fits below the controller and all callouts.
-    const float span=footer?158.f:111.f;
-    for(float side:{-1.f,1.f}){
-        auto saved=g.Save();
-        g.ScaleTransform(side,1);
-        ornament_ribbon(g,{9,5},{34,-9},{55,-11},{span*.64f,2},6);
-        ornament_ribbon(g,{span*.43f,-1},{span*.63f,4},{span*.79f,-13},{span,0},6,true);
-        ornament_leaf(g,{span*.68f,-4},{span*.8f,-15},5);
-        ornament_leaf(g,{span*.52f,-1},{span*.61f,-13},4.5f);
-        g.Restore(saved);
-    }
-    const float rad=footer?11.f:8.f;
-    spiral(g,0,1,rad,rgb(155,87,16),4.8f);
-    spiral(g,0,1,rad,rgb(255,209,71),3.2f);
-    spiral(g,0,.4f,rad-.3f,rgb(255,246,168,195),.8f);
-    ornament_leaf(g,{-6,-rad-3},{-13,-rad-10},2.5f,true);
-    ornament_leaf(g,{0,-rad-4},{0,-rad-14},2.7f,true);
-    ornament_leaf(g,{6,-rad-3},{13,-rad-10},2.5f,true);
-}
-inline void ornaments(Graphics& g) {
-    for(float sy:{1.f,-1.f})for(float sx:{1.f,-1.f}){
-        const auto saved=g.Save();
-        g.TranslateTransform(sx>0?12.f:float(kPadInfoWidth)-12.f,
-                             sy>0?12.f:float(kPadInfoHeight)-12.f);
-        g.ScaleTransform(sx,sy);
-        ornament_corner(g);
-        g.Restore(saved);
-    }
-    for(bool footer:{false,true}){
-        const auto saved=g.Save();
-        g.TranslateTransform(float(kPadInfoWidth)/2,footer?395.f:62.f);
-        if(!footer)g.ScaleTransform(1,.70f);
-        ornament_center(g,footer);
-        g.Restore(saved);
-    }
-}
 inline void draw(Graphics& g,PadLabelFamily family) {
     g.SetSmoothingMode(SmoothingModeAntiAlias);g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-    ornaments(g);
     for(auto r:{PadInfoRect{315,81,361,108},PadInfoRect{559,81,605,108},
                 PadInfoRect{307,112,354,139},PadInfoRect{566,112,613,139}})
         pill(g,float(r.left),float(r.top),float(r.right-r.left),float(r.bottom-r.top),

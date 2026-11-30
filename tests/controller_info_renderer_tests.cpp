@@ -27,6 +27,10 @@ int main(){
             // Golden shell and violet face buttons for all controller families.
             const auto grip=GetPixel(dc,607,321);
             const auto center=GetPixel(dc,460,185);
+            const auto left_grip=GetPixel(dc,324,295);
+            const auto right_grip=GetPixel(dc,596,295);
+            if(GetRValue(left_grip)<=GetGValue(left_grip) ||
+               GetRValue(right_grip)<=GetGValue(right_grip)){ok=false;break;}
             const auto face=pad_hardware_layout(family).face[0];
             const auto violet=GetPixel(dc,face.x+9,face.y);
             const auto dpad=pad_hardware_layout(family).dpad;
@@ -45,22 +49,19 @@ int main(){
             const auto body=overlay[145u*kPadInfoWidth+460u];
             const auto upper=overlay[150u*kPadInfoWidth+450u],lower=overlay[285u*kPadInfoWidth+460u];
             if(upper.r==lower.r&&upper.g==lower.g&&upper.b==lower.b)ok=false;
-            // Footer is decorative only: no old return caption or badge.
-            unsigned old_footer_pixels=0;
-            for(unsigned y=382;y<410;++y)for(unsigned x=675;x<780;++x)
-                old_footer_pixels+=overlay[y*kPadInfoWidth+x].ar>0;
-            unsigned green=0,violet=0,gold=0;
-            for(unsigned y=8;y<76;++y)for(unsigned x=8;x<125;++x){
-                const auto p=overlay[y*kPadInfoWidth+x];
-                if(p.ar>100){
-                    green+=p.g>p.r && p.g>p.b;
-                    violet+=p.b>p.r && p.b>p.g;
-                    gold+=p.r>p.g && p.g>p.b;
+            // The approved minimal panel has no corner, header or footer art.
+            const auto clear_region=[&](int x0,int y0,int x1,int y1){
+                for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
+                    const auto p=overlay[std::size_t(y)*kPadInfoWidth+x];
+                    if(p.ar||p.ag||p.ab)return false;
                 }
-            }
-            const unsigned ornament_pixels=green+violet+gold;
-            if(old_footer_pixels||!green||!violet||!gold)ok=false;
-            ok=ok && ornament_pixels>20 && overlay.size()==kPadInfoPixels && body.ar==255u && body.ag==255u && body.ab==255u &&
+                return true;
+            };
+            ok=ok && clear_region(8,8,125,43) &&
+                clear_region(795,8,912,43) &&
+                clear_region(8,377,912,412) &&
+                clear_region(345,44,575,78) &&
+                overlay.size()==kPadInfoPixels && body.ar==255u && body.ag==255u && body.ab==255u &&
                 !overlay[45u*kPadInfoWidth+150u].ar &&
                 !overlay[15u*kPadInfoWidth+150u].ar &&
                 !overlay[25u*kPadInfoWidth+355u].ar &&
