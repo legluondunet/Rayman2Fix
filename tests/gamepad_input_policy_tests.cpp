@@ -430,6 +430,14 @@ int main() {
         }
     }
     const auto fr=make_pad_info_view(PadInfoLocale::fr,true,PadLabelFamily::playstation);
+    check(fr.rows[2].action=="Tirer / retour menu" && fr.rows[2].control=="Rond",
+        "French PlayStation fire/back share one physical callout");
+    const auto fr_xbox=make_pad_info_view(PadInfoLocale::fr,true,PadLabelFamily::xbox);
+    check(fr_xbox.rows[2].action=="Tirer / retour menu" && fr_xbox.rows[2].control=="B",
+        "French Xbox fire/back share one physical callout");
+    for(unsigned i=0;i<kPadInfoStrings.size();++i)
+        check(pad_info_strings(static_cast<PadInfoLocale>(i)).actions[2].find(" / ")!=std::string_view::npos,
+            "all locales include contextual return in fire callout");
     check(fr.status=="PlayStation" && fr.rows[0].control=="Stick gauche" &&
           fr.rows[1].control=="Croix" && fr.back_control=="Rond",
           "French PlayStation labels follow detected family");

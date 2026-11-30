@@ -67,39 +67,6 @@ void solid_circle(HDC dc,int x,int y,int radius,COLORREF color){
     Selection b(dc,brush.handle),p(dc,GetStockObject(NULL_PEN));
     circle(dc,x,y,radius);
 }
-// Static ornaments are rendered in both alpha recovery passes, never per frame.
-void panel_ornaments(HDC dc) {
-    auto bezier=[&](const POINT* p,int n,COLORREF color,int width){
-        GdiObject pen{fine_pen(color,unsigned(width))};
-        if(pen.handle){Selection selected(dc,pen.handle);PolyBezier(dc,p,n);}
-    };
-    for(int sy:{1,-1})for(int sx:{1,-1}){
-        const int ox=sx==1?13:kPadInfoWidth-14;
-        const int oy=sy==1?13:kPadInfoHeight-14;
-        const POINT curl[]{{0,26},{0,8},{8,-1},{21,2},{39,6},{31,22},{21,17},{14,13},{19,7},{24,10}};
-        const POINT tail[]{{4,35},{4,20},{7,11},{12,8}};
-        const POINT accent[]{{28,2},{38,-1},{44,1},{52,6}};
-        POINT p[10],q[4],z[4];
-        for(unsigned i=0;i<10;++i)p[i]={ox+sx*curl[i].x,oy+sy*curl[i].y};
-        for(unsigned i=0;i<4;++i){
-            q[i]={ox+sx*tail[i].x,oy+sy*tail[i].y};
-            z[i]={ox+sx*accent[i].x,oy+sy*accent[i].y};
-        }
-        bezier(p,10,RGB(143,177,73),1);
-        bezier(q,4,RGB(128,74,164),1);
-        bezier(z,4,RGB(128,74,164),1);
-    }
-    const int mid=kPadInfoWidth/2;
-    const POINT under[]{{mid-62,46},{mid-35,40},{mid-22,53},{mid,49},
-        {mid+22,53},{mid+35,40},{mid+62,46}};
-    bezier(under,7,RGB(160,94,195),2);
-    const POINT left[]{{mid-82,405},{mid-48,386},{mid-33,410},{mid-13,401}};
-    const POINT right[]{{mid+82,405},{mid+48,386},{mid+33,410},{mid+13,401}};
-    bezier(left,4,RGB(143,82,181),2);bezier(right,4,RGB(143,82,181),2);
-    const POINT emblem[]{{mid-12,401},{mid-20,389},{mid+9,383},{mid+13,396},
-        {mid+17,407},{mid-5,410},{mid-5,400},{mid-5,393},{mid+5,393},{mid+4,399}};
-    bezier(emblem,10,RGB(246,211,112),2);
-}
 bool label(HDC dc,const PadInfoView& v,unsigned row,PadInfoRect r,UINT align){
     const auto& item=v.rows[row];
     const auto action=item.action;
@@ -146,7 +113,6 @@ static bool draw_controller_info(HDC dc,const PadInfoView& view,COLORREF canvas,
         Selection outline(dc,pen.handle), fill(dc,GetStockObject(HOLLOW_BRUSH));
         if(frame && !RoundRect(dc,0,0,kPadInfoWidth,kPadInfoHeight,24,24))return false;
         SetBkMode(dc,TRANSPARENT);
-        panel_ornaments(dc);
         const auto hw=pad_hardware_layout(view.family);
         if(!controller_atlas::paint(dc,view.family))return false;
         if(!face(dc,view.family))return false;
@@ -165,25 +131,6 @@ static bool draw_controller_info(HDC dc,const PadInfoView& view,COLORREF canvas,
             line(dc,a.anchor.x,a.anchor.y,end,y);
             solid_circle(dc,a.anchor.x,a.anchor.y,2,RGB(255,237,183));
             ok=label(dc,view,a.row,a.box,a.left?DT_RIGHT:DT_LEFT)&&ok;
-        }
-        // A localized caption plus the same physical face symbol as the pad.
-        if(view.family==PadLabelFamily::generic){
-            std::string back(view.back);back+=": ";back+=view.back_control;
-            ok=text_fit(dc,back,kPadInfoBack,15,10,muted,false,DT_RIGHT)&&ok;
-        }else{
-            constexpr int x=kPadInfoBack.right-10,y=(kPadInfoBack.top+kPadInfoBack.bottom)/2;
-            const PadInfoRect label_box{kPadInfoBack.left,kPadInfoBack.top,x-15,kPadInfoBack.bottom};
-            ok=text_fit(dc,view.back,label_box,15,10,muted,false,DT_RIGHT)&&ok;
-            solid_circle(dc,x,y,10,RGB(61,23,95));
-            solid_circle(dc,x,y-1,8,RGB(135,64,181));
-            if(view.family==PadLabelFamily::xbox)
-                ok=text_fit(dc,"B",{x-9,y-10,x+10,y+11},14,10,ink,true,DT_CENTER)&&ok;
-            else{
-                GdiObject mark{fine_pen(ink,2)};
-                if(!mark.handle)return false;
-                Selection p(dc,mark.handle),b(dc,GetStockObject(HOLLOW_BRUSH));
-                circle(dc,x,y,5);
-            }
         }
         return ok;
     }catch(...){return false;}
