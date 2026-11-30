@@ -1,5 +1,7 @@
 """Tests for the scoped GameFrame LFB loading art correction."""
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from tools.gameframe.apply_loading_image_fix import install, MODULE
@@ -22,7 +24,9 @@ class LoadingImageFixTests(unittest.TestCase):
             '            (gl.Uniform4f)(p.loc("uRect"), x, y, x + img.w as f32, y + img.h as f32);\n'
             "            (gl.ColorMask)(1, 1, 1, 1);\n"
             "            (gl.DrawArrays)(0x0005, 0, 4);\n"
-            "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n")
+            "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n"
+            "    unsafe fn clear(&mut self, color: u32, alpha: u32, depth: u32) {\n"
+            "            Open { width, height, out, hwnd } => {\n")
         return base
 
     def test_strict_scoping_color_order_and_centered_canvas(self):
@@ -44,6 +48,12 @@ class LoadingImageFixTests(unittest.TestCase):
             self.assertIn("render_probe::loading_drawn(g.frame.ow, g.frame.oh)",renderer)
             self.assertIn("render_probe::loading_presented()",renderer)
             self.assertNotIn("thread::sleep",renderer)
+            self.assertIn("loading_image_fix::before_present();",renderer)
+            self.assertIn("loading_image_fix::after_present();",renderer)
+            self.assertIn("loading_image_fix::cancel_candidate();",renderer)
+            self.assertIn("loading_image_fix::reset();",renderer)
+            self.assertIn("render_probe::loading_cancelled();",renderer)
+            self.assertIn("PERIOD.saturating_sub(d)",MODULE)
             self.assertIn("format == COLORFORMAT_ABGR",MODULE)
             self.assertIn("mode == LFB_565",MODULE)
             self.assertIn("x1 == w && y1 == h",MODULE)
@@ -54,6 +64,18 @@ class LoadingImageFixTests(unittest.TestCase):
             self.assertEqual(1920*(1-factor)/2,240)
             with self.assertRaises(SystemExit):
                 install(pathlib.Path(tmp))
+
+    @unittest.skipUnless(shutil.which("rustc"), "Rust compiler unavailable")
+    def test_rust_cadence_and_geometry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            (root/"loading_image_fix.rs").write_text(MODULE,encoding="utf-8")
+            (root/"harness.rs").write_text(
+                "mod consts {pub const COLORFORMAT_ABGR:u32=1;pub const LFB_565:u32=0;}\n"
+                "mod loading_image_fix;\n",encoding="utf-8")
+            binary=root/"loading-tests"
+            subprocess.run(["rustc","--edition=2021","--test",str(root/"harness.rs"),"-o",str(binary)],check=True)
+            subprocess.run([str(binary)],check=True)
 
     def test_upstream_drift_aborts_without_writing(self):
         with tempfile.TemporaryDirectory() as tmp:

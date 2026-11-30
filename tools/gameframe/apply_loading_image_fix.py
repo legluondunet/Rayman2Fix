@@ -7,7 +7,8 @@ for ALL ABGR LFB pixels, making this specific loading artwork blue.
 The full-screen 2D image is also expanded from 4:3 to the native wide
 window. Fix ONLY this exact 1024x768 RGB565+ABGR full-screen transfer.
 Use linear reconstruction for the recognized image and record candidate
-presentation intervals. Do not change global LFB filtering or loading timing.
+presentation intervals. Pace consecutive recognized loading swaps at a
+60 ms minimum interval, preserving native progress steps and global FPS.
 """
 from __future__ import annotations
 
@@ -18,6 +19,44 @@ MODULE = r'''//! Rayman2Fix-specific, fully qualified CPU loading-art correction
 //! Does not touch 3D vertices, GPU textures, video playback or HUD sprites.
 
 use crate::consts::{COLORFORMAT_ABGR, LFB_565};
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+// Experimental per-loading-frame cadence, not a game-wide FPS limit.
+// 35 native progress swaps span at least 34 * 60 ms ~= 2.04 seconds.
+// Never wait for the first candidate or any non-loading swap.
+pub const LOADING_PERIOD_MS: u64 = 60;
+const PERIOD: Duration = Duration::from_millis(LOADING_PERIOD_MS);
+
+thread_local! {
+    static CANDIDATE: Cell<bool> = const { Cell::new(false) };
+    static PREVIOUS: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+fn wait_duration(candidate: bool, elapsed: Option<Duration>) -> Duration {
+    if !candidate { return Duration::ZERO; }
+    elapsed.map(|d| PERIOD.saturating_sub(d)).unwrap_or_default()
+}
+pub fn loading_drawn() {
+    CANDIDATE.with(|c| c.set(true));
+}
+pub fn cancel_candidate() {
+    // A subsequent clear can erase the full-screen upload before presentation.
+    CANDIDATE.with(|c| c.set(false));
+}
+pub fn before_present() {
+    let candidate = CANDIDATE.with(Cell::get);
+    let elapsed = PREVIOUS.with(|p| p.get().map(|t| t.elapsed()));
+    let wait = wait_duration(candidate, elapsed);
+    if !wait.is_zero() { std::thread::sleep(wait); }
+}
+pub fn after_present() {
+    let candidate = CANDIDATE.with(|c| c.replace(false));
+    PREVIOUS.with(|p| p.set(if candidate { Some(Instant::now()) } else { None }));
+}
+pub fn reset() {
+    CANDIDATE.with(|c| c.set(false));
+    PREVIOUS.with(|p| p.set(None));
+}
 
 pub fn is_loading_art(w: u32, h: u32, x0: u32, y0: u32,
                       x1: u32, y1: u32, mode: u32, format: u32) -> bool {
@@ -48,6 +87,15 @@ pub fn rect(loading_art: bool, x: u32, y: u32, w: u32, h: u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cadence_only_waits_between_consecutive_candidates() {
+        assert_eq!(wait_duration(true, None), Duration::ZERO);
+        assert_eq!(wait_duration(false, Some(Duration::ZERO)), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(16))), Duration::from_millis(44));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(33))), Duration::from_millis(27));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(60))), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_secs(2))), Duration::ZERO);
+    }
     #[test]
     fn only_cpu_loading_picture_is_selected() {
         assert!(is_loading_art(1024,768,0,0,1024,768,LFB_565,COLORFORMAT_ABGR));
@@ -139,12 +187,25 @@ def install(root: pathlib.Path) -> None:
                       "            }\n"
                       "            (gl.DrawArrays)(0x0005, 0, 4);\n"
                       "            if img.four_three_loading && !g.frame.front {\n"
+                      "                crate::loading_image_fix::loading_drawn();\n"
                       "                crate::render_probe::loading_drawn(g.frame.ow, g.frame.oh);\n"
                       "            }")
     d = replace_exact(d,
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };",
+                      "                    crate::loading_image_fix::before_present();\n"
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n"
+                      "                    crate::loading_image_fix::after_present();\n"
                       "                    crate::render_probe::loading_presented();")
+    d = replace_exact(d,
+                      "    unsafe fn clear(&mut self, color: u32, alpha: u32, depth: u32) {",
+                      "    unsafe fn clear(&mut self, color: u32, alpha: u32, depth: u32) {\n"
+                      "        crate::loading_image_fix::cancel_candidate();\n"
+                      "        crate::render_probe::loading_cancelled();")
+    d = replace_exact(d,
+                      "            Open { width, height, out, hwnd } => {",
+                      "            Open { width, height, out, hwnd } => {\n"
+                      "                crate::loading_image_fix::reset();\n"
+                      "                crate::render_probe::loading_cancelled();")
     # Commit changes only after all source anchors have been checked.
     for path,text in zip(paths,(a,b,c,d)):
         path.write_text(text,encoding="utf-8")

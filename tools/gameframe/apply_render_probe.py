@@ -162,6 +162,10 @@ pub fn loading_drawn(output_w: u32, output_h: u32) {
     if !active() { return; }
     LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = Some((output_w,output_h)));
 }
+pub fn loading_cancelled() {
+    if !active() { return; }
+    LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = None);
+}
 pub fn loading_presented() {
     if !active() { return; }
     LOADING_PRESENTATION.with(|p| {
@@ -170,7 +174,7 @@ pub fn loading_presented() {
         match (p.drawn.take(),p.episode.take()) {
             (Some((w,h)),None) => {
                 if p.reports < 32 {
-                    line(&format!("LOADING-PRESENT: stage=start source=1024x768-rgb565 output={}x{} filter=linear candidate=1",w,h));
+                    line(&format!("LOADING-PRESENT: stage=start source=1024x768-rgb565 output={}x{} filter=linear min_interval_ms={} candidate=1",w,h,crate::loading_image_fix::LOADING_PERIOD_MS));
                 }
                 p.episode = Some((now,1));
             }
