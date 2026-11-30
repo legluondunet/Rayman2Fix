@@ -6,6 +6,8 @@ while Glide reports an ABGR color format. GameFrame currently swaps R/B
 for ALL ABGR LFB pixels, making this specific loading artwork blue.
 The full-screen 2D image is also expanded from 4:3 to the native wide
 window. Fix ONLY this exact 1024x768 RGB565+ABGR full-screen transfer.
+Use linear reconstruction for the recognized image and record candidate
+presentation intervals. Do not change global LFB filtering or loading timing.
 """
 from __future__ import annotations
 
@@ -115,6 +117,9 @@ def install(root: pathlib.Path) -> None:
                       "        h: (y1 - y0) as u32, rgba: rgba_out,\n"
                       "        four_three_loading: loading_art, pipeline: !l.bypass })")
     d = replace_exact(d,
+                      "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };",
+                      "let filter = if img.four_three_loading || crate::config::get().lfb_linear { LINEAR } else { NEAREST };")
+    d = replace_exact(d,
                       "            let (x, y) = (img.x as f32, img.y as f32);\n"
                       '            (gl.Uniform4f)(p.loc("uRect"), x, y, x + img.w as f32, y + img.h as f32);',
                       "            let rect = crate::loading_image_fix::rect(\n"
@@ -132,7 +137,14 @@ def install(root: pathlib.Path) -> None:
                       "                (gl.ClearColor)(0.0, 0.0, 0.0, 1.0);\n"
                       "                (gl.Clear)(COLOR_BUFFER_BIT);\n"
                       "            }\n"
-                      "            (gl.DrawArrays)(0x0005, 0, 4);")
+                      "            (gl.DrawArrays)(0x0005, 0, 4);\n"
+                      "            if img.four_three_loading && !g.frame.front {\n"
+                      "                crate::render_probe::loading_drawn(g.frame.ow, g.frame.oh);\n"
+                      "            }")
+    d = replace_exact(d,
+                      "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };",
+                      "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n"
+                      "                    crate::render_probe::loading_presented();")
     # Commit changes only after all source anchors have been checked.
     for path,text in zip(paths,(a,b,c,d)):
         path.write_text(text,encoding="utf-8")

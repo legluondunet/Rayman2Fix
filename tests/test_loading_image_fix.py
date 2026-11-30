@@ -17,10 +17,12 @@ class LoadingImageFixTests(unittest.TestCase):
             "                    let mut c = rgba(l.mode, l.format, v, alpha);\n"
             "    Some(LfbImage { x: x0 as u32, y: y0 as u32, w: (x1 - x0) as u32, h: (y1 - y0) as u32, rgba: rgba_out, pipeline: !l.bypass })\n")
         (base/"render/mod.rs").write_text(
+            "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };\n"
             "            let (x, y) = (img.x as f32, img.y as f32);\n"
             '            (gl.Uniform4f)(p.loc("uRect"), x, y, x + img.w as f32, y + img.h as f32);\n'
             "            (gl.ColorMask)(1, 1, 1, 1);\n"
-            "            (gl.DrawArrays)(0x0005, 0, 4);\n")
+            "            (gl.DrawArrays)(0x0005, 0, 4);\n"
+            "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n")
         return base
 
     def test_strict_scoping_color_order_and_centered_canvas(self):
@@ -37,6 +39,11 @@ class LoadingImageFixTests(unittest.TestCase):
             self.assertIn("loading_image_fix::rect",renderer)
             self.assertIn("if img.four_three_loading",renderer)
             self.assertIn("Clear)(COLOR_BUFFER_BIT)",renderer)
+            self.assertIn("img.four_three_loading || crate::config::get().lfb_linear",renderer)
+            self.assertIn("img.four_three_loading && !g.frame.front",renderer)
+            self.assertIn("render_probe::loading_drawn(g.frame.ow, g.frame.oh)",renderer)
+            self.assertIn("render_probe::loading_presented()",renderer)
+            self.assertNotIn("thread::sleep",renderer)
             self.assertIn("format == COLORFORMAT_ABGR",MODULE)
             self.assertIn("mode == LFB_565",MODULE)
             self.assertIn("x1 == w && y1 == h",MODULE)

@@ -145,6 +145,48 @@ pub fn cinematic_swap() {
             CINEMATIC_BLACK_CLEARS.load(Ordering::Relaxed)));
     }
 }
+// Renderer-thread only, bounded diagnostic. A candidate frame contains a
+// recognized back-buffer loading upload; later native drawing may obscure
+// it. Swap return time is not a GPU fence or a display-photon timestamp.
+#[derive(Default)]
+struct LoadingPresentation {
+    drawn: Option<(u32,u32)>,
+    episode: Option<(Instant,u32)>,
+    reports: u32,
+}
+thread_local! {
+    static LOADING_PRESENTATION: std::cell::RefCell<LoadingPresentation> =
+        std::cell::RefCell::new(LoadingPresentation::default());
+}
+pub fn loading_drawn(output_w: u32, output_h: u32) {
+    if !active() { return; }
+    LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = Some((output_w,output_h)));
+}
+pub fn loading_presented() {
+    if !active() { return; }
+    LOADING_PRESENTATION.with(|p| {
+        let mut p = p.borrow_mut();
+        let now = Instant::now();
+        match (p.drawn.take(),p.episode.take()) {
+            (Some((w,h)),None) => {
+                if p.reports < 32 {
+                    line(&format!("LOADING-PRESENT: stage=start source=1024x768-rgb565 output={}x{} filter=linear candidate=1",w,h));
+                }
+                p.episode = Some((now,1));
+            }
+            (Some(_),Some((start,n))) => {
+                p.episode = Some((start,n.saturating_add(1)));
+            }
+            (None,Some((start,n))) => {
+                if p.reports < 32 {
+                    line(&format!("LOADING-PRESENT: stage=end candidate_swaps={} elapsed_ms={} timing=swap-return candidate=1",n,now.duration_since(start).as_millis()));
+                    p.reports += 1;
+                }
+            }
+            (None,None) => {}
+        }
+    });
+}
 pub fn loading_corrected() {
     static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
