@@ -7798,15 +7798,18 @@ void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask
     const auto saved_geometry=g_companion_geometry;
     g_companion_render_actor=nullptr;g_companion_render_viewport=nullptr;
     g_companion_geometry=nullptr;
-    // The failed zero-depth pivot experiment is no longer installed.
-    // Census every registered root in the verified controller menu,
-    // including the unmatched root; no actor matrices are changed.
-    const bool scope=g_log && viewport==g_approved_overlay_viewport &&
+    // Scope the actual visible four-triangle candidate in the verified
+    // controller menu; diagnostics are optional, translation is not.
+    // No actor matrices are changed.
+    const bool scope=viewport==g_approved_overlay_viewport &&
         controller_info_scope()==1;
     r2fix::PadCompanionGeometryBounds geometry{};
     std::array<std::uint32_t,3> ids{};
     std::uint32_t kind=0,flags=0,children=0;
-    bool matched=false;
+    bool matched=false,visible_candidate=false,started=false,shifted=false;
+    using Begin=unsigned (WINAPI*)();
+    using End=unsigned (WINAPI*)(float);
+    End finish=nullptr;
     unsigned serial=0;
     if(scope) {
         matched=verified_menu_companion_actor(actor,ids);
@@ -7816,22 +7819,43 @@ void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask
         companion_word(so+0x10,children);
         // Keep the entire root dispatch scoped, including synchronous
         // descendant geometry, but never tag a separate unrelated root.
-        g_companion_geometry=&geometry;
+        if(g_log)g_companion_geometry=&geometry;
+        // Three independent visits identified this exact alternative
+        // root: one child, four submitted triangles; cursor-linked
+        // (2,11,11) had zero. ids are populated only after back-link
+        // validation in verified_menu_companion_actor.
+        visible_candidate=!matched && kind==2u && flags==0x21u &&
+            children==1u && ids==std::array<std::uint32_t,3>{10,10,65536};
+        if(visible_candidate) {
+            if(auto module=GetModuleHandleW(L"glide2x.dll")) {
+                auto begin=reinterpret_cast<Begin>(GetProcAddress(module,"_r2fixBeginCompanion@0"));
+                if(!begin)begin=reinterpret_cast<Begin>(GetProcAddress(module,"r2fixBeginCompanion"));
+                finish=reinterpret_cast<End>(GetProcAddress(module,"_r2fixEndCompanion@4"));
+                if(!finish)finish=reinterpret_cast<End>(GetProcAddress(module,"r2fixEndCompanion"));
+                if(begin&&finish)started=begin()!=0;
+            }
+        }
         auto& trace=g_controller_companion_trace[0];
         serial=++trace.render_roots;
         if(matched)++trace.render_matches;
     }
     g_companion_root_draw(viewport,actor,mask,culling);
+    if(started)shifted=finish(r2fix::pad_info_companion_visual_center())!=0;
+    if(visible_candidate && g_log) {
+        auto& trace=g_controller_companion_trace[0];
+        ++(shifted?trace.render_applied:trace.render_refused);
+    }
     g_companion_geometry=saved_geometry;
     g_companion_render_actor=saved_actor;g_companion_render_viewport=saved_viewport;
-    if(scope && (serial<=16u || serial%120u==1u || serial%120u==2u)) {
-        char msg[420]{};
+    if(g_log && scope && (serial<=16u || serial%120u==1u || serial%120u==2u)) {
+        char msg[520]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-CONTROLLER-GEOMETRY: scope=MENU root=%u identity=%s kind=%u types=%u,%u,%u flags=0x%x children=%u triangles=%u invalid=%u bounds=%.5f,%.5f..%.5f,%.5f source=glide-prepared-top-left read_only=1",
+            "RUNTIME-CONTROLLER-GEOMETRY: scope=MENU root=%u identity=%s kind=%u types=%u,%u,%u flags=0x%x children=%u triangles=%u invalid=%u bounds=%.5f,%.5f..%.5f,%.5f source=glide-prepared-top-left candidate=%u bridge_started=%u shifted=%u target_y=%.5f",
             serial,matched?"cursor-linked":"other",unsigned(kind),
             unsigned(ids[0]),unsigned(ids[1]),unsigned(ids[2]),unsigned(flags),unsigned(children),
             geometry.triangles,geometry.invalid,double(geometry.min_x),double(geometry.min_y),
-            double(geometry.max_x),double(geometry.max_y));
+            double(geometry.max_x),double(geometry.max_y),unsigned(visible_candidate),
+            unsigned(started),unsigned(shifted),double(r2fix::pad_info_companion_visual_center()));
         log_line(msg);
     }
 }
@@ -7971,7 +7995,7 @@ void install_controller_companion_render() {
     FlushInstructionCache(GetCurrentProcess(),root,5);
     DWORD ignored=0;VirtualProtect(root,5,root_protect,&ignored);
     g_companion_render_installed=true;
-    log_line("RUNTIME-CONTROLLER-RENDER: installed read-only root geometry census; camera-stack write disabled; MENU source fallback retained; Pause unchanged");
+    log_line("RUNTIME-CONTROLLER-RENDER: installed scoped four-triangle Glide translation; camera-stack write disabled; MENU source Y disabled; Pause unchanged");
 }
 #endif
 void __cdecl centered_native_screen_to_vertex(
@@ -8049,8 +8073,8 @@ void __cdecl centered_native_screen_to_vertex(
             const float original_y=y;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
             const int controller_scope=controller_info_scope();
-            const bool companion_aligned=r2fix::align_pad_info_companion(controller_scope!=0,
-                    viewport==g_approved_overlay_viewport,route,before,y,depth,controller_scope==2);
+            const bool companion_aligned=r2fix::align_pad_info_companion(controller_scope==2,
+                    viewport==g_approved_overlay_viewport,route,before,y,depth,true);
             if(g_log && route<=1u) {
                 // Use the previously displayed page only for tracing a scope
                 // mismatch, never as permission to alter native geometry.

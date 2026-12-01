@@ -325,6 +325,113 @@ pub fn palette(kind: u32, first: i32, last: i32) {
 }
 '''
 
+COMPANION_QUEUE = r'''
+#[derive(Default)]
+struct CompanionScope {
+    generation: u32,
+    indices: [usize;4],
+    count: usize,
+    invalid: bool,
+}
+thread_local! {
+    static COMPANION: std::cell::RefCell<Option<CompanionScope>> =
+        const { std::cell::RefCell::new(None) };
+}
+// The original game thread calls begin/end synchronously around only the
+// structurally verified root. The queue retains original interleaved state
+// changes; no buffering, replay, scene writes or render-thread hooks.
+pub fn begin_companion() -> u32 {
+    COMPANION.with(|s| {
+        let mut s=s.borrow_mut();
+        if s.is_some() { return 0; }
+        let generation=queue().generation.load(std::sync::atomic::Ordering::Relaxed);
+        *s=Some(CompanionScope { generation,..Default::default() });
+        1
+    })
+}
+fn companion_offset(bounds:[f32;4], w:f32,h:f32,target:f32) -> Option<f32> {
+    let [x0,y0,x1,y1]=bounds;
+    if ![x0,y0,x1,y1,w,h,target].iter().all(|v|v.is_finite()) ||
+       w<=0.0||h<=0.0||!(0.20..=0.36).contains(&target) {return None;}
+    let (a,b,c,d)=(x0/w,y0/h,x1/w,y1/h);
+    if a<0.25||c>0.75||b<0.0||d>0.85||
+       !(0.05..=0.22).contains(&(c-a))||
+       !(0.08..=0.32).contains(&(d-b)) {return None;}
+    let dy=target-(b+d)*0.5;
+    if dy.abs()>0.35||b+dy<0.0||d+dy>1.0 {return None;}
+    Some(dy*h)
+}
+pub fn end_companion(target:f32) -> u32 {
+    let Some(s)=COMPANION.with(|s|s.borrow_mut().take()) else {return 0;};
+    if s.invalid||s.count!=4 {return 0;}
+    let q=queue();
+    let mut pending=q.pending.lock().unwrap_or_else(|e|e.into_inner());
+    if q.generation.load(std::sync::atomic::Ordering::Relaxed)!=s.generation {return 0;}
+    let mut b=[f32::INFINITY,f32::INFINITY,f32::NEG_INFINITY,f32::NEG_INFINITY];
+    for i in s.indices {
+        let Some(Cmd::Triangle(t))=pending.get(i) else {return 0;};
+        for v in t {
+            if !v.x.is_finite()||!v.y.is_finite(){return 0;}
+            b[0]=b[0].min(v.x);b[1]=b[1].min(v.y);
+            b[2]=b[2].max(v.x);b[3]=b[3].max(v.y);
+        }
+    }
+    let (w,h)=crate::api::sst::screen();
+    if (w,h)!=(1024,768) {return 0;}
+    let Some(dy)=companion_offset(b,w as f32,h as f32,target) else {return 0;};
+    for i in s.indices {
+        if let Cmd::Triangle(t)=&mut pending[i] {
+            for v in t {v.y+=dy;}
+        }
+    }
+    1
+}
+#[cfg(test)]
+mod companion_tests {
+    use super::*;
+    #[test]
+    fn bounds_align_as_group() {
+        for [a,b,c,d] in [[0.41492,0.15910,0.53748,0.35083],
+                         [0.45264,0.33960,0.56757,0.53939],
+                         [0.44226,0.09912,0.55750,0.32495]] {
+            let dy=companion_offset([a*1024.0,b*768.0,c*1024.0,d*768.0],1024.0,768.0,0.2699).unwrap();
+            assert!(((b+d)*0.5+dy/768.0-0.2699).abs()<0.00001);
+        }
+        assert!(companion_offset([0.0,0.0,1024.0,768.0],1024.0,768.0,0.2699).is_none());
+        assert!(companion_offset([f32::NAN,0.0,1.0,1.0],1024.0,768.0,0.2699).is_none());
+    }
+}
+'''
+COMPANION_PUSH = r'''pub fn push(c: Cmd) {
+    let q=queue();
+    let mut pending=q.pending.lock().unwrap_or_else(|e|e.into_inner());
+    COMPANION.with(|s| {
+        if let Some(s)=s.borrow_mut().as_mut() {
+            if q.generation.load(std::sync::atomic::Ordering::Relaxed)!=s.generation {
+                s.invalid=true;
+            }
+            match &c {
+                Cmd::Triangle(_) => {
+                    if s.count<4 {s.indices[s.count]=pending.len();s.count+=1;}
+                    else {s.invalid=true;}
+                }
+                Cmd::Line(_)|Cmd::Point(_)|Cmd::Read(_)|Cmd::Swap|
+                Cmd::Open{..}|Cmd::Clear{..}|Cmd::Lfb(_)=>s.invalid=true,
+                _=>{}
+            }
+        }
+    });
+    pending.push(c);
+}'''
+COMPANION_EXPORTS = r'''
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "system" fn r2fixBeginCompanion() -> u32 { crate::cmd::begin_companion() }
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "system" fn r2fixEndCompanion(target: f32) -> u32 { crate::cmd::end_companion(target) }
+'''
+
 def substitute(source: str, old: str, new: str, count: int = 1) -> str:
     if source.count(old) != count:
         raise SystemExit(f"Pinned GameFrame layout changed (need {count} copies): {old!r}")
@@ -339,7 +446,8 @@ def install(root: pathlib.Path) -> None:
     probe = source / "render_probe.rs"
     renderer = source / "render" / "mod.rs"
     draw = source / "api" / "draw.rs"
-    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer, draw)) or probe.exists():
+    cmd = source / "cmd.rs"
+    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer, draw, cmd)) or probe.exists():
         raise SystemExit("Pinned GameFrame sources missing or probe already installed")
     a, b, c, d = (p.read_text(encoding="utf-8") for p in (lib, sst, lfb, tex))
     a = substitute(a, "#[cfg(windows)]\nmod fps_limit;",
@@ -395,11 +503,20 @@ def install(root: pathlib.Path) -> None:
                    "    let prepared = t.map(|v| prepare(v, s));\n"
                    "    crate::render_probe::companion_triangle(&prepared);\n"
                    "    push(Cmd::Triangle(prepared));")
+    q = cmd.read_text(encoding="utf-8")
+    q = substitute(q, "    pending: Mutex<Vec<Cmd>>,", "    pending: Mutex<Vec<Cmd>>,\n    generation: std::sync::atomic::AtomicU32,")
+    q = substitute(q, "Queue { pending: Mutex::new(Vec::with_capacity(4096)), send }",
+                   "Queue { pending: Mutex::new(Vec::with_capacity(4096)), generation: std::sync::atomic::AtomicU32::new(0), send }")
+    q = substitute(q, "pub fn push(c: Cmd) {\n    queue().pending.lock().unwrap_or_else(|e| e.into_inner()).push(c);\n}", COMPANION_PUSH)
+    q = substitute(q, "    let batch = std::mem::take(&mut *q.pending.lock().unwrap_or_else(|e| e.into_inner()));",
+                   "    let batch = {\n        let mut pending=q.pending.lock().unwrap_or_else(|e|e.into_inner());\n        q.generation.fetch_add(1,std::sync::atomic::Ordering::Relaxed);\n        std::mem::take(&mut *pending)\n    };")
+    q += COMPANION_QUEUE
+    a += COMPANION_EXPORTS
     # All replacements have been verified before mutating any upstream file.
-    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e),(draw,g)):
+    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e),(draw,g),(cmd,q)):
         path.write_text(contents,encoding="utf-8")
     probe.write_text(MODULE,encoding="utf-8")
-    print("Applied read-only Rayman2Fix Glide color-path diagnostics (single log)")
+    print("Applied Rayman2Fix Glide diagnostics and guarded companion queue translation")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
