@@ -6166,12 +6166,10 @@ thread_local DWORD g_sdl_f1_delivery_tick=0;
 thread_local bool g_sdl_f1_delivery_pending=false;
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
 thread_local int g_controller_drawn_scope=0;
-thread_local bool g_companion_motion_reset=true;
 // Diagnostic epochs are independent of MENU/PAUSE and reset after each
 // displayed page. A previous PAUSE visit must never consume MENU evidence.
 struct ControllerCompanionTrace {
     unsigned frames=0,accepted=0,rejected=0,scope_mismatch=0;
-    unsigned render_roots=0,render_matches=0,render_applied=0,render_refused=0;
 };
 thread_local ControllerCompanionTrace g_controller_companion_trace[2]{};
 thread_local bool g_controller_connected=false;
@@ -7746,292 +7744,6 @@ void write_jump(BYTE* at, const void* destination) {
 // 0x4711F6 (script 409), 0x47189B (other actor setup),
 // 0x475C53 and 0x475C8E (TextSuperImposed-native text).
 // This changes only normalized screen X, not world 3D geometry.
-#if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE && defined(RAYMAN2FIX_BUNDLED_SDL3)
-// Root-only render interception. Verified against the approved CD
-// instruction bytes and corroborated by HIE_fn_bSendSPOToFixViewport.
-// We never change a scene object or its local/global matrices. The
-// native camera stack copies our temporary matrix synchronously.
-using CompanionRootDraw=void (__cdecl*)(void*,void*,long,long);
-using CompanionCameraPush=void (__cdecl*)(void*);
-CompanionRootDraw g_companion_root_draw=nullptr;
-CompanionCameraPush g_companion_camera_push=nullptr;
-bool g_companion_render_installed=false;
-thread_local void* g_companion_render_actor=nullptr;
-thread_local void* g_companion_render_viewport=nullptr;
-thread_local r2fix::PadCompanionGeometryBounds* g_companion_geometry=nullptr;
-
-bool companion_read(std::uintptr_t address,void* value,SIZE_T length) noexcept {
-    SIZE_T got=0;
-    return address>=0x10000u && address+length>=address &&
-        ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),
-                          value,length,&got) && got==length;
-}
-bool companion_word(std::uintptr_t address,std::uint32_t& value) noexcept {
-    return companion_read(address,&value,sizeof(value));
-}
-template<std::size_t N>
-bool companion_name_link(std::uint32_t standard,unsigned field,
-                         const char (&name)[N]) noexcept {
-    std::uint32_t record=0,back=0,self=0;
-    char actual[N]{};
-    return companion_word(std::uintptr_t(standard)+field+4,record) && record>=0x10000u &&
-        companion_word(record,back) && back==standard+field &&
-        companion_word(std::uintptr_t(record)+12,self) && self==record+24 &&
-        companion_read(std::uintptr_t(record)+24,actual,sizeof(actual)) &&
-        std::memcmp(actual,name,N)==0;
-}
-bool verified_menu_companion_actor(void* actor,std::array<std::uint32_t,3>& ids) noexcept {
-    const auto so=reinterpret_cast<std::uintptr_t>(actor);
-    std::uint32_t kind=0,perso=0,stdgame=0,back=0,flags=0;
-    return companion_word(so,kind) && kind==2 &&
-        companion_word(so+0x30,flags) && (flags&0x20)!=0 &&
-        companion_word(so+4,perso) && perso>=0x10000u &&
-        companion_word(std::uintptr_t(perso)+4,stdgame) && stdgame>=0x10000u &&
-        companion_word(std::uintptr_t(stdgame)+12,back) && back==so &&
-        companion_read(stdgame,ids.data(),sizeof(ids)) &&
-        ids==std::array<std::uint32_t,3>{2,11,11} &&
-        companion_name_link(stdgame,0x38,"YAM_CurseurMenu_I1") &&
-        companion_name_link(stdgame,0x5C,"ARG_CurseurMenu");
-}
-void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask,long culling) {
-    const auto saved_actor=g_companion_render_actor;
-    const auto saved_viewport=g_companion_render_viewport;
-    const auto saved_geometry=g_companion_geometry;
-    g_companion_render_actor=nullptr;g_companion_render_viewport=nullptr;
-    g_companion_geometry=nullptr;
-    // Scope the actual visible four-triangle candidate in the verified
-    // controller menu; diagnostics are optional, translation is not.
-    // No actor matrices are changed.
-    const bool scope=viewport==g_approved_overlay_viewport &&
-        controller_info_scope()==1;
-    if(viewport==g_approved_overlay_viewport && !scope)g_companion_motion_reset=true;
-    r2fix::PadCompanionGeometryBounds geometry{};
-    std::array<std::uint32_t,3> ids{};
-    std::uint32_t kind=0,flags=0,children=0;
-    bool matched=false,visible_candidate=false,started=false,shifted=false;
-    using Begin=unsigned (WINAPI*)(unsigned);
-    using End=unsigned (WINAPI*)(float);
-    End finish=nullptr;
-    unsigned serial=0;
-    if(scope) {
-        matched=verified_menu_companion_actor(actor,ids);
-        const auto so=reinterpret_cast<std::uintptr_t>(actor);
-        companion_word(so,kind);
-        companion_word(so+0x30,flags);
-        companion_word(so+0x10,children);
-        // Keep the entire root dispatch scoped, including synchronous
-        // descendant geometry, but never tag a separate unrelated root.
-        if(g_log)g_companion_geometry=&geometry;
-        // Three independent visits identified this exact alternative
-        // root: one child, four submitted triangles; cursor-linked
-        // (2,11,11) had zero. ids are populated only after back-link
-        // validation in verified_menu_companion_actor.
-        visible_candidate=!matched && kind==2u && flags==0x21u &&
-            children==1u && ids==std::array<std::uint32_t,3>{10,10,65536};
-        if(visible_candidate) {
-            if(auto module=GetModuleHandleW(L"glide2x.dll")) {
-                auto begin=reinterpret_cast<Begin>(GetProcAddress(module,"_r2fixBeginCompanionVisit@4"));
-                if(!begin)begin=reinterpret_cast<Begin>(GetProcAddress(module,"r2fixBeginCompanionVisit"));
-                finish=reinterpret_cast<End>(GetProcAddress(module,"_r2fixEndCompanion@4"));
-                if(!finish)finish=reinterpret_cast<End>(GetProcAddress(module,"r2fixEndCompanion"));
-                if(begin&&finish) {
-                    started=begin(unsigned(g_companion_motion_reset))!=0;
-                    if(started)g_companion_motion_reset=false;
-                }
-            }
-        }
-        auto& trace=g_controller_companion_trace[0];
-        serial=++trace.render_roots;
-        if(matched)++trace.render_matches;
-    }
-    g_companion_root_draw(viewport,actor,mask,culling);
-    if(started)shifted=finish(r2fix::pad_info_companion_visual_center())!=0;
-    if(visible_candidate && g_log) {
-        auto& trace=g_controller_companion_trace[0];
-        ++(shifted?trace.render_applied:trace.render_refused);
-    }
-    g_companion_geometry=saved_geometry;
-    g_companion_render_actor=saved_actor;g_companion_render_viewport=saved_viewport;
-    if(g_log && scope && (serial<=16u || serial%120u==1u || serial%120u==2u)) {
-        char msg[520]{};
-        std::snprintf(msg,sizeof(msg),
-            "RUNTIME-CONTROLLER-GEOMETRY: scope=MENU root=%u identity=%s kind=%u types=%u,%u,%u flags=0x%x children=%u triangles=%u invalid=%u bounds=%.5f,%.5f..%.5f,%.5f source=glide-prepared-top-left candidate=%u bridge_started=%u shifted=%u target_y=%.5f",
-            serial,matched?"cursor-linked":"other",unsigned(kind),
-            unsigned(ids[0]),unsigned(ids[1]),unsigned(ids[2]),unsigned(flags),unsigned(children),
-            geometry.triangles,geometry.invalid,double(geometry.min_x),double(geometry.min_y),
-            double(geometry.max_x),double(geometry.max_y),unsigned(visible_candidate),
-            unsigned(started),unsigned(shifted),double(r2fix::pad_info_companion_visual_center()));
-        log_line(msg);
-        if(visible_candidate) {
-            // Read native root and child local/global translations on the
-            // exact same draw as the measured geometry. This is diagnostic
-            // only: do not infer a projection or write the scene matrices.
-            const auto root=reinterpret_cast<std::uintptr_t>(actor);
-            std::uint32_t child=0;
-            companion_word(root+8,child);
-            auto describe=[&](std::uintptr_t so,unsigned field,
-                              std::array<float,3>& xyz)->bool {
-                std::uint32_t matrix=0,type=0;
-                return so>=0x10000u && companion_word(so+field,matrix) &&
-                    matrix>=0x10000u && companion_word(matrix,type) &&
-                    type>=1u && type<=4u &&
-                    companion_read(std::uintptr_t(matrix)+4,xyz.data(),sizeof(xyz)) &&
-                    std::isfinite(xyz[0])&&std::isfinite(xyz[1])&&std::isfinite(xyz[2]);
-            };
-            std::array<float,3> rl{},rg{},cl{},cg{};
-            const bool rlok=describe(root,0x20,rl),rgok=describe(root,0x24,rg);
-            const bool clok=describe(child,0x20,cl),cgok=describe(child,0x24,cg);
-            char anchor[520]{};
-            std::snprintf(anchor,sizeof(anchor),
-                "RUNTIME-CONTROLLER-ANCHOR: root=%u valid=%u,%u,%u,%u root_local=%.5f,%.5f,%.5f root_global=%.5f,%.5f,%.5f child_local=%.5f,%.5f,%.5f child_global=%.5f,%.5f,%.5f",
-                serial,unsigned(rlok),unsigned(rgok),unsigned(clok),unsigned(cgok),
-                double(rl[0]),double(rl[1]),double(rl[2]),
-                double(rg[0]),double(rg[1]),double(rg[2]),
-                double(cl[0]),double(cl[1]),double(cl[2]),
-                double(cg[0]),double(cg[1]),double(cg[2]));
-            log_line(anchor);
-        }
-    }
-}
-void __cdecl controller_companion_camera_push(void* actor) {
-    // Let the original push build its real camera-space matrix, even for
-    // the recognized actor. The previous version wrongly treated a local
-    // matrix origin as a world-space point on one fixed depth plane.
-    const bool targeted=actor==g_companion_render_actor &&
-        g_companion_render_viewport!=nullptr;
-    g_companion_camera_push(actor);
-    if(!targeted)return;
-    const auto base=reinterpret_cast<std::uintptr_t>(g_approved_overlay_viewport)
-        -kNativeUiViewportRva;
-    struct Position {std::uint32_t type; r2fix::PadCompanionVec translation;std::array<float,18> basis;};
-    static_assert(sizeof(Position)==88,"native matrix ABI");
-    // 0x45B850 initializes the fixed stack at 0x514EE0, count=1.
-    // 0x45B890 pushes the root at +88, count=2 and sets 0x514D64
-    // to the current entry. Only this verified scratch entry is writable.
-    constexpr std::uintptr_t stack_root_rva=0x114EE0u+88u;
-    std::uint32_t count=0,current=0,spec=0,cam=0;
-    Position matrix{};r2fix::PadCompanionCamera camera{};
-    struct Sphere {r2fix::PadCompanionVec center;float radius;};
-    Sphere sphere{};r2fix::PadCompanionVec bound_camera{};
-    bool sphere_read=false,bound_used=false;
-    std::uint32_t actor_flags=0,bound=0;
-    r2fix::PadCompanionProjection projected{};
-    const auto vp=reinterpret_cast<std::uintptr_t>(g_companion_render_viewport);
-    const char* reason="stack";
-    bool ok=companion_word(base+0x11606Cu,count)&&count==2u&&
-        companion_word(base+0x114D64u,current)&&current==base+stack_root_rva&&
-        companion_read(current,&matrix,sizeof(matrix))&&matrix.type>=2&&matrix.type<=4;
-    if(ok) {
-        reason="camera";
-        ok=companion_word(vp+0x0c,camera.width)&&companion_word(vp+0x08,camera.height)&&
-            companion_word(vp+0x68,spec)&&companion_word(spec,cam)&&
-            companion_word(std::uintptr_t(cam)+8,camera.mode)&&
-            companion_read(std::uintptr_t(cam)+0x6c,&camera.near_z,4)&&
-            companion_read(std::uintptr_t(cam)+0x74,&camera.screen,4)&&
-            companion_read(std::uintptr_t(cam)+0x78,&camera.sx,4)&&
-            companion_read(std::uintptr_t(cam)+0x7c,&camera.sy,4)&&
-            companion_read(std::uintptr_t(cam)+0x84,&camera.tx,4)&&
-            companion_read(std::uintptr_t(cam)+0x88,&camera.ty,4);
-    }
-    if(ok) {
-        // HIE_tdstSuperObject +0x34 is the bounding volume. Type bit
-        // 0x10 distinguishes a box; only a verified actor sphere is used.
-        const auto so=reinterpret_cast<std::uintptr_t>(actor);
-        sphere_read=companion_word(so+0x30,actor_flags)&&
-            !(actor_flags&0x10u)&&companion_word(so+0x34,bound)&&
-            companion_read(bound,&sphere,sizeof(sphere));
-        bound_used=sphere_read&&r2fix::pad_info_companion_bound_project(
-            camera,matrix.type,matrix.translation,matrix.basis,sphere.center,
-            sphere.radius,projected,bound_camera);
-        reason="projection";
-        ok=bound_used||r2fix::pad_info_companion_camera_project(
-            camera,matrix.translation,projected);
-    }
-    if(ok) {
-        // Modify only the transient camera stack translation Y. Native
-        // child pushes inherit it, native pop discards it. No scene
-        // local/global matrix, script, camera, scale or other actor write.
-        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(current)+8),
-                    &projected.translation[1],sizeof(float));
-        reason="ok";
-    }
-    if(g_log) {
-        auto& trace=g_controller_companion_trace[0];
-        auto& n=ok?trace.render_applied:trace.render_refused;
-        ++n;
-        if(n<=8u) {
-            char msg[680]{};
-            std::snprintf(msg,sizeof(msg),
-                "RUNTIME-CONTROLLER-RENDER: candidate=YAM_CurseurMenu_I1 identity=linked scope=MENU applied=%u reason=%s anchor=%s stack_count=%u matrix_type=%u mode=%u viewport=%ux%u camera_xyz=%.5f,%.5f,%.5f near=%.5f screen=%.5f scale=%.5f,%.5f trans=%.5f,%.5f sphere_read=%u sphere_local=%.5f,%.5f,%.5f radius=%.5f sphere_camera=%.5f,%.5f,%.5f flags=0x%x native_x=%.5f native_y=%.5f target_y=%.5f scene_write=0",
-                unsigned(ok),reason,bound_used?"sphere-center":"origin",unsigned(count),unsigned(matrix.type),camera.mode,camera.width,camera.height,
-                double(matrix.translation[0]),double(matrix.translation[1]),double(matrix.translation[2]),
-                double(camera.near_z),double(camera.screen),double(camera.sx),double(camera.sy),double(camera.tx),double(camera.ty),
-                unsigned(sphere_read),double(sphere.center[0]),double(sphere.center[1]),double(sphere.center[2]),double(sphere.radius),
-                double(bound_camera[0]),double(bound_camera[1]),double(bound_camera[2]),unsigned(actor_flags),
-                double(projected.x),double(projected.y),double(ok?projected.target_y:r2fix::pad_info_companion_visual_center()));
-            log_line(msg);
-            // Bounded read-only fallback evidence for another diagnosis:
-            // native root local/global positions and the first child matrix.
-            if(!ok && n<=2u) {
-                const auto so=reinterpret_cast<std::uintptr_t>(actor);
-                std::uint32_t local=0,global=0,child=0,child_local=0,child_kind=0;
-                Position lm{},gm{},cm{};
-                const bool l=companion_word(so+0x20,local)&&companion_read(local,&lm,sizeof(lm));
-                const bool g=companion_word(so+0x24,global)&&companion_read(global,&gm,sizeof(gm));
-                const bool ch=companion_word(so+8,child)&&companion_word(child,child_kind)&&
-                    companion_word(std::uintptr_t(child)+0x20,child_local)&&companion_read(child_local,&cm,sizeof(cm));
-                char detail[420]{};
-                std::snprintf(detail,sizeof(detail),
-                    "RUNTIME-CONTROLLER-RENDER-DETAIL: local_valid=%u xyz=%.5f,%.5f,%.5f global_valid=%u xyz=%.5f,%.5f,%.5f child_valid=%u child_kind=%u xyz=%.5f,%.5f,%.5f (read-only)",
-                    unsigned(l),double(lm.translation[0]),double(lm.translation[1]),double(lm.translation[2]),
-                    unsigned(g),double(gm.translation[0]),double(gm.translation[1]),double(gm.translation[2]),
-                    unsigned(ch),unsigned(child_kind),double(cm.translation[0]),double(cm.translation[1]),double(cm.translation[2]));
-                log_line(detail);
-            }
-        }
-    }
-}
-void install_controller_companion_render() {
-    if(g_companion_render_installed || !g_original_screen_to_vertex ||
-       !g_approved_overlay_viewport)return;
-    auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
-    if(!base)return;
-    const auto* mz=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if(mz->e_magic!=IMAGE_DOS_SIGNATURE||mz->e_lfanew<=0||mz->e_lfanew>=0x1000)return;
-    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+mz->e_lfanew);
-    if(pe->Signature!=IMAGE_NT_SIGNATURE||pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386||
-       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp||
-       pe->OptionalHeader.SizeOfImage!=0x1D7000u)return;
-    // Verify both exact callsites, their surrounding instructions, and
-    // the native push-copy entry. No generic render or world hook.
-    constexpr BYTE root_site[]={0x51,0x50,0x55,0xE8,0x45,0xFD,0xFF,0xFF,0x83,0xC4,0x10};
-    constexpr BYTE push_site[]={0x83,0xC4,0x04,0x55,0xE8,0xB6,0xF5,0xFF,0xFF,0x8B,0x45,0x00};
-    constexpr BYTE native_push[]={0xA1,0x6C,0x60,0x51,0x00,0x85,0xC0,0x74,0x45,0x83,0xF8,0x32,0x74,0x40};
-    constexpr BYTE root_entry[]={0x83,0xEC,0x18,0x53,0x55,0x8B,0x6C,0x24,0x28};
-    constexpr BYTE stack_init[]={0x8B,0x44,0x24,0x04,0xC7,0x05,0x6C,0x60,0x51,0x00,0x00,0x00,0x00,0x00,0x56,0x57,0x8B,0x48,0x68,0xBF,0xE0,0x4E,0x51,0x00};
-    constexpr BYTE stack_current[]={0x8D,0x0C,0xC5,0x88,0x4E,0x51,0x00,0xB0,0x01,0x89,0x0D,0x64,0x4D,0x51,0x00};
-    constexpr BYTE original_push[]={0x8B,0x44,0x24,0x04,0x8B,0x48,0x20,0x51,0xE8,0x83,0xF8,0xFF,0xFF,0x83,0xC4,0x04,0xC3};
-    if(std::memcmp(base+0x5CCE3,root_site,sizeof(root_site))||
-       std::memcmp(base+0x5CA41,push_site,sizeof(push_site))||
-       reinterpret_cast<std::uintptr_t>(base)!=0x400000u||
-       std::memcmp(base+0x5B850,stack_init,sizeof(stack_init))||
-       std::memcmp(base+0x5B8CE,stack_current,sizeof(stack_current))||
-       std::memcmp(base+0x5B890,native_push,sizeof(native_push))||
-       std::memcmp(base+0x5CA30,root_entry,sizeof(root_entry))||
-       std::memcmp(base+0x5C000,original_push,sizeof(original_push))) {
-        log_line("RUNTIME-CONTROLLER-RENDER: installation-refused native bytes mismatch");return;
-    }
-    BYTE* root=base+0x5CCE6;
-    DWORD root_protect=0;
-    if(!VirtualProtect(root,5,PAGE_EXECUTE_READWRITE,&root_protect))return;
-    g_companion_root_draw=reinterpret_cast<CompanionRootDraw>(base+0x5CA30);
-    write_jump(root,reinterpret_cast<const void*>(&controller_companion_root_draw));root[0]=0xE8;
-    FlushInstructionCache(GetCurrentProcess(),root,5);
-    DWORD ignored=0;VirtualProtect(root,5,root_protect,&ignored);
-    g_companion_render_installed=true;
-    log_line("RUNTIME-CONTROLLER-RENDER: installed scoped four-triangle Glide translation with rigid per-visit offset; camera-stack write disabled; MENU source Y disabled; Pause unchanged");
-}
-#endif
 void __cdecl centered_native_screen_to_vertex(
         void* viewport,void* out_vertex,float x,float y,float depth) {
     const auto original=g_original_screen_to_vertex;
@@ -9037,9 +8749,8 @@ void __cdecl standalone_video_flip() {
             if(trace.frames==1u || trace.frames==30u || trace.frames==120u) {
                 char msg[320]{};
                 std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-CONTROLLER-COMPANION: summary scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u render_roots=%u render_matches=%u render_applied=%u render_refused=%u",
-                    scope==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch,
-                    trace.render_roots,trace.render_matches,trace.render_applied,trace.render_refused);
+                    "RUNTIME-CONTROLLER-COMPANION: summary scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
+                    scope==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
                 log_line(msg);
             }
         }
@@ -9054,14 +8765,12 @@ void __cdecl standalone_video_flip() {
             }
         }
     }
-    if(previous==1 && g_controller_drawn_scope!=1)g_companion_motion_reset=true;
     if(g_log && previous>=1 && previous<=2 && previous!=g_controller_drawn_scope) {
         auto& trace=g_controller_companion_trace[previous-1];
         char msg[320]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-CONTROLLER-COMPANION: close scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u render_roots=%u render_matches=%u render_applied=%u render_refused=%u",
-            previous==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch,
-            trace.render_roots,trace.render_matches,trace.render_applied,trace.render_refused);
+            "RUNTIME-CONTROLLER-COMPANION: close scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
+            previous==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
         log_line(msg);
         trace={};
     }
@@ -9984,16 +9693,6 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadD
 #endif
 }
 
-// Called synchronously by the pinned GameFrame draw API after culling and
-// native origin conversion. No game pointers, image data or vertex writes.
-extern "C" __declspec(dllexport) void __cdecl Rayman2Fix_TraceCompanionTriangle(
-    float ax,float ay,float bx,float by,float cx,float cy) noexcept {
-#if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE && defined(RAYMAN2FIX_BUNDLED_SDL3)
-    if(g_companion_geometry)g_companion_geometry->add(ax,ay,bx,by,cx,cy);
-#else
-    (void)ax;(void)ay;(void)bx;(void)by;(void)cx;(void)cy;
-#endif
-}
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {
     return 2;
 }
@@ -10115,7 +9814,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
         // Native companion positioning is also needed at true 4:3.
         install_approved_overlay_source_patch();
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE && defined(RAYMAN2FIX_BUNDLED_SDL3)
-        install_controller_companion_render();
+        log_line("RUNTIME-CONTROLLER-RENDER: MENU butterfly and title native; no root or Glide translation hook; Pause unchanged");
 #endif
         // Hook the common native 2D entry before the game draws any
         // UI; the downstream driver callback monitor still handles

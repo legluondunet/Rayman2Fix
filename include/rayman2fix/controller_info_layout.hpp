@@ -24,8 +24,10 @@ inline bool pad_info_native_title(bool pause,float& x0,float& y0,float& x1,float
     if(!std::isfinite(x0)||!std::isfinite(x1)||!std::isfinite(y0)||!std::isfinite(y1)||
        x0<12.f||x1>88.f||y0<7.f||y1>32.f||
        x1<=x0||x1-x0>10.f||y1<=y0||y1-y0>9.f)return false;
-    // MENU reserves space beneath the title for the full-size butterfly.
-    y0=12.f;y1=17.f;return true;
+    // MENU keeps the original title band and all glyph animation.
+    // The independently validated PAUSE layout remains unchanged.
+    if(pause){y0=12.f;y1=17.f;}
+    return true;
 }
 // Both companions share the same visual-center target. Their native
 // meshes have different origin-to-visible-center offsets. Preserve the
@@ -41,11 +43,11 @@ constexpr float pad_info_companion_render_anchor() noexcept {
 }
 inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,float x,float& y,float depth,
                                      bool pause=false) noexcept {
-    if(!page||!viewport||route>1u||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(depth)||
+    if(!pause||!page||!viewport||route>1u||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(depth)||
        x<0.40f||x>0.64f||depth<0.f||depth>0.25f)return false;
-    if(y<(pause?0.34f:0.08f)||y>0.84f)return false;
-    // Keep the older MENU path as fallback until render-stage validation.
-    y=(pause?pad_info_companion_visual_center()+kPauseCompanionMeshOffset:0.282f)
+    if(y<0.34f||y>0.84f)return false;
+    // PAUSE only. MENU's native position is never changed.
+    y=pad_info_companion_visual_center()+kPauseCompanionMeshOffset
         +(y-0.5f)*0.014f;
     return true;
 }

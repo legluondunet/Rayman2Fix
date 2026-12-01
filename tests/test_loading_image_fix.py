@@ -5,7 +5,6 @@ import subprocess
 import tempfile
 import unittest
 from tools.gameframe.apply_loading_image_fix import install, MODULE
-from tools.gameframe.apply_render_probe import COMPANION_QUEUE
 
 class LoadingImageFixTests(unittest.TestCase):
     def fixtures(self, root):
@@ -90,25 +89,6 @@ class LoadingImageFixTests(unittest.TestCase):
             shutil.copyfile(pathlib.Path(__file__).resolve().parents[1]/"tools/gameframe/loading_art_source.rs",root/"loading_art_source.rs")
             binary=root/"loading-tests"
             subprocess.run(["rustc","--edition=2021","--test",str(root/"harness.rs"),"-o",str(binary)],check=True)
-            subprocess.run([str(binary)],check=True)
-
-    @unittest.skipUnless(shutil.which("rustc"), "Rust compiler unavailable")
-    def test_rust_companion_motion_and_first_frame_geometry(self):
-        # Compile the exact production pure helpers and their embedded
-        # Rust tests, independently of the Win32 renderer and queue.
-        start = COMPANION_QUEUE.index("#[derive(Default)]\nstruct CompanionMotion")
-        end = COMPANION_QUEUE.index("thread_local! {", start)
-        offset_start = COMPANION_QUEUE.index("fn companion_offset(")
-        offset_end = COMPANION_QUEUE.index("pub fn end_companion(", offset_start)
-        tests_start = COMPANION_QUEUE.index("#[cfg(test)]\nmod companion_tests")
-        source = (COMPANION_QUEUE[start:end] +
-                  COMPANION_QUEUE[offset_start:offset_end] +
-                  COMPANION_QUEUE[tests_start:])
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            (root/"companion.rs").write_text(source, encoding="utf-8")
-            binary = root/"companion-tests"
-            subprocess.run(["rustc","--edition=2021","--test",str(root/"companion.rs"),"-o",str(binary)],check=True)
             subprocess.run([str(binary)],check=True)
 
     def test_upstream_drift_aborts_without_writing(self):

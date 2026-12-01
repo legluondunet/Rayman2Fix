@@ -32,12 +32,10 @@ def main(path, definitions):
     # Upstream intentionally exports the ordinary Rust DLL entry point
     # and a Glide 2.11 splash compatibility alias in addition to its 156
     # canonical Glide API calls; neither should be treated as an ABI error.
-    expected_extras = {"DllMain", "grSplash21", "_r2fixDrawControllerOverlay@40", "r2fixDrawControllerOverlay",
-                       "_r2fixBeginCompanionVisit@4", "r2fixBeginCompanionVisit",
-                       "_r2fixEndCompanion@4", "r2fixEndCompanion"}
+    expected_extras = {"DllMain", "grSplash21", "_r2fixDrawControllerOverlay@40", "r2fixDrawControllerOverlay"}
     unknown_extra = sorted(actual - declared - expected_extras)
     print(f"GameFrame PE32 x86 Glide: expected 156 canonical exports; actual {len(actual)}")
-    private_missing = {"_r2fixDrawControllerOverlay@40", "_r2fixBeginCompanionVisit@4", "_r2fixEndCompanion@4"} - actual
+    private_missing = {"_r2fixDrawControllerOverlay@40"} - actual
     if missing or unknown_extra or ESSENTIAL - actual or private_missing:
         raise ValueError(f"Glide export mismatch: missing={missing}, "
                          f"unexpected_extra={unknown_extra}, "

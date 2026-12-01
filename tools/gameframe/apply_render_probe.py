@@ -249,70 +249,6 @@ pub fn loading_presented() {
         }
     });
 }
-// Only debug builds of the session (Debug.Log=1) sample submitted geometry.
-// The fix's thread-local root scope rejects all unassociated calls. Keep
-// the optional bridge cached; the runtime is resident until game exit.
-pub fn companion_triangle(v: &[crate::cmd::Vertex;3]) {
-    if !active() { return; }
-    use std::ffi::c_void;
-    type Trace = unsafe extern "C" fn(f32,f32,f32,f32,f32,f32);
-    static TRACE: OnceLock<Option<Trace>> = OnceLock::new();
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
-        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
-    }
-    let Some(trace) = *TRACE.get_or_init(|| unsafe {
-        let name = [102u16,105,120,46,100,108,108,0];
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() { return None; }
-        let mut proc=GetProcAddress(module,b"Rayman2Fix_TraceCompanionTriangle\0".as_ptr());
-        if proc.is_null() { proc=GetProcAddress(module,b"_Rayman2Fix_TraceCompanionTriangle\0".as_ptr()); }
-        if proc.is_null() { None } else { Some(std::mem::transmute::<*mut c_void,Trace>(proc)) }
-    }) else { return; };
-    let (w,h)=crate::api::sst::screen();
-    if w==0 || h==0 { return; }
-    let (w,h)=(w as f32,h as f32);
-    unsafe { trace(v[0].x/w,v[0].y/h,v[1].x/w,v[1].y/h,v[2].x/w,v[2].y/h); }
-}
-// Measure the actual queued center, not just the requested anchor.
-// Per-visit aggregate, no per-frame disk writes.
-#[derive(Default)]
-struct CompanionMotionStats {
-    frames:u32,
-    native_min:f32,
-    native_max:f32,
-    rendered_min:f32,
-    rendered_max:f32,
-}
-thread_local! {
-    static COMPANION_MOTION_STATS:std::cell::RefCell<CompanionMotionStats> =
-        std::cell::RefCell::new(CompanionMotionStats::default());
-}
-pub fn reset_companion_motion_probe() {
-    if !active() {return;}
-    COMPANION_MOTION_STATS.with(|s|*s.borrow_mut()=CompanionMotionStats::default());
-}
-pub fn companion_motion(native:f32,rendered:f32,target:f32) {
-    if !active() {return;}
-    COMPANION_MOTION_STATS.with(|s| {
-        let mut s=s.borrow_mut();
-        if s.frames==0 {
-            s.native_min=native;s.native_max=native;
-            s.rendered_min=rendered;s.rendered_max=rendered;
-        } else {
-            s.native_min=s.native_min.min(native);
-            s.native_max=s.native_max.max(native);
-            s.rendered_min=s.rendered_min.min(rendered);
-            s.rendered_max=s.rendered_max.max(rendered);
-        }
-        s.frames=s.frames.saturating_add(1);
-        if matches!(s.frames,1|30|120) || (s.frames<=18000 && s.frames%600==0) {
-            line(&format!("CONTROLLER-COMPANION-MOTION: frames={} native_y={:.5}..{:.5} rendered_y={:.5}..{:.5} target_y={:.5} offset_y={:.5} mode=rigid-visit",
-                s.frames,s.native_min,s.native_max,s.rendered_min,s.rendered_max,target,rendered-native));
-        }
-    });
-}
 pub fn loading_corrected() {
     static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
@@ -363,165 +299,6 @@ pub fn palette(kind: u32, first: i32, last: i32) {
 }
 '''
 
-COMPANION_QUEUE = r'''
-#[derive(Default)]
-struct CompanionScope {
-    generation: u32,
-    indices: [usize;4],
-    count: usize,
-    invalid: bool,
-}
-// Experimental rigid translation: capture one offset per MENU visit.
-// Do not use the frame's bounding-box center to update that offset.
-// Native inter-frame movement, including asymmetric wing geometry,
-// is therefore preserved exactly while the actor's entry is relocated.
-#[derive(Default)]
-struct CompanionMotion {
-    offset: Option<f32>,
-}
-impl CompanionMotion {
-    fn observe(&mut self,initial_offset:f32) -> f32 {
-        *self.offset.get_or_insert(initial_offset)
-    }
-}
-thread_local! {
-    static COMPANION: std::cell::RefCell<Option<CompanionScope>> =
-        const { std::cell::RefCell::new(None) };
-    static COMPANION_MOTION: std::cell::RefCell<CompanionMotion> =
-        std::cell::RefCell::new(CompanionMotion::default());
-}
-// The original game thread calls begin/end synchronously around only the
-// structurally verified root. The queue retains original interleaved state
-// changes; no buffering, replay, scene writes or render-thread hooks.
-pub fn begin_companion(reset:bool) -> u32 {
-    COMPANION.with(|s| {
-        let mut s=s.borrow_mut();
-        if s.is_some() { return 0; }
-        if reset {
-            COMPANION_MOTION.with(|m| *m.borrow_mut()=CompanionMotion::default());
-            crate::render_probe::reset_companion_motion_probe();
-        }
-        let generation=queue().generation.load(std::sync::atomic::Ordering::Relaxed);
-        *s=Some(CompanionScope { generation,..Default::default() });
-        1
-    })
-}
-fn companion_offset(bounds:[f32;4], w:f32,h:f32,target:f32) -> Option<f32> {
-    let [x0,y0,x1,y1]=bounds;
-    if ![x0,y0,x1,y1,w,h,target].iter().all(|v|v.is_finite()) ||
-       w<=0.0||h<=0.0||!(0.20..=0.36).contains(&target) {return None;}
-    let (a,b,c,d)=(x0/w,y0/h,x1/w,y1/h);
-    if a<0.25||c>0.75||b<0.0||d>0.85||
-       !(0.05..=0.22).contains(&(c-a))||
-       !(0.08..=0.32).contains(&(d-b)) {return None;}
-    let dy=target-(b+d)*0.5;
-    // Native first-frame center can be 0.626 (19:40:34 Wine log).
-    // Keep a finite displacement guard plus the exact root, shape and
-    // viewport guards; allow its legitimate initial flight position.
-    if dy.abs()>0.45||b+dy<0.0||d+dy>1.0 {return None;}
-    Some(dy*h)
-}
-pub fn end_companion(target:f32) -> u32 {
-    let Some(s)=COMPANION.with(|s|s.borrow_mut().take()) else {return 0;};
-    if s.invalid||s.count!=4 {return 0;}
-    let q=queue();
-    let mut pending=q.pending.lock().unwrap_or_else(|e|e.into_inner());
-    if q.generation.load(std::sync::atomic::Ordering::Relaxed)!=s.generation {return 0;}
-    let mut b=[f32::INFINITY,f32::INFINITY,f32::NEG_INFINITY,f32::NEG_INFINITY];
-    for i in s.indices {
-        let Some(Cmd::Triangle(t))=pending.get(i) else {return 0;};
-        for v in t {
-            if !v.x.is_finite()||!v.y.is_finite(){return 0;}
-            b[0]=b[0].min(v.x);b[1]=b[1].min(v.y);
-            b[2]=b[2].max(v.x);b[3]=b[3].max(v.y);
-        }
-    }
-    let (w,h)=crate::api::sst::screen();
-    if (w,h)!=(1024,768) {return 0;}
-    let Some(base_dy)=companion_offset(b,w as f32,h as f32,target) else {return 0;};
-    let center=(b[1]+b[3])/(2.0*h as f32);
-    // base_dy verifies the current candidate's geometry, but only its
-    // first valid value defines the translation for this visit.
-    let dy=COMPANION_MOTION.with(|m|m.borrow_mut().observe(base_dy));
-    // Allow normal renderer clipping for native flight excursions rather
-    // than suddenly reverting to an untranslated frame at a screen edge.
-    if !dy.is_finite()||dy.abs()>0.45*h as f32 {return 0;}
-    for i in s.indices {
-        if let Cmd::Triangle(t)=&mut pending[i] {
-            for v in t {v.y+=dy;}
-        }
-    }
-    drop(pending);
-    crate::render_probe::companion_motion(center,center+dy/h as f32,target);
-    1
-}
-#[cfg(test)]
-mod companion_tests {
-    use super::*;
-    #[test]
-    fn bounds_align_as_group() {
-        for [a,b,c,d] in [[0.41492,0.15910,0.53748,0.35083],
-                         [0.45264,0.33960,0.56757,0.53939],
-                         [0.44226,0.09912,0.55750,0.32495],
-                         [0.43732,0.55558,0.55438,0.69621]] {
-            let dy=companion_offset([a*1024.0,b*768.0,c*1024.0,d*768.0],1024.0,768.0,0.2699).unwrap();
-            assert!(((b+d)*0.5+dy/768.0-0.2699).abs()<0.00001);
-        }
-        assert!(companion_offset([0.0,0.0,1024.0,768.0],1024.0,768.0,0.2699).is_none());
-        assert!(companion_offset([f32::NAN,0.0,1.0,1.0],1024.0,768.0,0.2699).is_none());
-        assert!(companion_offset([0.44*1024.0,0.70*768.0,0.55*1024.0,0.84*768.0],1024.0,768.0,0.2699).is_none());
-    }
-    #[test]
-    fn rigid_translation_preserves_native_interframe_motion() {
-        for centers in [[0.45439f32,0.41479,0.41223,0.45439],
-                        [0.53328f32,0.39233,0.425,0.53328]] {
-            let mut visit=CompanionMotion::default();
-            let target=0.2699;
-            let expected=target-centers[0];
-            for center in centers {
-                let delta=visit.observe(target-center);
-                assert_eq!(delta,expected);
-                assert!(((center+delta)-target-(center-centers[0])).abs()<0.000001);
-            }
-            // No time-dependent drift tracking, compression, or reset
-            // during a visit; a separate visit creates a fresh offset.
-            assert_eq!(visit.observe(0.1),expected);
-            let mut next=CompanionMotion::default();
-            assert_eq!(next.observe(0.1),0.1);
-        }
-    }
-}
-'''
-COMPANION_PUSH = r'''pub fn push(c: Cmd) {
-    let q=queue();
-    let mut pending=q.pending.lock().unwrap_or_else(|e|e.into_inner());
-    COMPANION.with(|s| {
-        if let Some(s)=s.borrow_mut().as_mut() {
-            if q.generation.load(std::sync::atomic::Ordering::Relaxed)!=s.generation {
-                s.invalid=true;
-            }
-            match &c {
-                Cmd::Triangle(_) => {
-                    if s.count<4 {s.indices[s.count]=pending.len();s.count+=1;}
-                    else {s.invalid=true;}
-                }
-                Cmd::Line(_)|Cmd::Point(_)|Cmd::Read(_)|Cmd::Swap|
-                Cmd::Open{..}|Cmd::Clear{..}|Cmd::Lfb(_)=>s.invalid=true,
-                _=>{}
-            }
-        }
-    });
-    pending.push(c);
-}'''
-COMPANION_EXPORTS = r'''
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-pub extern "system" fn r2fixBeginCompanionVisit(reset:u32) -> u32 { crate::cmd::begin_companion(reset!=0) }
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-pub extern "system" fn r2fixEndCompanion(target: f32) -> u32 { crate::cmd::end_companion(target) }
-'''
-
 def substitute(source: str, old: str, new: str, count: int = 1) -> str:
     if source.count(old) != count:
         raise SystemExit(f"Pinned GameFrame layout changed (need {count} copies): {old!r}")
@@ -535,9 +312,7 @@ def install(root: pathlib.Path) -> None:
     tex = source / "api" / "tex.rs"
     probe = source / "render_probe.rs"
     renderer = source / "render" / "mod.rs"
-    draw = source / "api" / "draw.rs"
-    cmd = source / "cmd.rs"
-    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer, draw, cmd)) or probe.exists():
+    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer)) or probe.exists():
         raise SystemExit("Pinned GameFrame sources missing or probe already installed")
     a, b, c, d = (p.read_text(encoding="utf-8") for p in (lib, sst, lfb, tex))
     a = substitute(a, "#[cfg(windows)]\nmod fps_limit;",
@@ -588,25 +363,11 @@ def install(root: pathlib.Path) -> None:
                    '            let renderer = s(RENDERER);\n'
                    '            crate::render_probe::context_renderer(&renderer);\n'
                    '            self.gpu = Some(Gpu { gl, programs, dc, hwnd, frame, vbo: ids[0], lfb_tex: ids[1], lfb_size: (0, 0) });')
-    g = substitute(draw.read_text(encoding="utf-8"),
-                   "    push(Cmd::Triangle(t.map(|v| prepare(v, s))));",
-                   "    let prepared = t.map(|v| prepare(v, s));\n"
-                   "    crate::render_probe::companion_triangle(&prepared);\n"
-                   "    push(Cmd::Triangle(prepared));")
-    q = cmd.read_text(encoding="utf-8")
-    q = substitute(q, "    pending: Mutex<Vec<Cmd>>,", "    pending: Mutex<Vec<Cmd>>,\n    generation: std::sync::atomic::AtomicU32,")
-    q = substitute(q, "Queue { pending: Mutex::new(Vec::with_capacity(4096)), send }",
-                   "Queue { pending: Mutex::new(Vec::with_capacity(4096)), generation: std::sync::atomic::AtomicU32::new(0), send }")
-    q = substitute(q, "pub fn push(c: Cmd) {\n    queue().pending.lock().unwrap_or_else(|e| e.into_inner()).push(c);\n}", COMPANION_PUSH)
-    q = substitute(q, "    let batch = std::mem::take(&mut *q.pending.lock().unwrap_or_else(|e| e.into_inner()));",
-                   "    let batch = {\n        let mut pending=q.pending.lock().unwrap_or_else(|e|e.into_inner());\n        q.generation.fetch_add(1,std::sync::atomic::Ordering::Relaxed);\n        std::mem::take(&mut *pending)\n    };")
-    q += COMPANION_QUEUE
-    a += COMPANION_EXPORTS
     # All replacements have been verified before mutating any upstream file.
-    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e),(draw,g),(cmd,q)):
+    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e)):
         path.write_text(contents,encoding="utf-8")
     probe.write_text(MODULE,encoding="utf-8")
-    print("Applied Rayman2Fix Glide diagnostics and guarded companion queue translation")
+    print("Applied Rayman2Fix Glide diagnostics (native draw queue untouched)")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

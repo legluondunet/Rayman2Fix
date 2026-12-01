@@ -244,21 +244,21 @@ int main() {
           "controller LFB preserves physical 4:3 geometry");
     check(kPadInfoY==kVideoInfoY && !pad_info_placement(0.f).width,"shared VIDEO origin and invalid scale refused");
     float tx0=19.3f,ty0=24.97f,tx1=23.5f,ty1=30.03f;
-    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==12.f&&ty1==17.f,
-          "long native CONTROL title preserved");
-    ty0=12.5f;ty1=17.5f;
-    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==12.f,"native MENU 15 percent title band");
+    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==24.97f&&ty1==30.03f,
+          "native CONTROL title positions preserved exactly");
+    ty0=15.f;ty1=20.f;
+    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==15.f&&ty1==20.f,"native MENU title band unchanged");
+    check(pad_info_native_title(true,tx0,ty0,tx1,ty1)&&ty0==12.f&&ty1==17.f,"validated PAUSE title unchanged");
     ty0=47.5f;ty1=52.5f;
     check(!pad_info_native_title(false,tx0,ty0,tx1,ty1),"calibration body glyph remains hidden");
     float cy=.5f;
-    check(align_pad_info_companion(true,true,0,.5f,cy,.015f)&&std::fabs(cy-.282f)<.00001f,
-          "MENU butterfly anchor centered between title and panel");
+    check(!align_pad_info_companion(true,true,0,.5f,cy,.015f)&&cy==.5f,
+          "MENU butterfly source coordinates remain native");
     for(unsigned route:{0u,1u}) {
         for(float y:{.08f,.147f,.16f,.33f,.34f,.54f,.65f,.84f}) {
             const float original=y;
-            check(align_pad_info_companion(true,true,route,.5f,y,.015f)&&
-                  y>.275f&&y<.287f&&std::fabs(y-(.282f+(original-.5f)*.014f))<.00001f,
-                  "MENU companion anchor remains in calibrated band, preserving native motion");
+            check(!align_pad_info_companion(true,true,route,.5f,y,.015f)&&y==original,
+                  "MENU butterfly retains all native source positions");
         }
     }
     // Shared layout center; the perspective projection uses the actual
