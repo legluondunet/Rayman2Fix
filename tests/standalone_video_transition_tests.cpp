@@ -70,5 +70,46 @@ int main() {
     auto unchanged=old;
     require(!standalone_skip_legacy_video_open(unchanged.data(),100u,
         hash));
+    // Independently verify the CONTROL branch before VIDEO compaction.
+    auto control=old;
+    const auto set=[&](unsigned i,unsigned p,unsigned d,unsigned t) {
+        control[i]={p,0u,static_cast<std::uint8_t>(d),static_cast<std::uint8_t>(t)};
+    };
+    set(838,0,2,0);set(839,4,3,1);set(840,17,4,11);
+    set(841,2,4,12);set(842,8,2,0);
+    for(unsigned row=0;row<2;++row) {
+        const unsigned at=900u+5u*row;
+        set(at,11,3,2);set(at+1,26,4,2);set(at+2,16,5,11);
+        set(at+3,row,5,12);set(at+4,row?500u:150u,4,12);
+    }
+    const unsigned vars[]{17u,19u,20u};
+    for(unsigned k=0;k<3;++k) {
+        const unsigned at=923u+3u*k;
+        set(at,11,3,2);set(at+1,vars[k],4,11);set(at+2,1,4,12);
+    }
+    set(937,11,3,2);set(938,54,4,11);set(939,26,4,2);
+    set(940,16,5,11);set(941,17,5,11);
+    constexpr unsigned normal21=0x07921A08u,reflex0=0x07956E18u;
+    set(1059,71,3,4);set(1060,normal21,4,28);set(1061,reflex0,4,28);
+    const auto pristine=control;
+    const auto shape=standalone_script_shape_hash(control.data(),1383u);
+    require(standalone_control_cursor_to_heading(control.data(),1383u,normal21,reflex0,shape));
+    for(unsigned i=0;i<control.size();++i) {
+        require(control[i].parameter==(i==909u?150u:pristine[i].parameter));
+        require(control[i].type==pristine[i].type && control[i].indent==pristine[i].indent &&
+                control[i].padding==pristine[i].padding);
+    }
+    require(standalone_skip_legacy_video_open(control.data(),1383u,shape));
+    require(control[909u-518u+11u].parameter==150u);
+    require(control[904u-518u+11u].parameter==150u);
+    require(control[925u-518u+11u].parameter==1u);
+    for(unsigned index:{841u,902u,904u,907u,908u,909u,925u,940u,1060u,1061u}) {
+        auto wrong=pristine;
+        wrong[index].parameter^=1u;
+        const auto before=wrong;
+        require(!standalone_control_cursor_to_heading(wrong.data(),1383u,normal21,reflex0,shape));
+        require(std::memcmp(wrong.data(),before.data(),sizeof(wrong))==0);
+    }
+    require(!standalone_control_cursor_to_heading(nullptr,1383u,normal21,reflex0,shape));
     return 0;
 }
