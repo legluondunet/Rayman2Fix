@@ -308,8 +308,8 @@ pub fn companion_motion(native:f32,rendered:f32,target:f32) {
         }
         s.frames=s.frames.saturating_add(1);
         if matches!(s.frames,1|30|120) || (s.frames<=18000 && s.frames%600==0) {
-            line(&format!("CONTROLLER-COMPANION-MOTION: frames={} native_y={:.5}..{:.5} rendered_y={:.5}..{:.5} target_y={:.5}",
-                s.frames,s.native_min,s.native_max,s.rendered_min,s.rendered_max,target));
+            line(&format!("CONTROLLER-COMPANION-MOTION: frames={} native_y={:.5}..{:.5} rendered_y={:.5}..{:.5} target_y={:.5} offset_y={:.5} mode=rigid-visit",
+                s.frames,s.native_min,s.native_max,s.rendered_min,s.rendered_max,target,rendered-native));
         }
     });
 }
@@ -371,41 +371,17 @@ struct CompanionScope {
     count: usize,
     invalid: bool,
 }
-// Track slow drift separately from the native frame-to-frame movement.
-// The first valid frame of a new visit defines the baseline, not a
-// previously visited menu's absolute position.
+// Experimental rigid translation: capture one offset per MENU visit.
+// Do not use the frame's bounding-box center to update that offset.
+// Native inter-frame movement, including asymmetric wing geometry,
+// is therefore preserved exactly while the actor's entry is relocated.
 #[derive(Default)]
 struct CompanionMotion {
-    baseline: Option<f32>,
-    last: Option<std::time::Instant>,
+    offset: Option<f32>,
 }
 impl CompanionMotion {
-    fn residual(&mut self,center:f32,dt:f32) -> f32 {
-        if self.baseline.is_none() || dt>0.25 {
-            self.baseline=Some(center);
-            return 0.0;
-        }
-        let base=self.baseline.unwrap();
-        // 0.85 s time constant: follow slow drift, retain quick flight.
-        let alpha=1.0-(-dt.clamp(0.0,0.25)/0.85).exp();
-        let base=base+(center-base)*alpha;
-        self.baseline=Some(base);
-        // Preserve native small movements exactly (unity gain). Only
-        // excursions beyond 2% of screen height enter the smooth knee.
-        // The extra 2% headroom keeps the flight around the stable anchor.
-        Self::compress(center-base)
-    }
-    fn compress(delta:f32) -> f32 {
-        const KNEE:f32=0.020;
-        const HEADROOM:f32=0.020;
-        let magnitude=delta.abs();
-        if magnitude<=KNEE {return delta;}
-        delta.signum()*(KNEE+HEADROOM*((magnitude-KNEE)/HEADROOM).tanh())
-    }
-    fn observe(&mut self,center:f32) -> f32 {
-        let now=std::time::Instant::now();
-        let dt=self.last.replace(now).map_or(0.0,|t|now.duration_since(t).as_secs_f32());
-        self.residual(center,dt)
+    fn observe(&mut self,initial_offset:f32) -> f32 {
+        *self.offset.get_or_insert(initial_offset)
     }
 }
 thread_local! {
@@ -464,9 +440,12 @@ pub fn end_companion(target:f32) -> u32 {
     if (w,h)!=(1024,768) {return 0;}
     let Some(base_dy)=companion_offset(b,w as f32,h as f32,target) else {return 0;};
     let center=(b[1]+b[3])/(2.0*h as f32);
-    let motion=COMPANION_MOTION.with(|m|m.borrow_mut().observe(center));
-    let dy=base_dy+motion*h as f32;
-    if !dy.is_finite()||b[1]+dy<0.0||b[3]+dy>h as f32 {return 0;}
+    // base_dy verifies the current candidate's geometry, but only its
+    // first valid value defines the translation for this visit.
+    let dy=COMPANION_MOTION.with(|m|m.borrow_mut().observe(base_dy));
+    // Allow normal renderer clipping for native flight excursions rather
+    // than suddenly reverting to an untranslated frame at a screen edge.
+    if !dy.is_finite()||dy.abs()>0.45*h as f32 {return 0;}
     for i in s.indices {
         if let Cmd::Triangle(t)=&mut pending[i] {
             for v in t {v.y+=dy;}
@@ -493,41 +472,23 @@ mod companion_tests {
         assert!(companion_offset([0.44*1024.0,0.70*768.0,0.55*1024.0,0.84*768.0],1024.0,768.0,0.2699).is_none());
     }
     #[test]
-    fn small_motion_preserved_and_large_motion_softly_bounded() {
-        for delta in [-0.020f32,-0.010,0.0,0.010,0.020] {
-            assert_eq!(CompanionMotion::compress(delta),delta);
+    fn rigid_translation_preserves_native_interframe_motion() {
+        for centers in [[0.45439f32,0.41479,0.41223,0.45439],
+                        [0.53328f32,0.39233,0.425,0.53328]] {
+            let mut visit=CompanionMotion::default();
+            let target=0.2699;
+            let expected=target-centers[0];
+            for center in centers {
+                let delta=visit.observe(target-center);
+                assert_eq!(delta,expected);
+                assert!(((center+delta)-target-(center-centers[0])).abs()<0.000001);
+            }
+            // No time-dependent drift tracking, compression, or reset
+            // during a visit; a separate visit creates a fresh offset.
+            assert_eq!(visit.observe(0.1),expected);
+            let mut next=CompanionMotion::default();
+            assert_eq!(next.observe(0.1),0.1);
         }
-        let mut previous=0.0;
-        for i in 0..=200 {
-            let d=i as f32*0.0005;
-            let y=CompanionMotion::compress(d);
-            assert!(y>=previous && y<=0.040001 && y<=d+0.000001);
-            assert!((y+CompanionMotion::compress(-d)).abs()<0.000001);
-            previous=y;
-        }
-        let d=0.03f32;
-        let old=0.025*((d*0.7/0.025).tanh());
-        assert!(CompanionMotion::compress(d)>old*1.5);
-        // Keep the correction continuous at the knee.
-        assert!((CompanionMotion::compress(0.02001)-0.02-0.00001).abs()<0.000001);
-    }
-    #[test]
-    fn native_motion_survives_without_visit_drift() {
-        let mut a=CompanionMotion::default();
-        let mut b=CompanionMotion::default();
-        assert_eq!(a.residual(0.42,0.0),0.0);
-        assert_eq!(b.residual(0.57,0.0),0.0);
-        for n in 0..180 {
-            let wave=(n as f32*0.2).sin()*0.03;
-            let x=a.residual(0.42+wave,1.0/60.0);
-            let y=b.residual(0.57+wave,1.0/60.0);
-            assert!((x-y).abs()<0.00001);
-            assert!(x.abs()<=0.040001);
-            if n==4 {assert!(x>0.005);}
-        }
-        assert_eq!(a.residual(0.57,0.5),0.0);
-        for _ in 0..600 { a.residual(0.60,1.0/60.0); }
-        assert!(a.residual(0.60,1.0/60.0).abs()<0.0001);
     }
 }
 '''

@@ -7862,6 +7862,35 @@ void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask
             double(geometry.max_x),double(geometry.max_y),unsigned(visible_candidate),
             unsigned(started),unsigned(shifted),double(r2fix::pad_info_companion_visual_center()));
         log_line(msg);
+        if(visible_candidate) {
+            // Read native root and child local/global translations on the
+            // exact same draw as the measured geometry. This is diagnostic
+            // only: do not infer a projection or write the scene matrices.
+            const auto root=reinterpret_cast<std::uintptr_t>(actor);
+            std::uint32_t child=0;
+            companion_word(root+8,child);
+            auto describe=[&](std::uintptr_t so,unsigned field,
+                              std::array<float,3>& xyz)->bool {
+                std::uint32_t matrix=0,type=0;
+                return so>=0x10000u && companion_word(so+field,matrix) &&
+                    matrix>=0x10000u && companion_word(matrix,type) &&
+                    type>=1u && type<=4u &&
+                    companion_read(std::uintptr_t(matrix)+4,xyz.data(),sizeof(xyz)) &&
+                    std::isfinite(xyz[0])&&std::isfinite(xyz[1])&&std::isfinite(xyz[2]);
+            };
+            std::array<float,3> rl{},rg{},cl{},cg{};
+            const bool rlok=describe(root,0x20,rl),rgok=describe(root,0x24,rg);
+            const bool clok=describe(child,0x20,cl),cgok=describe(child,0x24,cg);
+            char anchor[520]{};
+            std::snprintf(anchor,sizeof(anchor),
+                "RUNTIME-CONTROLLER-ANCHOR: root=%u valid=%u,%u,%u,%u root_local=%.5f,%.5f,%.5f root_global=%.5f,%.5f,%.5f child_local=%.5f,%.5f,%.5f child_global=%.5f,%.5f,%.5f",
+                serial,unsigned(rlok),unsigned(rgok),unsigned(clok),unsigned(cgok),
+                double(rl[0]),double(rl[1]),double(rl[2]),
+                double(rg[0]),double(rg[1]),double(rg[2]),
+                double(cl[0]),double(cl[1]),double(cl[2]),
+                double(cg[0]),double(cg[1]),double(cg[2]));
+            log_line(anchor);
+        }
     }
 }
 void __cdecl controller_companion_camera_push(void* actor) {
@@ -8000,7 +8029,7 @@ void install_controller_companion_render() {
     FlushInstructionCache(GetCurrentProcess(),root,5);
     DWORD ignored=0;VirtualProtect(root,5,root_protect,&ignored);
     g_companion_render_installed=true;
-    log_line("RUNTIME-CONTROLLER-RENDER: installed scoped four-triangle Glide translation with bounded native motion; camera-stack write disabled; MENU source Y disabled; Pause unchanged");
+    log_line("RUNTIME-CONTROLLER-RENDER: installed scoped four-triangle Glide translation with rigid per-visit offset; camera-stack write disabled; MENU source Y disabled; Pause unchanged");
 }
 #endif
 void __cdecl centered_native_screen_to_vertex(
