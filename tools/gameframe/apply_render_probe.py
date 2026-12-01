@@ -333,17 +333,49 @@ struct CompanionScope {
     count: usize,
     invalid: bool,
 }
+// Track slow drift separately from the native frame-to-frame movement.
+// The first valid frame of a new visit defines the baseline, not a
+// previously visited menu's absolute position.
+#[derive(Default)]
+struct CompanionMotion {
+    baseline: Option<f32>,
+    last: Option<std::time::Instant>,
+}
+impl CompanionMotion {
+    fn residual(&mut self,center:f32,dt:f32) -> f32 {
+        if self.baseline.is_none() || dt>0.25 {
+            self.baseline=Some(center);
+            return 0.0;
+        }
+        let base=self.baseline.unwrap();
+        // 0.85 s time constant: follow slow drift, retain quick flight.
+        let alpha=1.0-(-dt.clamp(0.0,0.25)/0.85).exp();
+        let base=base+(center-base)*alpha;
+        self.baseline=Some(base);
+        // Smooth compression rather than a hard clamp (no flat plateau).
+        // +/- 2.5% of the screen height; nominal small-motion gain 0.7.
+        0.025*((center-base)*0.7/0.025).tanh()
+    }
+    fn observe(&mut self,center:f32) -> f32 {
+        let now=std::time::Instant::now();
+        let dt=self.last.replace(now).map_or(0.0,|t|now.duration_since(t).as_secs_f32());
+        self.residual(center,dt)
+    }
+}
 thread_local! {
     static COMPANION: std::cell::RefCell<Option<CompanionScope>> =
         const { std::cell::RefCell::new(None) };
+    static COMPANION_MOTION: std::cell::RefCell<CompanionMotion> =
+        std::cell::RefCell::new(CompanionMotion::default());
 }
 // The original game thread calls begin/end synchronously around only the
 // structurally verified root. The queue retains original interleaved state
 // changes; no buffering, replay, scene writes or render-thread hooks.
-pub fn begin_companion() -> u32 {
+pub fn begin_companion(reset:bool) -> u32 {
     COMPANION.with(|s| {
         let mut s=s.borrow_mut();
         if s.is_some() { return 0; }
+        if reset { COMPANION_MOTION.with(|m| *m.borrow_mut()=CompanionMotion::default()); }
         let generation=queue().generation.load(std::sync::atomic::Ordering::Relaxed);
         *s=Some(CompanionScope { generation,..Default::default() });
         1
@@ -378,7 +410,11 @@ pub fn end_companion(target:f32) -> u32 {
     }
     let (w,h)=crate::api::sst::screen();
     if (w,h)!=(1024,768) {return 0;}
-    let Some(dy)=companion_offset(b,w as f32,h as f32,target) else {return 0;};
+    let Some(base_dy)=companion_offset(b,w as f32,h as f32,target) else {return 0;};
+    let center=(b[1]+b[3])/(2.0*h as f32);
+    let motion=COMPANION_MOTION.with(|m|m.borrow_mut().observe(center));
+    let dy=base_dy+motion*h as f32;
+    if !dy.is_finite()||b[1]+dy<0.0||b[3]+dy>h as f32 {return 0;}
     for i in s.indices {
         if let Cmd::Triangle(t)=&mut pending[i] {
             for v in t {v.y+=dy;}
@@ -399,6 +435,24 @@ mod companion_tests {
         }
         assert!(companion_offset([0.0,0.0,1024.0,768.0],1024.0,768.0,0.2699).is_none());
         assert!(companion_offset([f32::NAN,0.0,1.0,1.0],1024.0,768.0,0.2699).is_none());
+    }
+    #[test]
+    fn native_motion_survives_without_visit_drift() {
+        let mut a=CompanionMotion::default();
+        let mut b=CompanionMotion::default();
+        assert_eq!(a.residual(0.42,0.0),0.0);
+        assert_eq!(b.residual(0.57,0.0),0.0);
+        for n in 0..180 {
+            let wave=(n as f32*0.2).sin()*0.03;
+            let x=a.residual(0.42+wave,1.0/60.0);
+            let y=b.residual(0.57+wave,1.0/60.0);
+            assert!((x-y).abs()<0.00001);
+            assert!(x.abs()<=0.025);
+            if n==4 {assert!(x>0.005);}
+        }
+        assert_eq!(a.residual(0.57,0.5),0.0);
+        for _ in 0..600 { a.residual(0.60,1.0/60.0); }
+        assert!(a.residual(0.60,1.0/60.0).abs()<0.0001);
     }
 }
 '''
@@ -426,7 +480,7 @@ COMPANION_PUSH = r'''pub fn push(c: Cmd) {
 COMPANION_EXPORTS = r'''
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-pub extern "system" fn r2fixBeginCompanion() -> u32 { crate::cmd::begin_companion() }
+pub extern "system" fn r2fixBeginCompanionVisit(reset:u32) -> u32 { crate::cmd::begin_companion(reset!=0) }
 #[cfg(windows)]
 #[unsafe(no_mangle)]
 pub extern "system" fn r2fixEndCompanion(target: f32) -> u32 { crate::cmd::end_companion(target) }

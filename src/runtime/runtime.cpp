@@ -6166,6 +6166,7 @@ thread_local DWORD g_sdl_f1_delivery_tick=0;
 thread_local bool g_sdl_f1_delivery_pending=false;
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
 thread_local int g_controller_drawn_scope=0;
+thread_local bool g_companion_motion_reset=true;
 // Diagnostic epochs are independent of MENU/PAUSE and reset after each
 // displayed page. A previous PAUSE visit must never consume MENU evidence.
 struct ControllerCompanionTrace {
@@ -7803,11 +7804,12 @@ void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask
     // No actor matrices are changed.
     const bool scope=viewport==g_approved_overlay_viewport &&
         controller_info_scope()==1;
+    if(viewport==g_approved_overlay_viewport && !scope)g_companion_motion_reset=true;
     r2fix::PadCompanionGeometryBounds geometry{};
     std::array<std::uint32_t,3> ids{};
     std::uint32_t kind=0,flags=0,children=0;
     bool matched=false,visible_candidate=false,started=false,shifted=false;
-    using Begin=unsigned (WINAPI*)();
+    using Begin=unsigned (WINAPI*)(unsigned);
     using End=unsigned (WINAPI*)(float);
     End finish=nullptr;
     unsigned serial=0;
@@ -7828,11 +7830,14 @@ void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask
             children==1u && ids==std::array<std::uint32_t,3>{10,10,65536};
         if(visible_candidate) {
             if(auto module=GetModuleHandleW(L"glide2x.dll")) {
-                auto begin=reinterpret_cast<Begin>(GetProcAddress(module,"_r2fixBeginCompanion@0"));
-                if(!begin)begin=reinterpret_cast<Begin>(GetProcAddress(module,"r2fixBeginCompanion"));
+                auto begin=reinterpret_cast<Begin>(GetProcAddress(module,"_r2fixBeginCompanionVisit@4"));
+                if(!begin)begin=reinterpret_cast<Begin>(GetProcAddress(module,"r2fixBeginCompanionVisit"));
                 finish=reinterpret_cast<End>(GetProcAddress(module,"_r2fixEndCompanion@4"));
                 if(!finish)finish=reinterpret_cast<End>(GetProcAddress(module,"r2fixEndCompanion"));
-                if(begin&&finish)started=begin()!=0;
+                if(begin&&finish) {
+                    started=begin(unsigned(g_companion_motion_reset))!=0;
+                    if(started)g_companion_motion_reset=false;
+                }
             }
         }
         auto& trace=g_controller_companion_trace[0];
@@ -7995,7 +8000,7 @@ void install_controller_companion_render() {
     FlushInstructionCache(GetCurrentProcess(),root,5);
     DWORD ignored=0;VirtualProtect(root,5,root_protect,&ignored);
     g_companion_render_installed=true;
-    log_line("RUNTIME-CONTROLLER-RENDER: installed scoped four-triangle Glide translation; camera-stack write disabled; MENU source Y disabled; Pause unchanged");
+    log_line("RUNTIME-CONTROLLER-RENDER: installed scoped four-triangle Glide translation with bounded native motion; camera-stack write disabled; MENU source Y disabled; Pause unchanged");
 }
 #endif
 void __cdecl centered_native_screen_to_vertex(
@@ -9020,6 +9025,7 @@ void __cdecl standalone_video_flip() {
             }
         }
     }
+    if(previous==1 && g_controller_drawn_scope!=1)g_companion_motion_reset=true;
     if(g_log && previous>=1 && previous<=2 && previous!=g_controller_drawn_scope) {
         auto& trace=g_controller_companion_trace[previous-1];
         char msg[320]{};
