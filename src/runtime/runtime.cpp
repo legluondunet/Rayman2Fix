@@ -6163,6 +6163,12 @@ thread_local DWORD g_sdl_f1_delivery_tick=0;
 thread_local bool g_sdl_f1_delivery_pending=false;
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
 thread_local int g_controller_drawn_scope=0;
+// Diagnostic epochs are independent of MENU/PAUSE and reset after each
+// displayed page. A previous PAUSE visit must never consume MENU evidence.
+struct ControllerCompanionTrace {
+    unsigned frames=0,accepted=0,rejected=0,scope_mismatch=0;
+};
+thread_local ControllerCompanionTrace g_controller_companion_trace[2]{};
 thread_local bool g_controller_connected=false;
 thread_local r2fix::PadInfoActivity g_controller_activity{};
 thread_local DWORD g_controller_activity_tick=0;
@@ -7808,13 +7814,25 @@ void __cdecl centered_native_screen_to_vertex(
             const float original_y=y;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
             const int controller_scope=controller_info_scope();
-            if(r2fix::align_pad_info_companion(controller_scope!=0,
-                    viewport==g_approved_overlay_viewport,route,before,y,depth,controller_scope==2)) {
-                static unsigned reports=0;
-                if(reports++<8u){
-                    char msg[180]{};
-                    std::snprintf(msg,sizeof(msg),"RUNTIME-CONTROLLER-MENU: companion-lift=1 route=%u y=%.4f->%.4f",route,double(original_y),double(y));
-                    log_line(msg);
+            const bool companion_aligned=r2fix::align_pad_info_companion(controller_scope!=0,
+                    viewport==g_approved_overlay_viewport,route,before,y,depth,controller_scope==2);
+            if(g_log && route<=1u) {
+                // Use the previously displayed page only for tracing a scope
+                // mismatch, never as permission to alter native geometry.
+                const int trace_scope=controller_scope?controller_scope:g_controller_drawn_scope;
+                if(trace_scope==1 || trace_scope==2) {
+                    auto& trace=g_controller_companion_trace[trace_scope-1];
+                    auto& count=companion_aligned?trace.accepted:trace.rejected;
+                    ++count;
+                    if(controller_scope!=trace_scope)++trace.scope_mismatch;
+                    if(count<=12u) {
+                        char msg[280]{};
+                        std::snprintf(msg,sizeof(msg),
+                            "RUNTIME-CONTROLLER-COMPANION: scope=%s live_scope=%d drawn_scope=%d applied=%u route=%u x=%.5f y=%.5f->%.5f depth=%.5f caller_rva=0x%06X",
+                            trace_scope==1?"MENU":"PAUSE",controller_scope,g_controller_drawn_scope,
+                            unsigned(companion_aligned),route,double(before),double(original_y),double(y),double(depth),unsigned(return_rva));
+                        log_line(msg);
+                    }
                 }
             }
 #endif
@@ -8720,6 +8738,17 @@ void __cdecl standalone_video_flip() {
             previous_mask=activity.mask;
         }
         g_controller_drawn_scope=scope;
+        if(g_log) {
+            auto& trace=g_controller_companion_trace[scope-1];
+            ++trace.frames;
+            if(trace.frames==1u || trace.frames==30u || trace.frames==120u) {
+                char msg[220]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-CONTROLLER-COMPANION: summary scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
+                    scope==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
+                log_line(msg);
+            }
+        }
         if(previous!=scope) {
             log_line(scope==1?"RUNTIME-CONTROLLER-MENU: panel-drawn=1 scope=MENU normal=21 reflex=0":"RUNTIME-CONTROLLER-MENU: panel-drawn=1 scope=PAUSE normal=17 reflex=2");
             if(g_log) {
@@ -8730,6 +8759,15 @@ void __cdecl standalone_video_flip() {
                 log_line(msg);
             }
         }
+    }
+    if(g_log && previous>=1 && previous<=2 && previous!=g_controller_drawn_scope) {
+        auto& trace=g_controller_companion_trace[previous-1];
+        char msg[220]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-CONTROLLER-COMPANION: close scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
+            previous==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
+        log_line(msg);
+        trace={};
     }
 #endif
     const auto original=reinterpret_cast<void (__cdecl*)()>(
