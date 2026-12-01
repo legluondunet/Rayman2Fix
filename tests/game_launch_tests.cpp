@@ -37,6 +37,31 @@ int main(int argc, char** argv) {
     fs::create_directories(root);
     try {
         // The single public option enables both skips by default.
+        {
+            const auto ini=launcher_root/"Rayman2Fix.ini";
+            write(ini,"[Features]\nSkipCinematics=1\n");
+            check(r2fix::configured_loading_transition_duration(ini)==2400,
+                  "missing loading duration preserves 70 ms cadence");
+            r2fix::ensure_rayman2fix_ini_options(ini);
+            {
+                std::ifstream in(ini);
+                const std::string contents(std::istreambuf_iterator<char>{in},std::istreambuf_iterator<char>{});
+                check(contents.find("LoadingTransitionDuration=2400")!=std::string::npos,
+                      "migration adds default loading duration");
+            }
+            for(unsigned ms:{0u,1200u,4000u,10000u}) {
+                write(ini,"[Features]\nLoadingTransitionDuration="+std::to_string(ms)+"\n");
+                r2fix::ensure_rayman2fix_ini_options(ini);
+                check(r2fix::configured_loading_transition_duration(ini)==ms,
+                      "migration preserves user loading duration");
+            }
+            for(const char* bad:{"-1","10001","1.5","abc",""}) {
+                write(ini,std::string("[Features]\nLoadingTransitionDuration=")+bad+"\n");
+                bool threw=false;
+                try{(void)r2fix::configured_loading_transition_duration(ini);}catch(const std::runtime_error&){threw=true;}
+                check(threw,"reject malformed loading duration");
+            }
+        }
         // The manual [Debug] opt-out disables only Learn_10.
         const auto ini=launcher_root/"Rayman2Fix.ini";
         write(ini,"[Debug]\nLog=0\n[Features]\nSkipCinematics=1\n");

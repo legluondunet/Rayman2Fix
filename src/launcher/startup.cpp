@@ -399,7 +399,9 @@ void Startup::initialize(bool provision_files) {
                "; GameFrame AspectRatio=4:3 sidebars remain unchanged\n"
                "RemoveCinematicBars=1\n"
                "; 1 = continue level music while the ESC menu is open\n"
-               "MusicInPauseMenu=1\n";
+               "MusicInPauseMenu=1\n"
+               "; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)\n"
+               "LoadingTransitionDuration=2400\n";
         if (!ini) throw std::runtime_error("failed writing Rayman2Fix.ini");
     }
 
@@ -534,6 +536,7 @@ void Startup::initialize(bool provision_files) {
         (have_ini && configured_remove_cinematic_bars(ini_path_) ? "1" : "0"));
     log(std::string("CONFIG: Features.MusicInPauseMenu=") +
         (have_ini && configured_music_in_pause_menu(ini_path_) ? "1" : "0"));
+    log("CONFIG: Features.LoadingTransitionDuration=" + std::to_string(have_ini ? configured_loading_transition_duration(ini_path_) : kDefaultLoadingTransitionDuration));
     log("MODS: intro_logo=" + intro_logo_asset_status(root_) +
         " path=mods/textures/logo.rgba (header-only; replacement reported by GameFrame)");
 

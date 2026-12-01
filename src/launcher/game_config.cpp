@@ -226,6 +226,17 @@ bool configured_remove_dialogue_backgrounds(const fs::path& ini) {
 bool configured_remove_cinematic_bars(const fs::path& ini) {
     return read_ini_flag(ini,"Features","RemoveCinematicBars","1");
 }
+std::uint32_t configured_loading_transition_duration(const fs::path& ini) {
+    const auto value=read_ini_setting(ini,"Features","LoadingTransitionDuration","2400");
+    if(value.size()>5 || !std::all_of(value.begin(),value.end(),[](unsigned char ch) {
+        return ch>='0' && ch<='9';
+    }))
+        throw std::runtime_error("invalid [Features] LoadingTransitionDuration; use 0..10000 milliseconds");
+    const auto ms=static_cast<std::uint32_t>(std::stoul(value));
+    if(ms>kMaxLoadingTransitionDuration)
+        throw std::runtime_error("invalid [Features] LoadingTransitionDuration; use 0..10000 milliseconds");
+    return ms;
+}
 bool configured_music_in_pause_menu(const fs::path& ini) {
     return read_ini_flag(ini,"Features","MusicInPauseMenu","1");
 }
@@ -267,7 +278,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
     std::string current;
     bool graphics=false,features=false,aspect=false,force=false,skip=false;
     bool dialogue=false,cinematic=false,legacy=false,music=false,old_early_theme=false,old_skip_learn10=false;
-    bool obsolete_resolution=false,obsolete_skip_comments=false;
+    bool obsolete_resolution=false,obsolete_skip_comments=false,loading_duration=false;
     for(const auto& text:raw) {
         std::string next;
         if(section(text,next)) {
@@ -295,6 +306,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         if(current=="FEATURES" && key=="REMOVEDIALOGUEBACKGROUNDS")dialogue=true;
         if(current=="FEATURES" && key=="REMOVECINEMATICBARS")cinematic=true;
         if(current=="FEATURES" && key=="MUSICINPAUSEMENU")music=true;
+        if(current=="FEATURES" && key=="LOADINGTRANSITIONDURATION")loading_duration=true;
         if(current=="FEATURES" && key=="EARLYTHEMEMUSICEXPERIMENTAL")old_early_theme=true;
         if(current=="FEATURES" && key=="REMOVEBLACKFRAMES")legacy=true;
     }
@@ -310,12 +322,14 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
     if(aspect)(void)configured_aspect_ratio(ini);
     const std::string migrated_aspect=(!aspect && force &&
         read_ini_flag(ini,"Graphics","Force4x3")) ? "4:3" : "Auto";
-    if(aspect && !force && skip && dialogue && cinematic && music &&
+    if(loading_duration)(void)configured_loading_transition_duration(ini);
+    if(aspect && !force && skip && dialogue && cinematic && music && loading_duration &&
        !old_early_theme && !old_skip_learn10 && !legacy &&
        !obsolete_resolution && !obsolete_skip_comments)return;
     std::vector<std::string> output;
     std::string active;
     bool added_aspect=false,added_skip=false,added_dialogue=false,added_cinematic=false,added_music=false;
+    bool added_loading_duration=false;
     const auto inject=[&]() {
         if(active=="GRAPHICS" && !aspect && !force && !added_aspect) {
             output.emplace_back("; Auto = monitor aspect ratio; 4:3 = centered classic picture");
@@ -343,6 +357,11 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
             output.emplace_back("; Default 1; set 0 to restore original ESC pause music behavior");
             output.emplace_back("MusicInPauseMenu=1");
             added_music=true;
+        }
+        if(active=="FEATURES" && !loading_duration && !added_loading_duration) {
+            output.emplace_back("; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)");
+            output.emplace_back("LoadingTransitionDuration=2400");
+            added_loading_duration=true;
         }
     };
     for(const auto& text:raw) {
@@ -418,6 +437,8 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         output.emplace_back("; 1 = continue level music throughout ESC, including verified early Theme handoffs");
         output.emplace_back("; Default 1; set 0 to restore original ESC pause music behavior");
         output.emplace_back("MusicInPauseMenu=1");
+        output.emplace_back("; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)");
+        output.emplace_back("LoadingTransitionDuration=2400");
     }
     // Retain original BOM, comments, unrelated keys and EOL type.
     std::ifstream old(ini,std::ios::binary);
