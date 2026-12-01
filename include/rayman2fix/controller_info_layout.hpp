@@ -36,12 +36,12 @@ inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,floa
     // contexts. Accept the lower original anchor seen in MENU, but never
     // affect other actor routes, non-center objects or the 3D world.
     if(y<(pause?0.34f:0.08f)||y>0.84f)return false;
-    // The projected butterfly mesh extends below its source anchor.
-    // At .335 the 1920x1200 capture shows its visible body at about
-    // .365..49, overlapping the panel starting at 284/768=.370.
-    // Raise the MENU anchor by .145, targeting the free title/panel gap.
+    // Calibrate against the two 1920x1200 MENU captures: anchor .335
+    // overlaps the panel, .190 overlaps the title. The projected mesh
+    // moves about twice the source-coordinate delta in screen space.
+    // Anchor .257 targets the visible center of the free header gap.
     // Keep the separate Pause firefly position unchanged.
-    y=(pause?0.295f:0.190f)+(y-0.5f)*0.014f;
+    y=(pause?0.295f:0.257f)+(y-0.5f)*0.014f;
     return true;
 }
 constexpr PadInfoRect kPadInfoStatus{12,8,908,42};
