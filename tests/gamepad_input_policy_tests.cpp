@@ -261,6 +261,28 @@ int main() {
                   "MENU companion anchor remains in calibrated band, preserving native motion");
         }
     }
+    // Render-space centering must use the shared title/panel geometry
+    // and be independent of native resolution and previous source calls.
+    check(std::fabs(pad_info_companion_visual_center()-
+          (.17f+284.f/768.f)*.5f)<.00001f,"companion visual gap midpoint");
+    for(float scale:{.75f,.8333333f,1.f}) {
+        for(float native_y:{.15f,.282f,.5f,.8f}) {
+            const PadCompanionVec o{10.f,20.f,30.f},r{10.f+scale*8.f,20.f,30.f},
+                b{10.f,14.f,30.f};
+            const PadCompanionVec p{10.f+scale*8.f*.5f,20.f-6.f*native_y,30.f};
+            PadCompanionProjection projected{};
+            check(pad_info_companion_project(o,r,b,p,projected)&&
+                std::fabs(projected.x-.5f)<.00001f&&std::fabs(projected.y-native_y)<.00001f&&
+                std::fabs(projected.translation[0]-p[0])<.00001f&&
+                std::fabs(projected.translation[1]-(20.f-6.f*pad_info_companion_render_anchor(native_y)))<.00001f&&
+                projected.translation[2]==p[2],"render companion translates only vertical plane axis");
+        }
+    }
+    PadCompanionProjection refused{};
+    check(!pad_info_companion_project({0,0,0},{1,0,0},{0,1,0},{.5f,.5f,.1f},refused)&&
+          !pad_info_companion_project({0,0,0},{1,0,0},{1,0,0},{.5f,.5f,0},refused)&&
+          !pad_info_companion_project({0,0,0},{1,0,0},{0,1,0},{.1f,.5f,0},refused),
+          "companion projection refuses wrong plane, degenerate basis and off-center actor");
     float pause_y=.54f;
     check(align_pad_info_companion(true,true,0,.5f,pause_y,.015f,true)&&pause_y>.28f&&pause_y<.31f,
           "Pause firefly raised separately from MENU butterfly");

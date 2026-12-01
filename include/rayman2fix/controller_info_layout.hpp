@@ -42,6 +42,57 @@ inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,floa
     y=(pause?0.295f:0.282f)+(y-0.5f)*0.014f;
     return true;
 }
+// The same native canvas owns the title and panel. The anchor of the
+// animated 3D mesh is not its visual center: screenshots where the
+// source adjustment did execute place its center about .065 above
+// its anchor. Keep this explicit calibration separate from layout.
+constexpr float kPadInfoTitleBottom=17.f/100.f;
+constexpr float pad_info_companion_visual_center() noexcept {
+    return (kPadInfoTitleBottom+float(kPadInfoY)/float(kVideoCanvasHeight))*0.5f;
+}
+constexpr float kMenuCompanionMeshOffset=0.065f;
+constexpr float pad_info_companion_render_anchor(float native_y) noexcept {
+    return pad_info_companion_visual_center()+kMenuCompanionMeshOffset+
+           (native_y-0.5f)*0.014f;
+}
+using PadCompanionVec=std::array<float,3>;
+struct PadCompanionProjection { float x=0,y=0; PadCompanionVec translation{}; };
+// Recover the screen-space anchor on the native inverse-projection
+// plane. Refuse a different depth, degenerate camera or unrelated actor.
+// Translate only in the plane's vertical direction, preserving X,
+// depth, scale and orientation. No engine state or screen pixels here.
+inline bool pad_info_companion_project(const PadCompanionVec& origin,
+        const PadCompanionVec& right,const PadCompanionVec& bottom,
+        const PadCompanionVec& current,PadCompanionProjection& out) noexcept {
+    std::array<double,3> u{},v{},p{};
+    double uu=0,vv=0,uv=0,pu=0,pv=0;
+    for(unsigned i=0;i<3;++i) {
+        if(!std::isfinite(origin[i])||!std::isfinite(right[i])||
+           !std::isfinite(bottom[i])||!std::isfinite(current[i]))return false;
+        u[i]=double(right[i])-origin[i];v[i]=double(bottom[i])-origin[i];
+        p[i]=double(current[i])-origin[i];
+        uu+=u[i]*u[i];vv+=v[i]*v[i];uv+=u[i]*v[i];
+        pu+=p[i]*u[i];pv+=p[i]*v[i];
+    }
+    const double det=uu*vv-uv*uv;
+    if(uu<=1.e-12||vv<=1.e-12||det<=uu*vv*1.e-8)return false;
+    const double x=(pu*vv-pv*uv)/det,y=(pv*uu-pu*uv)/det;
+    if(!std::isfinite(x)||!std::isfinite(y)||x<0.40||x>0.64||
+       y<0.08||y>0.84)return false;
+    double residual=0;
+    for(unsigned i=0;i<3;++i) {
+        const double r=p[i]-x*u[i]-y*v[i];residual+=r*r;
+    }
+    if(residual>(uu<vv?uu:vv)*0.0004)return false;
+    const double dy=double(pad_info_companion_render_anchor(float(y)))-y;
+    PadCompanionProjection result{};
+    result.x=float(x);result.y=float(y);
+    for(unsigned i=0;i<3;++i) {
+        result.translation[i]=float(double(current[i])+dy*v[i]);
+        if(!std::isfinite(result.translation[i]))return false;
+    }
+    out=result;return true;
+}
 constexpr PadInfoRect kPadInfoStatus{12,8,908,42};
 constexpr PadInfoRect kPadInfoBack{675,380,852,412};
 constexpr PadInfoRect kPadInfoPending{12,380,245,412};
