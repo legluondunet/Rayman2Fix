@@ -251,13 +251,13 @@ int main() {
     ty0=47.5f;ty1=52.5f;
     check(!pad_info_native_title(false,tx0,ty0,tx1,ty1),"calibration body glyph remains hidden");
     float cy=.5f;
-    check(align_pad_info_companion(true,true,0,.5f,cy,.015f)&&std::fabs(cy-.257f)<.00001f,
+    check(align_pad_info_companion(true,true,0,.5f,cy,.015f)&&std::fabs(cy-.270f)<.00001f,
           "MENU butterfly anchor centered between title and panel");
     for(unsigned route:{0u,1u}) {
         for(float y:{.08f,.147f,.16f,.33f,.34f,.54f,.65f,.84f}) {
             const float original=y;
             check(align_pad_info_companion(true,true,route,.5f,y,.015f)&&
-                  y>.25f&&y<.265f&&std::fabs(y-(.257f+(original-.5f)*.014f))<.00001f,
+                  y>.263f&&y<.275f&&std::fabs(y-(.270f+(original-.5f)*.014f))<.00001f,
                   "MENU companion anchor remains in calibrated band, preserving native motion");
         }
     }
