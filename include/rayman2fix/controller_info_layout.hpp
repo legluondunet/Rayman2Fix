@@ -26,72 +26,64 @@ inline bool pad_info_native_title(bool pause,float& x0,float& y0,float& x1,float
     // MENU reserves space beneath the title for the full-size butterfly.
     y0=12.f;y1=17.f;return true;
 }
-// Candidate common header companion position, above the panel. Only
-// the two established 3D menu-actor source routes and center band.
-inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,float x,float& y,float depth,
-                                     bool pause=false) noexcept {
-    if(!page||!viewport||route>1u||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(depth)||
-       x<0.40f||x>0.64f||depth<0.f||depth>0.25f)return false;
-    // Keep the native butterfly/firefly within the header gap in both
-    // contexts. Accept the lower original anchor seen in MENU, but never
-    // affect other actor routes, non-center objects or the 3D world.
-    if(y<(pause?0.34f:0.08f)||y>0.84f)return false;
-    // MENU capture at .270 still overlaps the native title.
-    // Fine-tune the anchor down to .282 for the next visual test.
-    // Keep the separate Pause firefly position unchanged.
-    y=(pause?0.295f:0.282f)+(y-0.5f)*0.014f;
-    return true;
-}
-// The same native canvas owns the title and panel. The anchor of the
-// animated 3D mesh is not its visual center: screenshots where the
-// source adjustment did execute place its center about .065 above
-// its anchor. Keep this explicit calibration separate from layout.
+// Both companions share the same visual-center target. Their native
+// meshes have different origin-to-visible-center offsets. Preserve the
+// validated PAUSE source placement exactly; MENU uses the render stage.
 constexpr float kPadInfoTitleBottom=17.f/100.f;
 constexpr float pad_info_companion_visual_center() noexcept {
     return (kPadInfoTitleBottom+float(kPadInfoY)/float(kVideoCanvasHeight))*0.5f;
 }
-constexpr float kMenuCompanionMeshOffset=0.065f;
-constexpr float pad_info_companion_render_anchor(float native_y) noexcept {
-    return pad_info_companion_visual_center()+kMenuCompanionMeshOffset+
-           (native_y-0.5f)*0.014f;
+constexpr float kPauseCompanionMeshOffset=0.295f-pad_info_companion_visual_center();
+constexpr float kMenuCompanionMeshOffset=0.065f; // provisional visual calibration
+constexpr float pad_info_companion_render_anchor() noexcept {
+    return pad_info_companion_visual_center()+kMenuCompanionMeshOffset;
+}
+inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,float x,float& y,float depth,
+                                     bool pause=false) noexcept {
+    if(!page||!viewport||route>1u||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(depth)||
+       x<0.40f||x>0.64f||depth<0.f||depth>0.25f)return false;
+    if(y<(pause?0.34f:0.08f)||y>0.84f)return false;
+    // Keep the older MENU path as fallback until render-stage validation.
+    y=(pause?pad_info_companion_visual_center()+kPauseCompanionMeshOffset:0.282f)
+        +(y-0.5f)*0.014f;
+    return true;
 }
 using PadCompanionVec=std::array<float,3>;
-struct PadCompanionProjection { float x=0,y=0; PadCompanionVec translation{}; };
-// Recover the screen-space anchor on the native inverse-projection
-// plane. Refuse a different depth, degenerate camera or unrelated actor.
-// Translate only in the plane's vertical direction, preserving X,
-// depth, scale and orientation. No engine state or screen pixels here.
-inline bool pad_info_companion_project(const PadCompanionVec& origin,
-        const PadCompanionVec& right,const PadCompanionVec& bottom,
-        const PadCompanionVec& current,PadCompanionProjection& out) noexcept {
-    std::array<double,3> u{},v{},p{};
-    double uu=0,vv=0,uv=0,pu=0,pv=0;
-    for(unsigned i=0;i<3;++i) {
-        if(!std::isfinite(origin[i])||!std::isfinite(right[i])||
-           !std::isfinite(bottom[i])||!std::isfinite(current[i]))return false;
-        u[i]=double(right[i])-origin[i];v[i]=double(bottom[i])-origin[i];
-        p[i]=double(current[i])-origin[i];
-        uu+=u[i]*u[i];vv+=v[i]*v[i];uv+=u[i]*v[i];
-        pu+=p[i]*u[i];pv+=p[i]*v[i];
+struct PadCompanionCamera {
+    unsigned mode=0,width=0,height=0;
+    float screen=0,sx=0,sy=0,tx=0,ty=0;
+};
+struct PadCompanionProjection {float x=0,y=0,target_y=0;PadCompanionVec translation{};};
+// Camera-space projection (GLI_xSerialProjection): the native stack
+// already contains the composed camera/actor matrix. Use its actual Z,
+// not an assumed inverse-projection plane or the local matrix origin.
+// Only Y changes; preserve depth and X, rotation, scale and animation.
+inline bool pad_info_companion_camera_project(const PadCompanionCamera& c,
+    const PadCompanionVec& current,PadCompanionProjection& out) noexcept {
+    if(c.mode<100||c.mode>103||c.width==0||c.height==0||
+       c.width>16384||c.height>16384)return false;
+    for(float v:{c.screen,c.sx,c.sy,c.tx,c.ty,current[0],current[1],current[2]})
+        if(!std::isfinite(v))return false;
+    if(std::fabs(c.sx)<1.e-6f||std::fabs(c.sy)<1.e-6f)return false;
+    double factor=1.0;
+    if(c.mode>=102) {
+        if(current[2]<=1.e-6f||std::fabs(c.screen)<1.e-6f)return false;
+        factor=double(c.screen)/current[2];
     }
-    const double det=uu*vv-uv*uv;
-    if(uu<=1.e-12||vv<=1.e-12||det<=uu*vv*1.e-8)return false;
-    const double x=(pu*vv-pv*uv)/det,y=(pv*uu-pu*uv)/det;
-    if(!std::isfinite(x)||!std::isfinite(y)||x<0.40||x>0.64||
-       y<0.08||y>0.84)return false;
-    double residual=0;
-    for(unsigned i=0;i<3;++i) {
-        const double r=p[i]-x*u[i]-y*v[i];residual+=r*r;
-    }
-    if(residual>(uu<vv?uu:vv)*0.0004)return false;
-    const double dy=double(pad_info_companion_render_anchor(float(y)))-y;
-    PadCompanionProjection result{};
-    result.x=float(x);result.y=float(y);
-    for(unsigned i=0;i<3;++i) {
-        result.translation[i]=float(double(current[i])+dy*v[i]);
-        if(!std::isfinite(result.translation[i]))return false;
-    }
-    out=result;return true;
+    const double fx=double(c.sx)*factor,fy=double(c.sy)*factor;
+    if(std::fabs(fx)<1.e-9||std::fabs(fy)<1.e-9)return false;
+    const double x=(fx*current[0]+c.tx)/c.width,
+                 y=(fy*current[1]+c.ty)/c.height;
+    // Actor identity is independently verified. Broad bounds protect
+    // invalid camera state without imposing the old fixed-depth gate.
+    if(!std::isfinite(x)||!std::isfinite(y)||x<-.25||x>1.25||
+       y<-.25||y>1.25)return false;
+    PadCompanionProjection p{};
+    p.x=float(x);p.y=float(y);p.target_y=pad_info_companion_render_anchor();
+    p.translation=current;
+    p.translation[1]=float((double(p.target_y)*c.height-c.ty)/fy);
+    if(!std::isfinite(p.translation[1])||std::fabs(p.translation[1])>1.e6f)return false;
+    out=p;return true;
 }
 constexpr PadInfoRect kPadInfoStatus{12,8,908,42};
 constexpr PadInfoRect kPadInfoBack{675,380,852,412};

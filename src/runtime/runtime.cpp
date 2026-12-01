@@ -7747,10 +7747,8 @@ void write_jump(BYTE* at, const void* destination) {
 // native camera stack copies our temporary matrix synchronously.
 using CompanionRootDraw=void (__cdecl*)(void*,void*,long,long);
 using CompanionCameraPush=void (__cdecl*)(void*);
-using CompanionNativeMatrixPush=unsigned char (__cdecl*)(const void*);
 CompanionRootDraw g_companion_root_draw=nullptr;
 CompanionCameraPush g_companion_camera_push=nullptr;
-CompanionNativeMatrixPush g_companion_matrix_push=nullptr;
 bool g_companion_render_installed=false;
 thread_local void* g_companion_render_actor=nullptr;
 thread_local void* g_companion_render_viewport=nullptr;
@@ -7817,47 +7815,63 @@ void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask
     g_companion_render_actor=saved_actor;g_companion_render_viewport=saved_viewport;
 }
 void __cdecl controller_companion_camera_push(void* actor) {
-    if(actor!=g_companion_render_actor || !g_companion_render_viewport ||
-       !g_original_screen_to_vertex || !g_companion_matrix_push) {
-        g_companion_camera_push(actor);return;
-    }
-    // POS_tdstCompletePosition = type + 3 translation floats +
-    // two 3x3 matrices (88 bytes). Native push copies the value into
-    // its owned camera stack before returning; no temporary pointer
-    // is retained and the original actor's transform is unmodified.
+    // Let the original push build its real camera-space matrix, even for
+    // the recognized actor. The previous version wrongly treated a local
+    // matrix origin as a world-space point on one fixed depth plane.
+    const bool targeted=actor==g_companion_render_actor &&
+        g_companion_render_viewport!=nullptr;
+    g_companion_camera_push(actor);
+    if(!targeted)return;
+    const auto base=reinterpret_cast<std::uintptr_t>(g_approved_overlay_viewport)
+        -kNativeUiViewportRva;
     struct Position {std::uint32_t type; r2fix::PadCompanionVec translation;float basis[18];};
     static_assert(sizeof(Position)==88,"native matrix ABI");
-    std::uint32_t local=0;Position matrix{};
+    // 0x45B850 initializes the fixed stack at 0x514EE0, count=1.
+    // 0x45B890 pushes the root at +88, count=2 and sets 0x514D64
+    // to the current entry. Only this verified scratch entry is writable.
+    constexpr std::uintptr_t stack_root_rva=0x114EE0u+88u;
+    std::uint32_t count=0,current=0,spec=0,cam=0;
+    Position matrix{};r2fix::PadCompanionCamera camera{};
     r2fix::PadCompanionProjection projected{};
-    bool ok=companion_word(reinterpret_cast<std::uintptr_t>(actor)+0x20,local) &&
-        companion_read(local,&matrix,sizeof(matrix)) && matrix.type==4;
+    const auto vp=reinterpret_cast<std::uintptr_t>(g_companion_render_viewport);
+    const char* reason="stack";
+    bool ok=companion_word(base+0x11606Cu,count)&&count==2u&&
+        companion_word(base+0x114D64u,current)&&current==base+stack_root_rva&&
+        companion_read(current,&matrix,sizeof(matrix))&&matrix.type>=2&&matrix.type<=4;
     if(ok) {
-        r2fix::PadCompanionVec o{},r{},b{};
-        const auto inverse=g_original_screen_to_vertex;
-        inverse(g_companion_render_viewport,o.data(),0.f,0.f,.015f);
-        inverse(g_companion_render_viewport,r.data(),1.f,0.f,.015f);
-        inverse(g_companion_render_viewport,b.data(),0.f,1.f,.015f);
-        ok=r2fix::pad_info_companion_project(o,r,b,matrix.translation,projected);
+        reason="camera";
+        ok=companion_word(vp+0x0c,camera.width)&&companion_word(vp+0x08,camera.height)&&
+            companion_word(vp+0x68,spec)&&companion_word(spec,cam)&&
+            companion_word(std::uintptr_t(cam)+8,camera.mode)&&
+            companion_read(std::uintptr_t(cam)+0x74,&camera.screen,4)&&
+            companion_read(std::uintptr_t(cam)+0x78,&camera.sx,4)&&
+            companion_read(std::uintptr_t(cam)+0x7c,&camera.sy,4)&&
+            companion_read(std::uintptr_t(cam)+0x84,&camera.tx,4)&&
+            companion_read(std::uintptr_t(cam)+0x88,&camera.ty,4);
     }
-    bool applied=false;
     if(ok) {
-        matrix.translation=projected.translation;
-        applied=g_companion_matrix_push(&matrix)!=0;
+        reason="projection";
+        ok=r2fix::pad_info_companion_camera_project(camera,matrix.translation,projected);
     }
-    if(!applied) {
-        // Native push refuses a full/uninitialized stack without mutation.
-        g_companion_camera_push(actor);
+    if(ok) {
+        // Modify only the transient camera stack translation Y. Native
+        // child pushes inherit it, native pop discards it. No scene
+        // local/global matrix, script, camera, scale or other actor write.
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(current)+8),
+                    &projected.translation[1],sizeof(float));
+        reason="ok";
     }
     if(g_log) {
         auto& trace=g_controller_companion_trace[0];
-        auto& count=applied?trace.render_applied:trace.render_refused;
-        ++count;
-        if(count<=8u) {
-            char msg[270]{};
+        auto& n=ok?trace.render_applied:trace.render_refused;
+        ++n;
+        if(n<=8u) {
+            char msg[430]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-CONTROLLER-RENDER: candidate=YAM_CurseurMenu_I1 identity=linked scope=MENU applied=%u projection_ok=%u native_x=%.5f native_y=%.5f target_y=%.5f scene_write=0",
-                unsigned(applied),unsigned(ok),double(projected.x),double(projected.y),
-                double(r2fix::pad_info_companion_render_anchor(projected.y)));
+                "RUNTIME-CONTROLLER-RENDER: candidate=YAM_CurseurMenu_I1 identity=linked scope=MENU applied=%u reason=%s stack_count=%u matrix_type=%u mode=%u viewport=%ux%u camera_xyz=%.5f,%.5f,%.5f native_x=%.5f native_y=%.5f target_y=%.5f scene_write=0",
+                unsigned(ok),reason,unsigned(count),unsigned(matrix.type),camera.mode,camera.width,camera.height,
+                double(matrix.translation[0]),double(matrix.translation[1]),double(matrix.translation[2]),
+                double(projected.x),double(projected.y),double(r2fix::pad_info_companion_render_anchor()));
             log_line(msg);
         }
     }
@@ -7879,9 +7893,14 @@ void install_controller_companion_render() {
     constexpr BYTE push_site[]={0x83,0xC4,0x04,0x55,0xE8,0xB6,0xF5,0xFF,0xFF,0x8B,0x45,0x00};
     constexpr BYTE native_push[]={0xA1,0x6C,0x60,0x51,0x00,0x85,0xC0,0x74,0x45,0x83,0xF8,0x32,0x74,0x40};
     constexpr BYTE root_entry[]={0x83,0xEC,0x18,0x53,0x55,0x8B,0x6C,0x24,0x28};
+    constexpr BYTE stack_init[]={0x8B,0x44,0x24,0x04,0xC7,0x05,0x6C,0x60,0x51,0x00,0x00,0x00,0x00,0x00,0x56,0x57,0x8B,0x48,0x68,0xBF,0xE0,0x4E,0x51,0x00};
+    constexpr BYTE stack_current[]={0x8D,0x0C,0xC5,0x88,0x4E,0x51,0x00,0xB0,0x01,0x89,0x0D,0x64,0x4D,0x51,0x00};
     constexpr BYTE original_push[]={0x8B,0x44,0x24,0x04,0x8B,0x48,0x20,0x51,0xE8,0x83,0xF8,0xFF,0xFF,0x83,0xC4,0x04,0xC3};
     if(std::memcmp(base+0x5CCE3,root_site,sizeof(root_site))||
        std::memcmp(base+0x5CA41,push_site,sizeof(push_site))||
+       reinterpret_cast<std::uintptr_t>(base)!=0x400000u||
+       std::memcmp(base+0x5B850,stack_init,sizeof(stack_init))||
+       std::memcmp(base+0x5B8CE,stack_current,sizeof(stack_current))||
        std::memcmp(base+0x5B890,native_push,sizeof(native_push))||
        std::memcmp(base+0x5CA30,root_entry,sizeof(root_entry))||
        std::memcmp(base+0x5C000,original_push,sizeof(original_push))) {
@@ -7895,14 +7914,13 @@ void install_controller_companion_render() {
     }
     g_companion_root_draw=reinterpret_cast<CompanionRootDraw>(base+0x5CA30);
     g_companion_camera_push=reinterpret_cast<CompanionCameraPush>(base+0x5C000);
-    g_companion_matrix_push=reinterpret_cast<CompanionNativeMatrixPush>(base+0x5B890);
     write_jump(root,reinterpret_cast<const void*>(&controller_companion_root_draw));root[0]=0xE8;
     write_jump(push,reinterpret_cast<const void*>(&controller_companion_camera_push));push[0]=0xE8;
     FlushInstructionCache(GetCurrentProcess(),root,5);FlushInstructionCache(GetCurrentProcess(),push,5);
     // Both callsites normally share a page: restore in reverse order.
     DWORD ignored=0;VirtualProtect(push,5,push_protect,&ignored);VirtualProtect(root,5,root_protect,&ignored);
     g_companion_render_installed=true;
-    log_line("RUNTIME-CONTROLLER-RENDER: installed root-only camera-stack route; MENU source fallback retained; Pause unchanged");
+    log_line("RUNTIME-CONTROLLER-RENDER: installed root-only composed-camera-stack route; MENU source fallback retained; shared visual center; Pause unchanged");
 }
 #endif
 void __cdecl centered_native_screen_to_vertex(

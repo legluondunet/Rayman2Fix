@@ -43,3 +43,9 @@ No assumption of confirmed visible actor identity, exact visual
 centering, culling correctness or cross-aspect validation is made.
 No game assets distributed. Runtime evidence must establish
 RUNTIME-CONTROLLER-RENDER applied=1 and repeated visual consistency.
+
+## 1 December follow-up — actual composed camera matrix
+
+The owner log at 16:37:08 confirms 3,011 identity matches in 3,011 MENU frames across six visits, but zero successful projections. PAUSE source positioning succeeded 1,560 times in 1,562 frames. The original root hook and live name links are therefore established; the fixed-plane solver is not. CD disassembly at 0x471184 and 0x45C030 confirms procedure 409 writes the global matrix and derives a local matrix through the parent inverse. The previous code incorrectly assumed that local translation could be directly compared with a fixed world-space inverse-projection plane.
+
+The new implementation calls the original camera push first. It verifies the native stack count 2 and exact current entry pointer (0x514F38), then projects the composed translation using the real viewport and camera mode, scale, center and depth (see GLI/Proj.c, GLI_xSerialProjection). It changes only the transient camera-stack Y component; the native pop discards it. Signature checks include the stack initializer and pointer update. Diagnostics distinguish stack/camera/projection refusal and report actual camera coordinates. The shared visual target is the center of the title/panel gap; the validated PAUSE formula is unchanged, with the MENU model offset remaining provisional. Old source fallback retained until visual validation. No game resource changes. The visible actor center is not yet measured from actual mesh bounds.
