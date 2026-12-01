@@ -49,7 +49,76 @@ pub fn loading_period_ms() -> u64 {
 thread_local! {
     static CANDIDATE: Cell<bool> = const { Cell::new(false) };
     static PREVIOUS: Cell<Option<Instant>> = const { Cell::new(None) };
+    static SKIP: Cell<SkipLatch> = const { Cell::new(SkipLatch::new()) };
 }
+// A fresh edge within one recognized loading episode cancels only its extra
+// pacing. Held menu-confirm keys, focus changes and the next episode cannot
+// inherit an old skip. Independent bits allow a new key while another is held.
+#[derive(Clone, Copy)]
+struct SkipLatch {
+    previous: Option<u32>,
+    skipped: bool,
+}
+impl SkipLatch {
+    const fn new() -> Self { Self { previous: None, skipped: false } }
+    fn observe(&mut self, input: Option<u32>) -> u32 {
+        let edges = match (self.previous, input) {
+            (Some(old), Some(new)) => new & !old,
+            _ => 0,
+        };
+        self.previous = input;
+        if !self.skipped && edges != 0 {
+            self.skipped = true;
+            return edges;
+        }
+        0
+    }
+}
+
+#[cfg(windows)]
+fn sample_input() -> Option<u32> {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0;
+        if hwnd.is_null() || GetWindowThreadProcessId(hwnd, &mut pid) == 0 ||
+            pid != GetCurrentProcessId() { return None; }
+        let mut mask = 0u32;
+        for (vk, bit) in [(0x0d, 1u32), (0x20, 2), (0x1b, 4)] {
+            if GetAsyncKeyState(vk) < 0 { mask |= bit; }
+        }
+        // The fix runtime stays loaded for the game's lifetime; keyboard
+        // skipping also works if SDL or the optional bridge is unavailable.
+        let name = [102u16,105,120,46,100,108,108,0]; // fix.dll
+        let module = GetModuleHandleW(name.as_ptr());
+        if !module.is_null() {
+            let mut proc = GetProcAddress(module, b"Rayman2Fix_LoadingSkipPadDown\0".as_ptr());
+            if proc.is_null() {
+                proc = GetProcAddress(module, b"_Rayman2Fix_LoadingSkipPadDown\0".as_ptr());
+            }
+            if !proc.is_null() {
+                let read: unsafe extern "C" fn() -> u32 = std::mem::transmute(proc);
+                if read() != 0 { mask |= 8; }
+            }
+        }
+        Some(mask)
+    }
+}
+#[cfg(not(windows))]
+fn sample_input() -> Option<u32> { None }
+
 fn wait_duration(candidate: bool, elapsed: Option<Duration>, period: Duration) -> Duration {
     if !candidate { return Duration::ZERO; }
     elapsed.map(|d| period.saturating_sub(d)).unwrap_or_default()
@@ -61,19 +130,36 @@ pub fn cancel_candidate() {
     // A subsequent clear can erase the full-screen upload before presentation.
     CANDIDATE.with(|c| c.set(false));
 }
-pub fn before_present() {
+pub fn before_present() -> u32 {
     let candidate = CANDIDATE.with(Cell::get);
+    let period = period_for_duration(loading_duration_ms());
+    if !candidate || period.is_zero() || SKIP.with(|s| s.get().skipped) { return 0; }
     let elapsed = PREVIOUS.with(|p| p.get().map(|t| t.elapsed()));
-    let wait = wait_duration(candidate, elapsed, period_for_duration(loading_duration_ms()));
-    if !wait.is_zero() { std::thread::sleep(wait); }
+    let deadline = Instant::now() + wait_duration(candidate, elapsed, period);
+    // Check even the first (unpaced) swap to establish the input baseline.
+    // Poll in short bounded slices so a fresh press also interrupts a wait.
+    loop {
+        let edges = SKIP.with(|cell| {
+            let mut state = cell.get();
+            let edges = state.observe(sample_input());
+            cell.set(state);
+            edges
+        });
+        if edges != 0 { return edges; }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() { return 0; }
+        std::thread::sleep(remaining.min(Duration::from_millis(8)));
+    }
 }
 pub fn after_present() {
     let candidate = CANDIDATE.with(|c| c.replace(false));
     PREVIOUS.with(|p| p.set(if candidate { Some(Instant::now()) } else { None }));
+    if !candidate { SKIP.with(|s| s.set(SkipLatch::new())); }
 }
 pub fn reset() {
     CANDIDATE.with(|c| c.set(false));
     PREVIOUS.with(|p| p.set(None));
+    SKIP.with(|s| s.set(SkipLatch::new()));
 }
 
 pub fn is_loading_art(w: u32, h: u32, x0: u32, y0: u32,
@@ -116,6 +202,31 @@ mod tests {
         assert_eq!(wait_duration(true, Some(Duration::from_millis(60)),p), Duration::from_millis(10));
         assert_eq!(wait_duration(true, Some(Duration::from_millis(70)),p), Duration::ZERO);
         assert_eq!(wait_duration(true, Some(Duration::from_secs(2)),p), Duration::ZERO);
+    }
+    #[test]
+    fn fresh_skip_latches_only_for_current_episode() {
+        for bit in [1,2,4,8] {
+            let mut state=SkipLatch::new();
+            assert_eq!(state.observe(Some(bit)),0); // held on entry
+            assert_eq!(state.observe(Some(bit)),0);
+            assert!(!state.skipped);
+            assert_eq!(state.observe(Some(0)),0);
+            assert_eq!(state.observe(Some(bit)),bit);
+            assert!(state.skipped);
+            assert_eq!(state.observe(Some(0)),0);
+            assert_eq!(state.observe(Some(bit)),0); // report only once
+            assert!(!SkipLatch::new().skipped);
+        }
+    }
+    #[test]
+    fn focus_and_independent_input_edges() {
+        let mut state=SkipLatch::new();
+        assert_eq!(state.observe(Some(1)),0);
+        assert_eq!(state.observe(None),0);
+        assert_eq!(state.observe(Some(3)),0); // refocus with held input
+        assert!(!state.skipped);
+        assert_eq!(state.observe(Some(7)),4); // Esc edge while others held
+        assert!(state.skipped);
     }
     #[test]
     fn duration_options_and_disable() {
@@ -238,7 +349,8 @@ def install(root: pathlib.Path) -> None:
                       "            }")
     d = replace_exact(d,
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };",
-                      "                    crate::loading_image_fix::before_present();\n"
+                      "                    let skipped = crate::loading_image_fix::before_present();\n"
+                      "                    if skipped != 0 { crate::render_probe::loading_skipped(skipped); }\n"
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n"
                       "                    crate::loading_image_fix::after_present();\n"
                       "                    crate::render_probe::loading_presented();")

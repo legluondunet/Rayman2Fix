@@ -124,6 +124,8 @@ state/
   des écrans de chargement en millisecondes, de 0 à 10000. 0 désactive
   la temporisation ajoutée. La valeur est répartie sur les 34 intervalles
   typiques de progression native ; le temps réel dépend du chargement.
+  Une nouvelle pression sur Croix / A, Entrée, Espace ou Échap annule
+  uniquement la temporisation de l'écran de chargement en cours.
 
 Les valeurs par défaut sont ajoutées aux installations neuves et aux INI
 existants sans écraser les réglages de l'utilisateur.

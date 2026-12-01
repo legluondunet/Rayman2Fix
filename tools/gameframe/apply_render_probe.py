@@ -215,6 +215,13 @@ pub fn loading_cancelled() {
     if !active() { return; }
     LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = None);
 }
+pub fn loading_skipped(edges: u32) {
+    if !active() { return; }
+    static SKIPS: AtomicU32 = AtomicU32::new(0);
+    if SKIPS.fetch_add(1, Ordering::Relaxed) < 32 {
+        line(&format!("LOADING-PRESENT: stage=skip input_mask=0x{edges:x} (Enter=1 Space=2 Esc=4 South=8) extra_pacing=off native_progress=preserved"));
+    }
+}
 pub fn loading_presented() {
     if !active() { return; }
     LOADING_PRESENTATION.with(|p| {

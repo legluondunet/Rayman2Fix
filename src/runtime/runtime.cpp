@@ -6131,6 +6131,9 @@ void poll_second_intro_skip() {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 // Cache is owned exclusively by the authenticated original game thread.
 std::atomic<DWORD> g_sdl_input_owner{0};
+// Read-only identity of the already selected SDL gamepad for GameFrame's
+// loading renderer. No cross-thread access to the owner-thread input cache.
+std::atomic<std::uint32_t> g_sdl_loading_device{0};
 r2fix::PadContext g_sdl_input_context = r2fix::PadContext::inactive;
 std::uint32_t g_sdl_input_scene = 0;
 std::uint32_t g_sdl_input_actions = 0;
@@ -6954,6 +6957,8 @@ void poll_sdl3_native() noexcept {
     learn_trace_active=learn_trace;
 #endif
     observe_native_ipt_readonly(context);
+    g_sdl_loading_device.store(sample.connected ? sample.device_id : 0u,
+                               std::memory_order_release);
     g_sdl_native_joystick_owned=sample.connected && sample.device_id!=0 && foreground;
     g_sdl_input_context = context;
     g_sdl_input_scene = scene;
@@ -9839,6 +9844,40 @@ void r2fix_sdl_note_pause_delivery() noexcept {
     }
 }
 #endif
+
+// Called only by GameFrame during recognized loading presentation. SDL's
+// gamepad update/read/joystick lock APIs are thread-safe. Reuse the already
+// opened, selected pad; never initialize SDL, open devices, pump game events
+// or modify native input on the renderer thread.
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadDown() noexcept {
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if (!game_window_is_foreground()) return 0;
+    const auto id=g_sdl_loading_device.load(std::memory_order_acquire);
+    if (!id) return 0;
+    HMODULE dll=nullptr;
+    if (!GetModuleHandleExW(0,L"SDL3.dll",&dll)) return 0;
+    struct ModuleRef { HMODULE dll; ~ModuleRef(){FreeLibrary(dll);} } module{dll};
+    using VoidFn=void (__cdecl*)();
+    using FromIdFn=void* (__cdecl*)(std::uint32_t);
+    using ConnectedFn=bool (__cdecl*)(void*);
+    using ButtonFn=bool (__cdecl*)(void*,int);
+    const auto update=reinterpret_cast<VoidFn>(GetProcAddress(dll,"SDL_UpdateGamepads"));
+    const auto lock=reinterpret_cast<VoidFn>(GetProcAddress(dll,"SDL_LockJoysticks"));
+    const auto unlock=reinterpret_cast<VoidFn>(GetProcAddress(dll,"SDL_UnlockJoysticks"));
+    const auto from_id=reinterpret_cast<FromIdFn>(GetProcAddress(dll,"SDL_GetGamepadFromID"));
+    const auto connected=reinterpret_cast<ConnectedFn>(GetProcAddress(dll,"SDL_GamepadConnected"));
+    const auto button=reinterpret_cast<ButtonFn>(GetProcAddress(dll,"SDL_GetGamepadButton"));
+    if (!update || !lock || !unlock || !from_id || !connected || !button) return 0;
+    update();
+    lock();
+    struct Unlock { VoidFn fn; ~Unlock(){fn();} } guard{unlock};
+    const auto pad=from_id(id);
+    // SDL_GAMEPAD_BUTTON_SOUTH=0 (PlayStation Cross / Xbox A).
+    return pad && connected(pad) && button(pad,0) ? 1u : 0u;
+#else
+    return 0;
+#endif
+}
 
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {
     return 2;
