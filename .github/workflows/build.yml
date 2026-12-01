@@ -680,6 +680,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_fps_limit_patch.py'
       - name: Test scoped loading image filtering and cadence
         run: python3 -m unittest discover -s tests -p 'test_loading_image_fix.py'
+        run: python3 -m unittest discover -s tests -p 'test_audit_innoextract.py'
       - name: Verify production F248 activation gates are independent of Log and environment
         run: python3 -m unittest discover -s tests -p 'test_learn10_f248_builtin.py'
       - name: Check strict optional external intro logo patch

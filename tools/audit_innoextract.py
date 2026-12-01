@@ -17,6 +17,7 @@ import urllib.request
 import zipfile
 
 URL = "https://constexpr.org/innoextract/files/innoextract-1.9/innoextract-1.9-windows.zip"
+MIRROR = "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip"
 SHA256 = "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065"
 LIMIT = 8 * 1024 * 1024
 
@@ -25,15 +26,30 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def download_pinned_archive():
+    # Both locations are controlled by the upstream author. A mirror is
+    # only accepted if its archive matches the original published digest.
+    errors = []
+    for url in (MIRROR, URL):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                blob = response.read(LIMIT + 1)
+            if len(blob) > LIMIT or sha(blob) != SHA256:
+                raise ValueError("unexpected official innoextract archive digest")
+            print(f"Verified pinned Innoextract archive from {url}", flush=True)
+            return blob
+        except (OSError, ValueError) as exc:
+            errors.append(f"{url}: {exc}")
+            print(f"Innoextract source unavailable or invalid: {errors[-1]}", file=sys.stderr, flush=True)
+    raise RuntimeError("No verified Innoextract archive available: " + "; ".join(errors))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     output = args.output.resolve()
-    with urllib.request.urlopen(URL, timeout=60) as response:
-        blob = response.read(LIMIT + 1)
-    if len(blob) > LIMIT or sha(blob) != SHA256:
-        raise ValueError("unexpected official innoextract archive digest")
+    blob = download_pinned_archive()
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
         files = {}
         names = set()
