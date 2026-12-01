@@ -82,7 +82,55 @@ static void run(unsigned k) {
     bad=x;p.shape^=1u;
     check(!rewrite_pause_video_script(bad.data(),p));
 }
+static void run_control(unsigned k) {
+    auto p=kPauseVideoPlans[k];
+    const bool entry=p.behavior==6u;
+    const unsigned d=entry?3u:2u;
+    const unsigned title=entry?844u:119u,label=entry?824u:99u,
+        cursor=entry?864u:139u,selection=entry?883u:158u,
+        target=entry?891u:166u,transfer=entry?999u:274u;
+    constexpr unsigned normal17=0x22a3034u,reflex2=0x22c26a8u;
+    std::vector<NativeMenuScriptNode> x(p.count,{0u,0u,2u,12u});
+    const auto set=[&](unsigned i,unsigned v,unsigned depth,unsigned t) {
+        x[i]={v,0u,static_cast<std::uint8_t>(depth),static_cast<std::uint8_t>(t)};
+    };
+    const auto array=[&](unsigned i,unsigned var,unsigned row,unsigned value,unsigned t=12u) {
+        set(i-4,11,d,2);set(i-3,26,d+1,2);set(i-2,var,d+2,11);
+        set(i-1,row,d+2,12);set(i,value,d+1,t);
+    };
+    if(entry){set(798,0,2,0);set(799,4,3,1);set(800,16,4,11);
+        set(801,2,4,12);set(802,8,2,0);}
+    array(label,9,0,373,27);array(title,11,0,150);
+    array(title+5,11,1,500);
+    array(cursor,14,0,150);array(cursor+5,14,1,500);
+    set(selection-3,11,d,2);set(selection-2,17,d+1,11);set(selection-1,2,d+1,12);
+    set(selection,11,d,2);set(selection+1,16,d+1,11);set(selection+2,1,d+1,12);
+    set(target,11,d,2);set(target+1,47,d+1,11);set(target+2,26,d+1,2);
+    set(target+3,14,d+2,11);set(target+4,16,d+2,11);
+    set(transfer,71,d,4);set(transfer+1,normal17,d+1,28);set(transfer+2,reflex2,d+1,28);
+    set(p.count-1,0,0,8);
+    p.shape=pause_script_shape(x.data(),p);
+    check(p.shape!=0);
+    auto changed=x;
+    check(rewrite_pause_control_heading(changed.data(),p,normal17,reflex2));
+    for(unsigned i=0;i<p.count;++i) {
+        auto expected=x[i];
+        if(i==title||i==cursor||i==cursor+5)expected.parameter=200;
+        check(changed[i].parameter==expected.parameter &&
+              changed[i].padding==expected.padding && changed[i].indent==expected.indent &&
+              changed[i].type==expected.type);
+    }
+    for(unsigned i:{label,title,cursor,cursor+5,selection+2,target+3,transfer+1,transfer+2}) {
+        auto bad=x;bad[i].parameter^=1u;
+        const auto before=bad;
+        check(!rewrite_pause_control_heading(bad.data(),p,normal17,reflex2));
+        for(unsigned j=0;j<p.count;++j)check(bad[j].parameter==before[j].parameter);
+    }
+    check(!rewrite_pause_control_heading(nullptr,p,normal17,reflex2));
+    check(!rewrite_pause_control_heading(x.data(),p,normal17+12,reflex2));
+}
 int main() {
     for(unsigned k=0u;k<5u;++k)run(k); // preserve native V16 and ESC
+    for(unsigned k=5u;k<kPauseVideoPlanCount;++k)run_control(k);
     return 0;
 }

@@ -133,7 +133,7 @@ struct PatchSlot {
     std::uintptr_t slot=0, original=0;
     NativeMenuScriptNode* clone=nullptr;
 };
-std::array<PatchSlot,5> g_scripts{};
+std::array<PatchSlot,kPauseVideoPlanCount> g_scripts{};
 bool g_scripts_installed=false;
 std::atomic<std::uintptr_t> g_render_model{0};
 bool g_preflight_failed=false;
@@ -152,21 +152,21 @@ bool install_pause_video_scripts(const PauseVideoModel& model) noexcept {
     if(g_scripts_installed)return true;
     if(g_preflight_failed)return false;
     if(!model.valid())return false;
-    std::array<PatchSlot,5> prepared{};
+    std::array<PatchSlot,kPauseVideoPlanCount> prepared{};
     unsigned built=0u;
     const char* reason="unverified";
     bool valid=true;
     unsigned failed_plan=~0u;
     std::uint64_t observed_shape=0u,zero_padding_shape=0u;
     unsigned nonzero_padding=0u;
-    for(unsigned k=0;k<5u;++k) {
+    for(unsigned k=0;k<kPauseVideoPlanCount;++k) {
         const auto& p=kPauseVideoPlans[k];
         const auto entries=model.normal_entries+p.behavior*12u;
         std::uint32_t list=0,original=0;
         std::uint8_t count=0;
         if(!read32(entries,list) ||
            !read8(entries+8u,count) ||
-           count!=(p.behavior==9u?5u:3u) ||
+           count!=pause_plan_script_count(p.behavior) ||
            !menu_safe_ptr(list,4u*(unsigned(count))) ||
            !read32(std::uintptr_t(list)+4u*p.script,original) ||
            !menu_safe_ptr(original,p.count*sizeof(NativeMenuScriptNode))) {
@@ -187,8 +187,12 @@ bool install_pause_video_scripts(const PauseVideoModel& model) noexcept {
                 clone,bytes,&done) || done!=bytes) {
             valid=false;reason="unreadable-script";failed_plan=k;break;
         }
-        observed_shape=native_video_script_shape_hash(clone,p.count);
-        if(!rewrite_pause_video_script(clone,p)) {
+        observed_shape=pause_script_shape(clone,p);
+        const bool rewritten=pause_control_plan(p)?
+            rewrite_pause_control_heading(clone,p,model.normal_entries+17u*12u,
+                                          model.reflex_entries+2u*12u):
+            rewrite_pause_video_script(clone,p);
+        if(!rewritten) {
             valid=false;reason=observed_shape!=p.shape ?
                 "script-shape-mismatch" : "source-node-mismatch";
             failed_plan=k;
@@ -198,7 +202,7 @@ bool install_pause_video_scripts(const PauseVideoModel& model) noexcept {
                 if(clone[i].padding)++nonzero_padding;
                 clone[i].padding=0;
             }
-            zero_padding_shape=native_video_script_shape_hash(clone,p.count);
+            zero_padding_shape=pause_script_shape(clone,p);
             break;
         }
     }
@@ -213,7 +217,7 @@ bool install_pause_video_scripts(const PauseVideoModel& model) noexcept {
                 VirtualFree(prepared[i].clone,0,MEM_RELEASE);
         if(g_log) {
             char msg[430]{};
-            const auto p=failed_plan<5u ? kPauseVideoPlans[failed_plan] :
+            const auto p=failed_plan<kPauseVideoPlanCount ? kPauseVideoPlans[failed_plan] :
                 PauseVideoScriptPlan{};
             std::snprintf(msg,sizeof(msg),
                 "RUNTIME-PAUSE-VIDEO-PAGE: status=preflight-refused reason=%s behavior=%u script=%u nodes=%u observed-shape=%08X%08X expected-shape=%08X%08X zero-padding-shape=%08X%08X nonzero-padding=%u normal=%d reflex=%d retry=%s no-patch=1",
@@ -255,8 +259,10 @@ bool install_pause_video_scripts(const PauseVideoModel& model) noexcept {
     g_scripts=prepared;
     g_scripts_installed=true;
     g_render_model.store(model.model,std::memory_order_release);
-    if(g_log)g_log(
-        "RUNTIME-PAUSE-VIDEO-PAGE: status=installed parent-Options-construction=original normal9-script1=V16-native+SetAGO-navigation-removed scripts2,3,4=inactive normal15-script2=inactive old-video-actions=unreachable original-title-retained=1");
+    if(g_log) {
+        g_log("RUNTIME-PAUSE-VIDEO-PAGE: status=installed parent-Options-construction=original normal9-script1=V16-native+SetAGO-navigation-removed scripts2,3,4=inactive normal15-script2=inactive old-video-actions=unreachable original-title-retained=1");
+        g_log("RUNTIME-PAUSE-CONTROLLER-ANCHOR: source=verified-normal6-script2+normal19-script0 V11[0]=150->200 V14[0]=150->200 V14[1]=500->200 V47=V14[V16] video-heading-row=200 animation=untouched selection=unchanged");
+    }
     return true;
 }
 void restore_pause_video_scripts() noexcept {

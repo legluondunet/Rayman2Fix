@@ -248,19 +248,11 @@ int main() {
           "native CONTROL title positions preserved exactly");
     ty0=15.f;ty1=20.f;
     check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==15.f&&ty1==20.f,"native MENU title band unchanged");
-    check(pad_info_native_title(true,tx0,ty0,tx1,ty1)&&ty0==12.f&&ty1==17.f,"validated PAUSE title unchanged");
+    ty0=20.f;ty1=25.f;
+    check(pad_info_native_title(true,tx0,ty0,tx1,ty1)&&ty0==20.f&&ty1==25.f,
+          "PAUSE CONTROL native VIDEO-aligned title coordinates unchanged");
     ty0=47.5f;ty1=52.5f;
     check(!pad_info_native_title(false,tx0,ty0,tx1,ty1),"calibration body glyph remains hidden");
-    float cy=.5f;
-    check(!align_pad_info_companion(true,true,0,.5f,cy,.015f)&&cy==.5f,
-          "MENU butterfly source coordinates remain native");
-    for(unsigned route:{0u,1u}) {
-        for(float y:{.08f,.147f,.16f,.33f,.34f,.54f,.65f,.84f}) {
-            const float original=y;
-            check(!align_pad_info_companion(true,true,route,.5f,y,.015f)&&y==original,
-                  "MENU butterfly retains all native source positions");
-        }
-    }
     // Shared layout center; the perspective projection uses the actual
     // composed camera depth, so previous native placement and depth
     // variations cannot determine final vertical placement.
@@ -324,14 +316,9 @@ int main() {
         std::fabs(submitted.min_x-.2f)<.00001f&&std::fabs(submitted.max_x-.6f)<.00001f&&
         std::fabs(submitted.min_y-.4f)<.00001f&&std::fabs(submitted.max_y-.8f)<.00001f,
         "read-only normalized geometry census merges triangle bounds and rejects invalid points");
-    float pause_y=.54f;
-    check(align_pad_info_companion(true,true,0,.5f,pause_y,.015f,true)&&pause_y>.28f&&pause_y<.31f,
-          "Pause firefly raised separately from MENU butterfly");
     check(pad_may_take_owner(true,false,true,true)&&!pad_may_take_owner(true,true,true,true)&&
           !pad_may_take_owner(true,false,false,true)&&!pad_may_take_owner(false,false,true,true),
           "neutral-to-active secondary controller ownership, no focus or held-owner steal");
-    check(!align_pad_info_companion(false,true,0,.5f,cy,.015f)&&
-          !align_pad_info_companion(true,true,2,.5f,cy,.015f),"other pages and text unchanged");
     check(map_transition_full_width(true,true,0,0,100,100)&&
           !map_transition_full_width(false,true,0,0,100,100)&&
           !map_transition_full_width(true,false,0,0,100,100)&&

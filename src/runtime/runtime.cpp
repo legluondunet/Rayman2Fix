@@ -7819,8 +7819,9 @@ void __cdecl centered_native_screen_to_vertex(
             const float original_y=y;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
             const int controller_scope=controller_info_scope();
-            const bool companion_aligned=r2fix::align_pad_info_companion(controller_scope==2,
-                    viewport==g_approved_overlay_viewport,route,before,y,depth,true);
+            // Both CONTROL pages use their authenticated native script
+            // destinations. Never alter companion geometry here.
+            constexpr bool companion_aligned=false;
             if(g_log && route<=1u) {
                 // Use the previously displayed page only for tracing a scope
                 // mismatch, never as permission to alter native geometry.
@@ -9814,7 +9815,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
         // Native companion positioning is also needed at true 4:3.
         install_approved_overlay_source_patch();
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE && defined(RAYMAN2FIX_BUNDLED_SDL3)
-        log_line("RUNTIME-CONTROLLER-RENDER: MENU butterfly and title native; no root or Glide translation hook; Pause unchanged");
+        log_line("RUNTIME-CONTROLLER-RENDER: MENU and PAUSE title/companion source-owned; no CONTROL render translation");
 #endif
         // Hook the common native 2D entry before the game draws any
         // UI; the downstream driver callback monitor still handles

@@ -20,13 +20,12 @@ inline PadInfoPlacement pad_info_placement(float scale) noexcept {
 }
 // CONTROL has a longer native heading than VIDEO. In the original MENU
 // log the first glyph is at x=19.30..23.50, y=24.97..30.03.
-inline bool pad_info_native_title(bool pause,float& x0,float& y0,float& x1,float& y1) noexcept {
+inline bool pad_info_native_title(bool /*pause*/,float& x0,float& y0,float& x1,float& y1) noexcept {
     if(!std::isfinite(x0)||!std::isfinite(x1)||!std::isfinite(y0)||!std::isfinite(y1)||
        x0<12.f||x1>88.f||y0<7.f||y1>32.f||
        x1<=x0||x1-x0>10.f||y1<=y0||y1-y0>9.f)return false;
-    // MENU keeps the original title band and all glyph animation.
-    // The independently validated PAUSE layout remains unchanged.
-    if(pause){y0=12.f;y1=17.f;}
+    // MENU and PAUSE both use source-owned heading coordinates.
+    // Filter obsolete calibration glyphs without changing native quads.
     return true;
 }
 // Both companions share the same visual-center target. Their native
@@ -40,16 +39,6 @@ constexpr float kPauseCompanionMeshOffset=0.295f-pad_info_companion_visual_cente
 constexpr float kMenuCompanionMeshOffset=0.065f; // provisional visual calibration
 constexpr float pad_info_companion_render_anchor() noexcept {
     return pad_info_companion_visual_center()+kMenuCompanionMeshOffset;
-}
-inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,float x,float& y,float depth,
-                                     bool pause=false) noexcept {
-    if(!pause||!page||!viewport||route>1u||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(depth)||
-       x<0.40f||x>0.64f||depth<0.f||depth>0.25f)return false;
-    if(y<0.34f||y>0.84f)return false;
-    // PAUSE only. MENU's native position is never changed.
-    y=pad_info_companion_visual_center()+kPauseCompanionMeshOffset
-        +(y-0.5f)*0.014f;
-    return true;
 }
 using PadCompanionVec=std::array<float,3>;
 struct PadCompanionCamera {
