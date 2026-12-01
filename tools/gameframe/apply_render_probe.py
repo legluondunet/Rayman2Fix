@@ -275,6 +275,44 @@ pub fn companion_triangle(v: &[crate::cmd::Vertex;3]) {
     let (w,h)=(w as f32,h as f32);
     unsafe { trace(v[0].x/w,v[0].y/h,v[1].x/w,v[1].y/h,v[2].x/w,v[2].y/h); }
 }
+// Measure the actual queued center, not just the requested anchor.
+// Per-visit aggregate, no per-frame disk writes.
+#[derive(Default)]
+struct CompanionMotionStats {
+    frames:u32,
+    native_min:f32,
+    native_max:f32,
+    rendered_min:f32,
+    rendered_max:f32,
+}
+thread_local! {
+    static COMPANION_MOTION_STATS:std::cell::RefCell<CompanionMotionStats> =
+        std::cell::RefCell::new(CompanionMotionStats::default());
+}
+pub fn reset_companion_motion_probe() {
+    if !active() {return;}
+    COMPANION_MOTION_STATS.with(|s|*s.borrow_mut()=CompanionMotionStats::default());
+}
+pub fn companion_motion(native:f32,rendered:f32,target:f32) {
+    if !active() {return;}
+    COMPANION_MOTION_STATS.with(|s| {
+        let mut s=s.borrow_mut();
+        if s.frames==0 {
+            s.native_min=native;s.native_max=native;
+            s.rendered_min=rendered;s.rendered_max=rendered;
+        } else {
+            s.native_min=s.native_min.min(native);
+            s.native_max=s.native_max.max(native);
+            s.rendered_min=s.rendered_min.min(rendered);
+            s.rendered_max=s.rendered_max.max(rendered);
+        }
+        s.frames=s.frames.saturating_add(1);
+        if matches!(s.frames,1|30|120) || (s.frames<=18000 && s.frames%600==0) {
+            line(&format!("CONTROLLER-COMPANION-MOTION: frames={} native_y={:.5}..{:.5} rendered_y={:.5}..{:.5} target_y={:.5}",
+                s.frames,s.native_min,s.native_max,s.rendered_min,s.rendered_max,target));
+        }
+    });
+}
 pub fn loading_corrected() {
     static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
@@ -375,7 +413,10 @@ pub fn begin_companion(reset:bool) -> u32 {
     COMPANION.with(|s| {
         let mut s=s.borrow_mut();
         if s.is_some() { return 0; }
-        if reset { COMPANION_MOTION.with(|m| *m.borrow_mut()=CompanionMotion::default()); }
+        if reset {
+            COMPANION_MOTION.with(|m| *m.borrow_mut()=CompanionMotion::default());
+            crate::render_probe::reset_companion_motion_probe();
+        }
         let generation=queue().generation.load(std::sync::atomic::Ordering::Relaxed);
         *s=Some(CompanionScope { generation,..Default::default() });
         1
@@ -390,7 +431,10 @@ fn companion_offset(bounds:[f32;4], w:f32,h:f32,target:f32) -> Option<f32> {
        !(0.05..=0.22).contains(&(c-a))||
        !(0.08..=0.32).contains(&(d-b)) {return None;}
     let dy=target-(b+d)*0.5;
-    if dy.abs()>0.35||b+dy<0.0||d+dy>1.0 {return None;}
+    // Native first-frame center can be 0.626 (19:40:34 Wine log).
+    // Keep a finite displacement guard plus the exact root, shape and
+    // viewport guards; allow its legitimate initial flight position.
+    if dy.abs()>0.45||b+dy<0.0||d+dy>1.0 {return None;}
     Some(dy*h)
 }
 pub fn end_companion(target:f32) -> u32 {
@@ -420,6 +464,8 @@ pub fn end_companion(target:f32) -> u32 {
             for v in t {v.y+=dy;}
         }
     }
+    drop(pending);
+    crate::render_probe::companion_motion(center,center+dy/h as f32,target);
     1
 }
 #[cfg(test)]
@@ -429,12 +475,14 @@ mod companion_tests {
     fn bounds_align_as_group() {
         for [a,b,c,d] in [[0.41492,0.15910,0.53748,0.35083],
                          [0.45264,0.33960,0.56757,0.53939],
-                         [0.44226,0.09912,0.55750,0.32495]] {
+                         [0.44226,0.09912,0.55750,0.32495],
+                         [0.43732,0.55558,0.55438,0.69621]] {
             let dy=companion_offset([a*1024.0,b*768.0,c*1024.0,d*768.0],1024.0,768.0,0.2699).unwrap();
             assert!(((b+d)*0.5+dy/768.0-0.2699).abs()<0.00001);
         }
         assert!(companion_offset([0.0,0.0,1024.0,768.0],1024.0,768.0,0.2699).is_none());
         assert!(companion_offset([f32::NAN,0.0,1.0,1.0],1024.0,768.0,0.2699).is_none());
+        assert!(companion_offset([0.44*1024.0,0.70*768.0,0.55*1024.0,0.84*768.0],1024.0,768.0,0.2699).is_none());
     }
     #[test]
     fn native_motion_survives_without_visit_drift() {
