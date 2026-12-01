@@ -251,11 +251,15 @@ int main() {
     ty0=47.5f;ty1=52.5f;
     check(!pad_info_native_title(false,tx0,ty0,tx1,ty1),"calibration body glyph remains hidden");
     float cy=.5f;
-    check(align_pad_info_companion(true,true,0,.5f,cy,.015f)&&cy>.32f&&cy<.35f,
-          "native companion moves above panel");
-    for(float y:{.08f,.147f,.16f,.33f,.34f,.54f,.65f,.84f}) {
-        check(align_pad_info_companion(true,true,0,.5f,y,.015f)&&y>.32f&&y<.35f,
-              "continuous MENU companion travel remains above panel");
+    check(align_pad_info_companion(true,true,0,.5f,cy,.015f)&&std::fabs(cy-.190f)<.00001f,
+          "MENU butterfly anchor raised from .335 to .190");
+    for(unsigned route:{0u,1u}) {
+        for(float y:{.08f,.147f,.16f,.33f,.34f,.54f,.65f,.84f}) {
+            const float original=y;
+            check(align_pad_info_companion(true,true,route,.5f,y,.015f)&&
+                  y>.18f&&y<.20f&&std::fabs(y-(.190f+(original-.5f)*.014f))<.00001f,
+                  "MENU companion anchor remains in calibrated band, preserving native motion");
+        }
     }
     float pause_y=.54f;
     check(align_pad_info_companion(true,true,0,.5f,pause_y,.015f,true)&&pause_y>.28f&&pause_y<.31f,
