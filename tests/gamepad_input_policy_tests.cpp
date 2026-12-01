@@ -316,6 +316,14 @@ int main() {
           !pad_info_companion_bound_project(camera,4,zero_root,identity_basis,local_center,0.f,bound_projection,bound_camera)&&
           !pad_info_companion_camera_project(camera,{0,0,.1f},refused),
           "no fabricated depth, invalid sphere or below-near-plane projection");
+    PadCompanionGeometryBounds submitted{};
+    submitted.add(.3f,.6f,.4f,.5f,.5f,.7f);
+    submitted.add(.2f,.4f,.6f,.8f,.3f,.5f);
+    submitted.add(9.f,0.f,0.f,0.f,0.f,0.f);
+    check(submitted.triangles==2&&submitted.invalid==1&&
+        std::fabs(submitted.min_x-.2f)<.00001f&&std::fabs(submitted.max_x-.6f)<.00001f&&
+        std::fabs(submitted.min_y-.4f)<.00001f&&std::fabs(submitted.max_y-.8f)<.00001f,
+        "read-only normalized geometry census merges triangle bounds and rejects invalid points");
     float pause_y=.54f;
     check(align_pad_info_companion(true,true,0,.5f,pause_y,.015f,true)&&pause_y>.28f&&pause_y<.31f,
           "Pause firefly raised separately from MENU butterfly");

@@ -249,6 +249,32 @@ pub fn loading_presented() {
         }
     });
 }
+// Only debug builds of the session (Debug.Log=1) sample submitted geometry.
+// The fix's thread-local root scope rejects all unassociated calls. Keep
+// the optional bridge cached; the runtime is resident until game exit.
+pub fn companion_triangle(v: &[crate::cmd::Vertex;3]) {
+    if !active() { return; }
+    use std::ffi::c_void;
+    type Trace = unsafe extern "C" fn(f32,f32,f32,f32,f32,f32);
+    static TRACE: OnceLock<Option<Trace>> = OnceLock::new();
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    let Some(trace) = *TRACE.get_or_init(|| unsafe {
+        let name = [102u16,105,120,46,100,108,108,0];
+        let module = GetModuleHandleW(name.as_ptr());
+        if module.is_null() { return None; }
+        let mut proc=GetProcAddress(module,b"Rayman2Fix_TraceCompanionTriangle\0".as_ptr());
+        if proc.is_null() { proc=GetProcAddress(module,b"_Rayman2Fix_TraceCompanionTriangle\0".as_ptr()); }
+        if proc.is_null() { None } else { Some(std::mem::transmute::<*mut c_void,Trace>(proc)) }
+    }) else { return; };
+    let (w,h)=crate::api::sst::screen();
+    if w==0 || h==0 { return; }
+    let (w,h)=(w as f32,h as f32);
+    unsafe { trace(v[0].x/w,v[0].y/h,v[1].x/w,v[1].y/h,v[2].x/w,v[2].y/h); }
+}
 pub fn loading_corrected() {
     static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
@@ -312,7 +338,8 @@ def install(root: pathlib.Path) -> None:
     tex = source / "api" / "tex.rs"
     probe = source / "render_probe.rs"
     renderer = source / "render" / "mod.rs"
-    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer)) or probe.exists():
+    draw = source / "api" / "draw.rs"
+    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer, draw)) or probe.exists():
         raise SystemExit("Pinned GameFrame sources missing or probe already installed")
     a, b, c, d = (p.read_text(encoding="utf-8") for p in (lib, sst, lfb, tex))
     a = substitute(a, "#[cfg(windows)]\nmod fps_limit;",
@@ -363,8 +390,13 @@ def install(root: pathlib.Path) -> None:
                    '            let renderer = s(RENDERER);\n'
                    '            crate::render_probe::context_renderer(&renderer);\n'
                    '            self.gpu = Some(Gpu { gl, programs, dc, hwnd, frame, vbo: ids[0], lfb_tex: ids[1], lfb_size: (0, 0) });')
+    g = substitute(draw.read_text(encoding="utf-8"),
+                   "    push(Cmd::Triangle(t.map(|v| prepare(v, s))));",
+                   "    let prepared = t.map(|v| prepare(v, s));\n"
+                   "    crate::render_probe::companion_triangle(&prepared);\n"
+                   "    push(Cmd::Triangle(prepared));")
     # All replacements have been verified before mutating any upstream file.
-    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e)):
+    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e),(draw,g)):
         path.write_text(contents,encoding="utf-8")
     probe.write_text(MODULE,encoding="utf-8")
     print("Applied read-only Rayman2Fix Glide color-path diagnostics (single log)")

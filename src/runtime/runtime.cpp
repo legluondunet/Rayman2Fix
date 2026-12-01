@@ -7757,6 +7757,7 @@ CompanionCameraPush g_companion_camera_push=nullptr;
 bool g_companion_render_installed=false;
 thread_local void* g_companion_render_actor=nullptr;
 thread_local void* g_companion_render_viewport=nullptr;
+thread_local r2fix::PadCompanionGeometryBounds* g_companion_geometry=nullptr;
 
 bool companion_read(std::uintptr_t address,void* value,SIZE_T length) noexcept {
     SIZE_T got=0;
@@ -7794,30 +7795,45 @@ bool verified_menu_companion_actor(void* actor,std::array<std::uint32_t,3>& ids)
 void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask,long culling) {
     const auto saved_actor=g_companion_render_actor;
     const auto saved_viewport=g_companion_render_viewport;
+    const auto saved_geometry=g_companion_geometry;
     g_companion_render_actor=nullptr;g_companion_render_viewport=nullptr;
-    // The existing controller_info_scope validates MENU level, live
-    // behavior 21/reflex0 and the camera thread. Pause is untouched.
-    if(viewport==g_approved_overlay_viewport && controller_info_scope()==1) {
-        std::array<std::uint32_t,3> ids{};
-        const bool matched=verified_menu_companion_actor(actor,ids);
-        if(matched) {
-            g_companion_render_actor=actor;g_companion_render_viewport=viewport;
-        }
-        if(g_log) {
-            auto& trace=g_controller_companion_trace[0];
-            ++trace.render_roots;
-            if(matched)++trace.render_matches;
-            if(trace.render_roots<=12u) {
-                char msg[180]{};
-                std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-CONTROLLER-RENDER: root identity=%s types=%u,%u,%u scope=MENU",
-                    matched?"linked":"unmatched",unsigned(ids[0]),unsigned(ids[1]),unsigned(ids[2]));
-                log_line(msg);
-            }
-        }
+    g_companion_geometry=nullptr;
+    // The failed zero-depth pivot experiment is no longer installed.
+    // Census every registered root in the verified controller menu,
+    // including the unmatched root; no actor matrices are changed.
+    const bool scope=g_log && viewport==g_approved_overlay_viewport &&
+        controller_info_scope()==1;
+    r2fix::PadCompanionGeometryBounds geometry{};
+    std::array<std::uint32_t,3> ids{};
+    std::uint32_t kind=0,flags=0,children=0;
+    bool matched=false;
+    unsigned serial=0;
+    if(scope) {
+        matched=verified_menu_companion_actor(actor,ids);
+        const auto so=reinterpret_cast<std::uintptr_t>(actor);
+        companion_word(so,kind);
+        companion_word(so+0x30,flags);
+        companion_word(so+0x10,children);
+        // Keep the entire root dispatch scoped, including synchronous
+        // descendant geometry, but never tag a separate unrelated root.
+        g_companion_geometry=&geometry;
+        auto& trace=g_controller_companion_trace[0];
+        serial=++trace.render_roots;
+        if(matched)++trace.render_matches;
     }
     g_companion_root_draw(viewport,actor,mask,culling);
+    g_companion_geometry=saved_geometry;
     g_companion_render_actor=saved_actor;g_companion_render_viewport=saved_viewport;
+    if(scope && (serial<=16u || serial%120u==1u || serial%120u==2u)) {
+        char msg[420]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-CONTROLLER-GEOMETRY: scope=MENU root=%u identity=%s kind=%u types=%u,%u,%u flags=0x%x children=%u triangles=%u invalid=%u bounds=%.5f,%.5f..%.5f,%.5f source=glide-prepared-top-left read_only=1",
+            serial,matched?"cursor-linked":"other",unsigned(kind),
+            unsigned(ids[0]),unsigned(ids[1]),unsigned(ids[2]),unsigned(flags),unsigned(children),
+            geometry.triangles,geometry.invalid,double(geometry.min_x),double(geometry.min_y),
+            double(geometry.max_x),double(geometry.max_y));
+        log_line(msg);
+    }
 }
 void __cdecl controller_companion_camera_push(void* actor) {
     // Let the original push build its real camera-space matrix, even for
@@ -7947,21 +7963,15 @@ void install_controller_companion_render() {
        std::memcmp(base+0x5C000,original_push,sizeof(original_push))) {
         log_line("RUNTIME-CONTROLLER-RENDER: installation-refused native bytes mismatch");return;
     }
-    BYTE* root=base+0x5CCE6;BYTE* push=base+0x5CA45;
-    DWORD root_protect=0,push_protect=0;
+    BYTE* root=base+0x5CCE6;
+    DWORD root_protect=0;
     if(!VirtualProtect(root,5,PAGE_EXECUTE_READWRITE,&root_protect))return;
-    if(!VirtualProtect(push,5,PAGE_EXECUTE_READWRITE,&push_protect)) {
-        DWORD ignored=0;VirtualProtect(root,5,root_protect,&ignored);return;
-    }
     g_companion_root_draw=reinterpret_cast<CompanionRootDraw>(base+0x5CA30);
-    g_companion_camera_push=reinterpret_cast<CompanionCameraPush>(base+0x5C000);
     write_jump(root,reinterpret_cast<const void*>(&controller_companion_root_draw));root[0]=0xE8;
-    write_jump(push,reinterpret_cast<const void*>(&controller_companion_camera_push));push[0]=0xE8;
-    FlushInstructionCache(GetCurrentProcess(),root,5);FlushInstructionCache(GetCurrentProcess(),push,5);
-    // Both callsites normally share a page: restore in reverse order.
-    DWORD ignored=0;VirtualProtect(push,5,push_protect,&ignored);VirtualProtect(root,5,root_protect,&ignored);
+    FlushInstructionCache(GetCurrentProcess(),root,5);
+    DWORD ignored=0;VirtualProtect(root,5,root_protect,&ignored);
     g_companion_render_installed=true;
-    log_line("RUNTIME-CONTROLLER-RENDER: installed root-only composed-camera-stack route; native sphere-center anchor preferred; MENU source fallback retained; Pause unchanged");
+    log_line("RUNTIME-CONTROLLER-RENDER: installed read-only root geometry census; camera-stack write disabled; MENU source fallback retained; Pause unchanged");
 }
 #endif
 void __cdecl centered_native_screen_to_vertex(
@@ -9915,6 +9925,16 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadD
 #endif
 }
 
+// Called synchronously by the pinned GameFrame draw API after culling and
+// native origin conversion. No game pointers, image data or vertex writes.
+extern "C" __declspec(dllexport) void __cdecl Rayman2Fix_TraceCompanionTriangle(
+    float ax,float ay,float bx,float by,float cx,float cy) noexcept {
+#if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE && defined(RAYMAN2FIX_BUNDLED_SDL3)
+    if(g_companion_geometry)g_companion_geometry->add(ax,ay,bx,by,cx,cy);
+#else
+    (void)ax;(void)ay;(void)bx;(void)by;(void)cx;(void)cy;
+#endif
+}
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {
     return 2;
 }

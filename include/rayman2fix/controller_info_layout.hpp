@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 // Pure geometry for the original controller diagram. All positions are
 // in the 1024x768 native 4:3 canvas, relative to this panel.
 #include <array>
@@ -123,6 +124,25 @@ inline bool pad_info_companion_bound_project(const PadCompanionCamera& camera,
     p.translation=root;p.translation[1]=float(new_y);
     out=p;return true;
 }
+// Read-only submitted triangle census. Coordinates are normalized in the
+// native Glide viewport after origin conversion, not the physical desktop.
+struct PadCompanionGeometryBounds {
+    unsigned triangles=0,invalid=0;
+    float min_x=0,max_x=0,min_y=0,max_y=0;
+    void add(float ax,float ay,float bx,float by,float cx,float cy) noexcept {
+        for(float v:{ax,ay,bx,by,cx,cy}) {
+            if(!std::isfinite(v)||std::fabs(v)>8.f) {++invalid;return;}
+        }
+        const float xlo=std::min({ax,bx,cx}),xhi=std::max({ax,bx,cx});
+        const float ylo=std::min({ay,by,cy}),yhi=std::max({ay,by,cy});
+        if(!triangles) {min_x=xlo;max_x=xhi;min_y=ylo;max_y=yhi;}
+        else {
+            min_x=std::min(min_x,xlo);max_x=std::max(max_x,xhi);
+            min_y=std::min(min_y,ylo);max_y=std::max(max_y,yhi);
+        }
+        ++triangles;
+    }
+};
 constexpr PadInfoRect kPadInfoStatus{12,8,908,42};
 constexpr PadInfoRect kPadInfoBack{675,380,852,412};
 constexpr PadInfoRect kPadInfoPending{12,380,245,412};
