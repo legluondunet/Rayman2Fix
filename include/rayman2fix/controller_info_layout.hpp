@@ -36,10 +36,10 @@ inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,floa
     // contexts. Accept the lower original anchor seen in MENU, but never
     // affect other actor routes, non-center objects or the 3D world.
     if(y<(pause?0.34f:0.08f)||y>0.84f)return false;
-    // MENU capture at .257 still overlaps the native title.
-    // Fine-tune the anchor down to .270 for the next visual test.
+    // MENU capture at .270 still overlaps the native title.
+    // Fine-tune the anchor down to .282 for the next visual test.
     // Keep the separate Pause firefly position unchanged.
-    y=(pause?0.295f:0.270f)+(y-0.5f)*0.014f;
+    y=(pause?0.295f:0.282f)+(y-0.5f)*0.014f;
     return true;
 }
 constexpr PadInfoRect kPadInfoStatus{12,8,908,42};
