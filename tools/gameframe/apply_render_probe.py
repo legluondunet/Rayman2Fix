@@ -390,9 +390,17 @@ impl CompanionMotion {
         let alpha=1.0-(-dt.clamp(0.0,0.25)/0.85).exp();
         let base=base+(center-base)*alpha;
         self.baseline=Some(base);
-        // Smooth compression rather than a hard clamp (no flat plateau).
-        // +/- 2.5% of the screen height; nominal small-motion gain 0.7.
-        0.025*((center-base)*0.7/0.025).tanh()
+        // Preserve native small movements exactly (unity gain). Only
+        // excursions beyond 2% of screen height enter the smooth knee.
+        // The extra 2% headroom keeps the flight around the stable anchor.
+        Self::compress(center-base)
+    }
+    fn compress(delta:f32) -> f32 {
+        const KNEE:f32=0.020;
+        const HEADROOM:f32=0.020;
+        let magnitude=delta.abs();
+        if magnitude<=KNEE {return delta;}
+        delta.signum()*(KNEE+HEADROOM*((magnitude-KNEE)/HEADROOM).tanh())
     }
     fn observe(&mut self,center:f32) -> f32 {
         let now=std::time::Instant::now();
@@ -485,6 +493,25 @@ mod companion_tests {
         assert!(companion_offset([0.44*1024.0,0.70*768.0,0.55*1024.0,0.84*768.0],1024.0,768.0,0.2699).is_none());
     }
     #[test]
+    fn small_motion_preserved_and_large_motion_softly_bounded() {
+        for delta in [-0.020f32,-0.010,0.0,0.010,0.020] {
+            assert_eq!(CompanionMotion::compress(delta),delta);
+        }
+        let mut previous=0.0;
+        for i in 0..=200 {
+            let d=i as f32*0.0005;
+            let y=CompanionMotion::compress(d);
+            assert!(y>=previous && y<=0.040001 && y<=d+0.000001);
+            assert!((y+CompanionMotion::compress(-d)).abs()<0.000001);
+            previous=y;
+        }
+        let d=0.03f32;
+        let old=0.025*((d*0.7/0.025).tanh());
+        assert!(CompanionMotion::compress(d)>old*1.5);
+        // Keep the correction continuous at the knee.
+        assert!((CompanionMotion::compress(0.02001)-0.02-0.00001).abs()<0.000001);
+    }
+    #[test]
     fn native_motion_survives_without_visit_drift() {
         let mut a=CompanionMotion::default();
         let mut b=CompanionMotion::default();
@@ -495,7 +522,7 @@ mod companion_tests {
             let x=a.residual(0.42+wave,1.0/60.0);
             let y=b.residual(0.57+wave,1.0/60.0);
             assert!((x-y).abs()<0.00001);
-            assert!(x.abs()<=0.025);
+            assert!(x.abs()<=0.040001);
             if n==4 {assert!(x>0.005);}
         }
         assert_eq!(a.residual(0.57,0.5),0.0);
