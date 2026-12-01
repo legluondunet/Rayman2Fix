@@ -120,8 +120,13 @@ state/
 - `[Features] MusicInPauseMenu=1` (défaut) : maintenir la musique du
   niveau pendant le menu Échap. Mettre une option à `0` pour la désactiver.
 
-Ces quatre options sont activées pour une installation neuve. Une valeur
-`0` déjà présente dans un INI existant reste respectée.
+- `[Features] LoadingTransitionDuration=2400` (défaut) : durée indicative
+  des écrans de chargement en millisecondes, de 0 à 10000. 0 désactive
+  la temporisation ajoutée. La valeur est répartie sur les 34 intervalles
+  typiques de progression native ; le temps réel dépend du chargement.
+
+Les valeurs par défaut sont ajoutées aux installations neuves et aux INI
+existants sans écraser les réglages de l'utilisateur.
 
 Le chargement du runtime `game/fix.dll` utilise l'injection validée ; la
 bibliothèque GameFrame est chargée depuis `game/glide2x.dll`.

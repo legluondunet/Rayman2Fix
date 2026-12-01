@@ -123,6 +123,7 @@ SkipCinematics=1
 RemoveDialogueBackgrounds=1
 RemoveCinematicBars=1
 MusicInPauseMenu=1
+LoadingTransitionDuration=2400
 ```
 
 | Setting | Behavior |
@@ -133,6 +134,7 @@ MusicInPauseMenu=1
 | RemoveDialogueBackgrounds | Hide native dialogue rectangles |
 | RemoveCinematicBars | Expand recognized cinematic viewports, not 4:3 sidebars |
 | MusicInPauseMenu | Keep native level music during ESC pause |
+| LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 2400 preserves the 70 ms minimum between native progress updates; actual loading time may differ. |
 | Log | 1 for diagnostics; 0 leaves existing logs untouched |
 
 Set a feature to 0 to disable it. On the first successful verified game

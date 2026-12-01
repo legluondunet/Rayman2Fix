@@ -223,7 +223,7 @@ pub fn loading_presented() {
         match (p.drawn.take(),p.episode.take()) {
             (Some((w,h)),None) => {
                 if p.reports < 32 {
-                    line(&format!("LOADING-PRESENT: stage=start source=1024x768-rgb565 output={}x{} filter=linear min_interval_ms={} candidate=1",w,h,crate::loading_image_fix::LOADING_PERIOD_MS));
+                    line(&format!("LOADING-PRESENT: stage=start source=1024x768-rgb565 output={}x{} filter=linear min_interval_ms={} configured_duration_ms={} candidate=1",w,h,crate::loading_image_fix::loading_period_ms(),crate::loading_image_fix::loading_duration_ms()));
                 }
                 p.episode = Some((now,1));
             }

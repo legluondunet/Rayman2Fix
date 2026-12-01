@@ -8,7 +8,7 @@ The full-screen 2D image is also expanded from 4:3 to the native wide
 window. Fix ONLY this exact 1024x768 RGB565+ABGR full-screen transfer.
 Use linear reconstruction for the recognized image and record candidate
 presentation intervals. Pace consecutive recognized loading swaps at a
-70 ms minimum interval, preserving native progress steps and global FPS.
+configurable minimum interval (70 ms by default), preserving native progress steps and global FPS.
 """
 from __future__ import annotations
 
@@ -20,21 +20,39 @@ MODULE = r'''//! Rayman2Fix-specific, fully qualified CPU loading-art correction
 
 use crate::consts::{COLORFORMAT_ABGR, LFB_565};
 use std::cell::Cell;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 // Experimental per-loading-frame cadence, not a game-wide FPS limit.
 // 35 native progress swaps span at least 34 * 70 ms ~= 2.38 seconds.
 // Never wait for the first candidate or any non-loading swap.
-pub const LOADING_PERIOD_MS: u64 = 70;
-const PERIOD: Duration = Duration::from_millis(LOADING_PERIOD_MS);
+const DEFAULT_DURATION_MS: u64 = 2400;
+const MAX_DURATION_MS: u64 = 10000;
+const NATIVE_PROGRESS_GAPS: u64 = 34;
+fn parse_duration(value: Option<&str>) -> u64 {
+    value.filter(|v| !v.is_empty() && v.len()<=5 && v.bytes().all(|b| b.is_ascii_digit()))
+         .and_then(|v| v.parse::<u64>().ok())
+         .filter(|&v| v<=MAX_DURATION_MS)
+         .unwrap_or(DEFAULT_DURATION_MS)
+}
+pub fn loading_duration_ms() -> u64 {
+    static MS: OnceLock<u64> = OnceLock::new();
+    *MS.get_or_init(|| parse_duration(std::env::var("RAYMAN2FIX_LOADING_TRANSITION_DURATION").ok().as_deref()))
+}
+fn period_for_duration(ms: u64) -> Duration {
+    Duration::from_millis(ms / NATIVE_PROGRESS_GAPS)
+}
+pub fn loading_period_ms() -> u64 {
+    loading_duration_ms() / NATIVE_PROGRESS_GAPS
+}
 
 thread_local! {
     static CANDIDATE: Cell<bool> = const { Cell::new(false) };
     static PREVIOUS: Cell<Option<Instant>> = const { Cell::new(None) };
 }
-fn wait_duration(candidate: bool, elapsed: Option<Duration>) -> Duration {
+fn wait_duration(candidate: bool, elapsed: Option<Duration>, period: Duration) -> Duration {
     if !candidate { return Duration::ZERO; }
-    elapsed.map(|d| PERIOD.saturating_sub(d)).unwrap_or_default()
+    elapsed.map(|d| period.saturating_sub(d)).unwrap_or_default()
 }
 pub fn loading_drawn() {
     CANDIDATE.with(|c| c.set(true));
@@ -46,7 +64,7 @@ pub fn cancel_candidate() {
 pub fn before_present() {
     let candidate = CANDIDATE.with(Cell::get);
     let elapsed = PREVIOUS.with(|p| p.get().map(|t| t.elapsed()));
-    let wait = wait_duration(candidate, elapsed);
+    let wait = wait_duration(candidate, elapsed, period_for_duration(loading_duration_ms()));
     if !wait.is_zero() { std::thread::sleep(wait); }
 }
 pub fn after_present() {
@@ -89,13 +107,27 @@ mod tests {
     use super::*;
     #[test]
     fn cadence_only_waits_between_consecutive_candidates() {
-        assert_eq!(wait_duration(true, None), Duration::ZERO);
-        assert_eq!(wait_duration(false, Some(Duration::ZERO)), Duration::ZERO);
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(16))), Duration::from_millis(54));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(33))), Duration::from_millis(37));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(60))), Duration::from_millis(10));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(70))), Duration::ZERO);
-        assert_eq!(wait_duration(true, Some(Duration::from_secs(2))), Duration::ZERO);
+        let p=period_for_duration(DEFAULT_DURATION_MS);
+        assert_eq!(p, Duration::from_millis(70));
+        assert_eq!(wait_duration(true, None,p), Duration::ZERO);
+        assert_eq!(wait_duration(false, Some(Duration::ZERO),p), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(16)),p), Duration::from_millis(54));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(33)),p), Duration::from_millis(37));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(60)),p), Duration::from_millis(10));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(70)),p), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_secs(2)),p), Duration::ZERO);
+    }
+    #[test]
+    fn duration_options_and_disable() {
+        assert_eq!(parse_duration(None),2400);
+        for bad in ["","-1","10001","999999"," 1","1.5","+1"] {
+            assert_eq!(parse_duration(Some(bad)),2400);
+        }
+        for ms in [0,1200,2400,4000,10000] {
+            assert_eq!(parse_duration(Some(&ms.to_string())),ms);
+            assert_eq!(period_for_duration(ms),Duration::from_millis(ms/34));
+        }
+        assert_eq!(wait_duration(true,Some(Duration::ZERO),period_for_duration(0)),Duration::ZERO);
     }
     #[test]
     fn only_cpu_loading_picture_is_selected() {
