@@ -6167,6 +6167,7 @@ thread_local int g_controller_drawn_scope=0;
 // displayed page. A previous PAUSE visit must never consume MENU evidence.
 struct ControllerCompanionTrace {
     unsigned frames=0,accepted=0,rejected=0,scope_mismatch=0;
+    unsigned render_roots=0,render_matches=0,render_applied=0,render_refused=0;
 };
 thread_local ControllerCompanionTrace g_controller_companion_trace[2]{};
 thread_local bool g_controller_connected=false;
@@ -7753,7 +7754,6 @@ CompanionNativeMatrixPush g_companion_matrix_push=nullptr;
 bool g_companion_render_installed=false;
 thread_local void* g_companion_render_actor=nullptr;
 thread_local void* g_companion_render_viewport=nullptr;
-thread_local unsigned g_companion_render_reports=0;
 
 bool companion_read(std::uintptr_t address,void* value,SIZE_T length) noexcept {
     SIZE_T got=0;
@@ -7775,10 +7775,9 @@ bool companion_name_link(std::uint32_t standard,unsigned field,
         companion_read(std::uintptr_t(record)+24,actual,sizeof(actual)) &&
         std::memcmp(actual,name,N)==0;
 }
-bool verified_menu_companion_actor(void* actor) noexcept {
+bool verified_menu_companion_actor(void* actor,std::array<std::uint32_t,3>& ids) noexcept {
     const auto so=reinterpret_cast<std::uintptr_t>(actor);
     std::uint32_t kind=0,perso=0,stdgame=0,back=0,flags=0;
-    std::array<std::uint32_t,3> ids{};
     return companion_word(so,kind) && kind==2 &&
         companion_word(so+0x30,flags) && (flags&0x20)!=0 &&
         companion_word(so+4,perso) && perso>=0x10000u &&
@@ -7795,9 +7794,24 @@ void __cdecl controller_companion_root_draw(void* viewport,void* actor,long mask
     g_companion_render_actor=nullptr;g_companion_render_viewport=nullptr;
     // The existing controller_info_scope validates MENU level, live
     // behavior 21/reflex0 and the camera thread. Pause is untouched.
-    if(viewport==g_approved_overlay_viewport && controller_info_scope()==1 &&
-       verified_menu_companion_actor(actor)) {
-        g_companion_render_actor=actor;g_companion_render_viewport=viewport;
+    if(viewport==g_approved_overlay_viewport && controller_info_scope()==1) {
+        std::array<std::uint32_t,3> ids{};
+        const bool matched=verified_menu_companion_actor(actor,ids);
+        if(matched) {
+            g_companion_render_actor=actor;g_companion_render_viewport=viewport;
+        }
+        if(g_log) {
+            auto& trace=g_controller_companion_trace[0];
+            ++trace.render_roots;
+            if(matched)++trace.render_matches;
+            if(trace.render_roots<=12u) {
+                char msg[180]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-CONTROLLER-RENDER: root identity=%s types=%u,%u,%u scope=MENU",
+                    matched?"linked":"unmatched",unsigned(ids[0]),unsigned(ids[1]),unsigned(ids[2]));
+                log_line(msg);
+            }
+        }
     }
     g_companion_root_draw(viewport,actor,mask,culling);
     g_companion_render_actor=saved_actor;g_companion_render_viewport=saved_viewport;
@@ -7825,20 +7839,27 @@ void __cdecl controller_companion_camera_push(void* actor) {
         inverse(g_companion_render_viewport,b.data(),0.f,1.f,.015f);
         ok=r2fix::pad_info_companion_project(o,r,b,matrix.translation,projected);
     }
-    if(g_log && g_companion_render_reports<16u) {
-        ++g_companion_render_reports;
-        char msg[240]{};
-        std::snprintf(msg,sizeof(msg),
-            "RUNTIME-CONTROLLER-RENDER: candidate=YAM_CurseurMenu_I1 identity=linked scope=MENU applied=%u native_x=%.5f native_y=%.5f target_y=%.5f scene_write=0",
-            unsigned(ok),double(projected.x),double(projected.y),
-            double(r2fix::pad_info_companion_render_anchor(projected.y)));
-        log_line(msg);
+    bool applied=false;
+    if(ok) {
+        matrix.translation=projected.translation;
+        applied=g_companion_matrix_push(&matrix)!=0;
     }
-    if(!ok){g_companion_camera_push(actor);return;}
-    matrix.translation=projected.translation;
-    if(!g_companion_matrix_push(&matrix)) {
+    if(!applied) {
         // Native push refuses a full/uninitialized stack without mutation.
         g_companion_camera_push(actor);
+    }
+    if(g_log) {
+        auto& trace=g_controller_companion_trace[0];
+        auto& count=applied?trace.render_applied:trace.render_refused;
+        ++count;
+        if(count<=8u) {
+            char msg[270]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-CONTROLLER-RENDER: candidate=YAM_CurseurMenu_I1 identity=linked scope=MENU applied=%u projection_ok=%u native_x=%.5f native_y=%.5f target_y=%.5f scene_write=0",
+                unsigned(applied),unsigned(ok),double(projected.x),double(projected.y),
+                double(r2fix::pad_info_companion_render_anchor(projected.y)));
+            log_line(msg);
+        }
     }
 }
 void install_controller_companion_render() {
@@ -8887,10 +8908,11 @@ void __cdecl standalone_video_flip() {
             auto& trace=g_controller_companion_trace[scope-1];
             ++trace.frames;
             if(trace.frames==1u || trace.frames==30u || trace.frames==120u) {
-                char msg[220]{};
+                char msg[320]{};
                 std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-CONTROLLER-COMPANION: summary scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
-                    scope==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
+                    "RUNTIME-CONTROLLER-COMPANION: summary scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u render_roots=%u render_matches=%u render_applied=%u render_refused=%u",
+                    scope==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch,
+                    trace.render_roots,trace.render_matches,trace.render_applied,trace.render_refused);
                 log_line(msg);
             }
         }
@@ -8907,10 +8929,11 @@ void __cdecl standalone_video_flip() {
     }
     if(g_log && previous>=1 && previous<=2 && previous!=g_controller_drawn_scope) {
         auto& trace=g_controller_companion_trace[previous-1];
-        char msg[220]{};
+        char msg[320]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-CONTROLLER-COMPANION: close scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
-            previous==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
+            "RUNTIME-CONTROLLER-COMPANION: close scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u render_roots=%u render_matches=%u render_applied=%u render_refused=%u",
+            previous==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch,
+            trace.render_roots,trace.render_matches,trace.render_applied,trace.render_refused);
         log_line(msg);
         trace={};
     }
