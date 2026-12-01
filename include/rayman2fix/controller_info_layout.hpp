@@ -51,7 +51,7 @@ inline bool align_pad_info_companion(bool page,bool viewport,unsigned route,floa
 using PadCompanionVec=std::array<float,3>;
 struct PadCompanionCamera {
     unsigned mode=0,width=0,height=0;
-    float screen=0,sx=0,sy=0,tx=0,ty=0;
+    float screen=0,sx=0,sy=0,tx=0,ty=0,near_z=0.25f;
 };
 struct PadCompanionProjection {float x=0,y=0,target_y=0;PadCompanionVec translation{};};
 // Camera-space projection (GLI_xSerialProjection): the native stack
@@ -59,12 +59,14 @@ struct PadCompanionProjection {float x=0,y=0,target_y=0;PadCompanionVec translat
 // not an assumed inverse-projection plane or the local matrix origin.
 // Only Y changes; preserve depth and X, rotation, scale and animation.
 inline bool pad_info_companion_camera_project(const PadCompanionCamera& c,
-    const PadCompanionVec& current,PadCompanionProjection& out) noexcept {
+    const PadCompanionVec& current,PadCompanionProjection& out,
+    float target_y=pad_info_companion_render_anchor()) noexcept {
     if(c.mode<100||c.mode>103||c.width==0||c.height==0||
        c.width>16384||c.height>16384)return false;
-    for(float v:{c.screen,c.sx,c.sy,c.tx,c.ty,current[0],current[1],current[2]})
+    for(float v:{c.screen,c.sx,c.sy,c.tx,c.ty,c.near_z,target_y,current[0],current[1],current[2]})
         if(!std::isfinite(v))return false;
-    if(std::fabs(c.sx)<1.e-6f||std::fabs(c.sy)<1.e-6f)return false;
+    if(c.near_z<=0.f||current[2]<c.near_z||target_y<0.f||target_y>1.f||
+       std::fabs(c.sx)<1.e-6f||std::fabs(c.sy)<1.e-6f)return false;
     double factor=1.0;
     if(c.mode>=102) {
         if(current[2]<=1.e-6f||std::fabs(c.screen)<1.e-6f)return false;
@@ -79,10 +81,46 @@ inline bool pad_info_companion_camera_project(const PadCompanionCamera& c,
     if(!std::isfinite(x)||!std::isfinite(y)||x<-.25||x>1.25||
        y<-.25||y>1.25)return false;
     PadCompanionProjection p{};
-    p.x=float(x);p.y=float(y);p.target_y=pad_info_companion_render_anchor();
+    p.x=float(x);p.y=float(y);p.target_y=target_y;
     p.translation=current;
     p.translation[1]=float((double(p.target_y)*c.height-c.ty)/fy);
     if(!std::isfinite(p.translation[1])||std::fabs(p.translation[1])>1.e6f)return false;
+    out=p;return true;
+}
+// The root pivot can be outside the camera frustum although a child mesh
+// is visible. Project the actor's real local bounding-sphere center when
+// available, then transfer only its camera-Y delta back to the root.
+// Matrix columns match POS_fn_vMulMatrixVertex (type 4 uses transform,
+// type 3 rotation, type 2 translation). No invented depth or model size.
+inline bool pad_info_companion_bound_project(const PadCompanionCamera& camera,
+    unsigned type,const PadCompanionVec& root,const std::array<float,18>& basis,
+    const PadCompanionVec& center,float radius,PadCompanionProjection& out,
+    PadCompanionVec& bound_camera) noexcept {
+    if(type<2||type>4||!std::isfinite(radius)||radius<=0.f||radius>1.e6f)return false;
+    for(float v:center)if(!std::isfinite(v)||std::fabs(v)>1.e6f)return false;
+    bound_camera=root;
+    if(type==2) {
+        for(unsigned j=0;j<3;++j)bound_camera[j]+=center[j];
+    } else {
+        const unsigned offset=type==4?9u:0u;
+        for(unsigned j=0;j<3;++j) {
+            double v=root[j];
+            for(unsigned k=0;k<3;++k) {
+                const float a=basis[offset+k*3+j];
+                if(!std::isfinite(a)||std::fabs(a)>1.e6f)return false;
+                v+=double(a)*center[k];
+            }
+            if(!std::isfinite(v)||std::fabs(v)>1.e6)return false;
+            bound_camera[j]=float(v);
+        }
+    }
+    PadCompanionProjection p{};
+    // This anchor is a model center, not an origin with an empirical offset.
+    if(!pad_info_companion_camera_project(camera,bound_camera,p,
+                                         pad_info_companion_visual_center()))return false;
+    const double new_y=double(root[1])+double(p.translation[1])-bound_camera[1];
+    if(!std::isfinite(new_y)||std::fabs(new_y)>1.e6||std::fabs(p.target_y-p.y)>.75f)return false;
+    p.translation=root;p.translation[1]=float(new_y);
     out=p;return true;
 }
 constexpr PadInfoRect kPadInfoStatus{12,8,908,42};

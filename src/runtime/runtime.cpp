@@ -7829,7 +7829,7 @@ void __cdecl controller_companion_camera_push(void* actor) {
     if(!targeted)return;
     const auto base=reinterpret_cast<std::uintptr_t>(g_approved_overlay_viewport)
         -kNativeUiViewportRva;
-    struct Position {std::uint32_t type; r2fix::PadCompanionVec translation;float basis[18];};
+    struct Position {std::uint32_t type; r2fix::PadCompanionVec translation;std::array<float,18> basis;};
     static_assert(sizeof(Position)==88,"native matrix ABI");
     // 0x45B850 initializes the fixed stack at 0x514EE0, count=1.
     // 0x45B890 pushes the root at +88, count=2 and sets 0x514D64
@@ -7837,6 +7837,10 @@ void __cdecl controller_companion_camera_push(void* actor) {
     constexpr std::uintptr_t stack_root_rva=0x114EE0u+88u;
     std::uint32_t count=0,current=0,spec=0,cam=0;
     Position matrix{};r2fix::PadCompanionCamera camera{};
+    struct Sphere {r2fix::PadCompanionVec center;float radius;};
+    Sphere sphere{};r2fix::PadCompanionVec bound_camera{};
+    bool sphere_read=false,bound_used=false;
+    std::uint32_t actor_flags=0,bound=0;
     r2fix::PadCompanionProjection projected{};
     const auto vp=reinterpret_cast<std::uintptr_t>(g_companion_render_viewport);
     const char* reason="stack";
@@ -7848,6 +7852,7 @@ void __cdecl controller_companion_camera_push(void* actor) {
         ok=companion_word(vp+0x0c,camera.width)&&companion_word(vp+0x08,camera.height)&&
             companion_word(vp+0x68,spec)&&companion_word(spec,cam)&&
             companion_word(std::uintptr_t(cam)+8,camera.mode)&&
+            companion_read(std::uintptr_t(cam)+0x6c,&camera.near_z,4)&&
             companion_read(std::uintptr_t(cam)+0x74,&camera.screen,4)&&
             companion_read(std::uintptr_t(cam)+0x78,&camera.sx,4)&&
             companion_read(std::uintptr_t(cam)+0x7c,&camera.sy,4)&&
@@ -7855,8 +7860,18 @@ void __cdecl controller_companion_camera_push(void* actor) {
             companion_read(std::uintptr_t(cam)+0x88,&camera.ty,4);
     }
     if(ok) {
+        // HIE_tdstSuperObject +0x34 is the bounding volume. Type bit
+        // 0x10 distinguishes a box; only a verified actor sphere is used.
+        const auto so=reinterpret_cast<std::uintptr_t>(actor);
+        sphere_read=companion_word(so+0x30,actor_flags)&&
+            !(actor_flags&0x10u)&&companion_word(so+0x34,bound)&&
+            companion_read(bound,&sphere,sizeof(sphere));
+        bound_used=sphere_read&&r2fix::pad_info_companion_bound_project(
+            camera,matrix.type,matrix.translation,matrix.basis,sphere.center,
+            sphere.radius,projected,bound_camera);
         reason="projection";
-        ok=r2fix::pad_info_companion_camera_project(camera,matrix.translation,projected);
+        ok=bound_used||r2fix::pad_info_companion_camera_project(
+            camera,matrix.translation,projected);
     }
     if(ok) {
         // Modify only the transient camera stack translation Y. Native
@@ -7871,13 +7886,34 @@ void __cdecl controller_companion_camera_push(void* actor) {
         auto& n=ok?trace.render_applied:trace.render_refused;
         ++n;
         if(n<=8u) {
-            char msg[430]{};
+            char msg[680]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-CONTROLLER-RENDER: candidate=YAM_CurseurMenu_I1 identity=linked scope=MENU applied=%u reason=%s stack_count=%u matrix_type=%u mode=%u viewport=%ux%u camera_xyz=%.5f,%.5f,%.5f native_x=%.5f native_y=%.5f target_y=%.5f scene_write=0",
-                unsigned(ok),reason,unsigned(count),unsigned(matrix.type),camera.mode,camera.width,camera.height,
+                "RUNTIME-CONTROLLER-RENDER: candidate=YAM_CurseurMenu_I1 identity=linked scope=MENU applied=%u reason=%s anchor=%s stack_count=%u matrix_type=%u mode=%u viewport=%ux%u camera_xyz=%.5f,%.5f,%.5f near=%.5f screen=%.5f scale=%.5f,%.5f trans=%.5f,%.5f sphere_read=%u sphere_local=%.5f,%.5f,%.5f radius=%.5f sphere_camera=%.5f,%.5f,%.5f flags=0x%x native_x=%.5f native_y=%.5f target_y=%.5f scene_write=0",
+                unsigned(ok),reason,bound_used?"sphere-center":"origin",unsigned(count),unsigned(matrix.type),camera.mode,camera.width,camera.height,
                 double(matrix.translation[0]),double(matrix.translation[1]),double(matrix.translation[2]),
-                double(projected.x),double(projected.y),double(r2fix::pad_info_companion_render_anchor()));
+                double(camera.near_z),double(camera.screen),double(camera.sx),double(camera.sy),double(camera.tx),double(camera.ty),
+                unsigned(sphere_read),double(sphere.center[0]),double(sphere.center[1]),double(sphere.center[2]),double(sphere.radius),
+                double(bound_camera[0]),double(bound_camera[1]),double(bound_camera[2]),unsigned(actor_flags),
+                double(projected.x),double(projected.y),double(ok?projected.target_y:r2fix::pad_info_companion_visual_center()));
             log_line(msg);
+            // Bounded read-only fallback evidence for another diagnosis:
+            // native root local/global positions and the first child matrix.
+            if(!ok && n<=2u) {
+                const auto so=reinterpret_cast<std::uintptr_t>(actor);
+                std::uint32_t local=0,global=0,child=0,child_local=0,child_kind=0;
+                Position lm{},gm{},cm{};
+                const bool l=companion_word(so+0x20,local)&&companion_read(local,&lm,sizeof(lm));
+                const bool g=companion_word(so+0x24,global)&&companion_read(global,&gm,sizeof(gm));
+                const bool ch=companion_word(so+8,child)&&companion_word(child,child_kind)&&
+                    companion_word(std::uintptr_t(child)+0x20,child_local)&&companion_read(child_local,&cm,sizeof(cm));
+                char detail[420]{};
+                std::snprintf(detail,sizeof(detail),
+                    "RUNTIME-CONTROLLER-RENDER-DETAIL: local_valid=%u xyz=%.5f,%.5f,%.5f global_valid=%u xyz=%.5f,%.5f,%.5f child_valid=%u child_kind=%u xyz=%.5f,%.5f,%.5f (read-only)",
+                    unsigned(l),double(lm.translation[0]),double(lm.translation[1]),double(lm.translation[2]),
+                    unsigned(g),double(gm.translation[0]),double(gm.translation[1]),double(gm.translation[2]),
+                    unsigned(ch),unsigned(child_kind),double(cm.translation[0]),double(cm.translation[1]),double(cm.translation[2]));
+                log_line(detail);
+            }
         }
     }
 }
@@ -7925,7 +7961,7 @@ void install_controller_companion_render() {
     // Both callsites normally share a page: restore in reverse order.
     DWORD ignored=0;VirtualProtect(push,5,push_protect,&ignored);VirtualProtect(root,5,root_protect,&ignored);
     g_companion_render_installed=true;
-    log_line("RUNTIME-CONTROLLER-RENDER: installed root-only composed-camera-stack route; MENU source fallback retained; shared visual center; Pause unchanged");
+    log_line("RUNTIME-CONTROLLER-RENDER: installed root-only composed-camera-stack route; native sphere-center anchor preferred; MENU source fallback retained; Pause unchanged");
 }
 #endif
 void __cdecl centered_native_screen_to_vertex(

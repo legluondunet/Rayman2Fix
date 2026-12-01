@@ -292,6 +292,30 @@ int main() {
           !pad_info_companion_camera_project({99,1024,768,1,-512,-384,512,384},{0,0,10},refused)&&
           !pad_info_companion_camera_project({102,1024,768,1,-512,0,512,384},{0,0,10},refused),
           "camera projection refuses invalid depth, mode and degenerate scale");
+    // A real model center can be in front of the camera even when the
+    // actor's pivot is at Z=0, as recorded on the MENU butterfly.
+    const std::array<float,18> identity_basis{
+        1,0,0,0,1,0,0,0,1, 1,0,0,0,1,0,0,0,1};
+    const PadCompanionVec zero_root{0.f,.1f,0.f},local_center{0.f,1.f,5.f};
+    PadCompanionVec bound_camera{};
+    PadCompanionProjection bound_projection{};
+    for(unsigned type:{2u,3u,4u}) {
+        check(pad_info_companion_bound_project(camera,type,zero_root,identity_basis,
+            local_center,1.f,bound_projection,bound_camera)&&
+            std::fabs(bound_camera[1]-1.1f)<.00001f&&bound_camera[2]==5.f&&
+            bound_projection.translation[0]==zero_root[0]&&bound_projection.translation[2]==0.f&&
+            std::fabs((-384.f*(bound_camera[1]+bound_projection.translation[1]-zero_root[1])/5.f+384.f)/768.f-
+                pad_info_companion_visual_center())<.00001f,
+            "sphere-center projection preserves root depth and aligns true model center");
+    }
+    auto scaled_basis=identity_basis;scaled_basis[13]=2.f;
+    check(pad_info_companion_bound_project(camera,4,zero_root,scaled_basis,
+          local_center,1.f,bound_projection,bound_camera)&&std::fabs(bound_camera[1]-2.1f)<.00001f,
+          "complete matrix uses transform columns, not rotation columns");
+    check(!pad_info_companion_bound_project(camera,4,zero_root,identity_basis,{0,0,0},1.f,bound_projection,bound_camera)&&
+          !pad_info_companion_bound_project(camera,4,zero_root,identity_basis,local_center,0.f,bound_projection,bound_camera)&&
+          !pad_info_companion_camera_project(camera,{0,0,.1f},refused),
+          "no fabricated depth, invalid sphere or below-near-plane projection");
     float pause_y=.54f;
     check(align_pad_info_companion(true,true,0,.5f,pause_y,.015f,true)&&pause_y>.28f&&pause_y<.31f,
           "Pause firefly raised separately from MENU butterfly");
