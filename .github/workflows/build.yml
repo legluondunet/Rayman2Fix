@@ -53,6 +53,7 @@ jobs:
           $count = ([regex]::Matches($converted, '(?m)^_[A-Za-z0-9_]+@[0-9]+=_[A-Za-z0-9_]+@[0-9]+$')).Count
           if ($count -ne 156) { throw "Expected 156 Glide exports, got $count" }
           $converted += "`n_r2fixDrawControllerOverlay@40=_r2fixDrawControllerOverlay@40`n"
+          $converted += "`n_r2fixBeginCompanion@0=_r2fixBeginCompanion@0`n_r2fixEndCompanion@4=_r2fixEndCompanion@4`n"
           Set-Content -Path $def -Value $converted -Encoding ascii
           python tools/gameframe/apply_fps_limit.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame FPS patch failed' }

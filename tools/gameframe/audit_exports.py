@@ -37,10 +37,11 @@ def main(path, definitions):
                        "_r2fixEndCompanion@4", "r2fixEndCompanion"}
     unknown_extra = sorted(actual - declared - expected_extras)
     print(f"GameFrame PE32 x86 Glide: expected 156 canonical exports; actual {len(actual)}")
-    if missing or unknown_extra or ESSENTIAL - actual or {"_r2fixDrawControllerOverlay@40", "_r2fixBeginCompanion@0", "_r2fixEndCompanion@4"} - actual:
+    private_missing = {"_r2fixDrawControllerOverlay@40", "_r2fixBeginCompanion@0", "_r2fixEndCompanion@4"} - actual
+    if missing or unknown_extra or ESSENTIAL - actual or private_missing:
         raise ValueError(f"Glide export mismatch: missing={missing}, "
                          f"unexpected_extra={unknown_extra}, "
-                         f"essentials_missing={ESSENTIAL - actual}")
+                         f"essentials_missing={ESSENTIAL - actual}, private_missing={private_missing}")
     print("GameFrame 156 decorated Win32 Glide exports: PASS")
     print("Rayman 2 rendering compatibility: not yet validated on the game")
 
