@@ -401,7 +401,7 @@ void Startup::initialize(bool provision_files) {
                "; 1 = continue level music while the ESC menu is open\n"
                "MusicInPauseMenu=1\n"
                "; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)\n"
-               "LoadingTransitionDuration=2400\n";
+               "LoadingTransitionDuration=" << kDefaultLoadingTransitionDuration << "\n";
         if (!ini) throw std::runtime_error("failed writing Rayman2Fix.ini");
     }
 
