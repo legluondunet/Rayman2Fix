@@ -130,6 +130,7 @@ if(WIN32)
     src/runtime/runtime.cpp
     src/runtime/game_window_icon.cpp)
   set_target_properties(Rayman2FixRuntime PROPERTIES OUTPUT_NAME fix)
+  target_link_libraries(Rayman2FixRuntime PRIVATE rayman2_crypto)
   if(RAYMAN2FIX_GRAPHICS_MENU_TRACE)
     target_sources(Rayman2FixRuntime PRIVATE
       src/runtime/graphics_menu_trace.cpp
@@ -276,7 +277,6 @@ if(WIN32)
     target_compile_definitions(Rayman2Fix PRIVATE RAYMAN2FIX_BUNDLED_SDL3=1)
     target_compile_definitions(Rayman2FixRuntime PRIVATE RAYMAN2FIX_BUNDLED_SDL3=1)
     target_sources(Rayman2FixRuntime PRIVATE src/runtime/sdl_gamepads.cpp)
-    target_link_libraries(Rayman2FixRuntime PRIVATE rayman2_crypto)
     file(GENERATE
       OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/rayman2fix_sdl3.rc"
       CONTENT "1107 RCDATA \"${SDL3_DLL}\"\n1108 RCDATA \"${SDL3_NOTICE}\"\n")
@@ -710,6 +710,10 @@ if(BUILD_TESTING)
     target_link_libraries(test_child_process PRIVATE user32)
     add_dependencies(game_launch_tests test_child_process Rayman2FixRuntime)
   endif()
+
+  add_executable(options_parser_policy_tests tests/options_parser_policy_tests.cpp)
+  target_include_directories(options_parser_policy_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME native-options-parser-regression COMMAND options_parser_policy_tests)
 
   add_executable(sha256_tests tests/sha256_tests.cpp)
   target_link_libraries(sha256_tests PRIVATE rayman2_crypto)

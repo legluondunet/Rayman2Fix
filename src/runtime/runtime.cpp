@@ -8,6 +8,8 @@
 #include <windows.h>
 #include <intrin.h>
 #include "rayman2fix/fov_math.hpp"
+#include "rayman2fix/options_parser_policy.hpp"
+#include "rayman2fix/sha256.hpp"
 #include "rayman2fix/hud_math.hpp"
 #include "rayman2fix/black_frame_filter.hpp"
 #include "rayman2fix/cinematic_black_polygon.hpp"
@@ -8300,6 +8302,102 @@ void install_superimposed_proc_probe() {
     VirtualProtect(target,sizeof(kSuperimposedProcExpected),previous,&unused);
     log_line("RUNTIME-OVERLAY-ACTOR: approved CD superimposed script dispatcher monitored (procedures 409..413; read-only, no actor or geometry changes)");
 }
+// Native retail input-options reader. All FILE operations stay in the
+// game's own MSVCRT, and name matching stays in its own IPT lookup.
+using OptionsFread=std::size_t (__cdecl*)(void*,std::size_t,std::size_t,void*);
+using OptionsLookup=void* (__cdecl*)(const char*);
+OptionsFread g_options_fread=nullptr;
+OptionsLookup g_options_lookup=nullptr;
+std::atomic<bool> g_options_first_reported{false};
+std::atomic<bool> g_options_error_reported{false};
+
+unsigned char __cdecl guarded_native_options(void* stream) {
+    const auto result=r2fix::read_native_options(
+        [&](void* dest,std::size_t bytes) {
+            return stream && g_options_fread(dest,1,bytes,stream)==bytes;
+        },
+        [&](const char* name)->r2fix::OptionsBinding {
+            const auto* entry=static_cast<const BYTE*>(g_options_lookup(name));
+            if(!entry)return {};
+            BYTE* keywords=nullptr;
+            std::memcpy(&keywords,entry+4,sizeof(keywords));
+            return {keywords,true};
+        });
+    if(!g_options_first_reported.exchange(true)) {
+        char msg[160]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-OPTIONS: native-reader-called=1 applied=%u status=%u",
+            result.applied,unsigned(result.status));
+        log_line(msg);
+    }
+    if(result.status!=r2fix::OptionsReadStatus::complete &&
+       !g_options_error_reported.exchange(true)) {
+        char msg[180]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-OPTIONS: invalid-input-list stopped=1 reason=%u retained=%u",
+            unsigned(result.status),result.applied);
+        log_line(msg);
+    }
+    // The verified original routine always returns AL=1, and its caller
+    // closes the file and validates options. Keep that contract unchanged.
+    return 1;
+}
+
+void install_native_options_guard() {
+    static bool installed=false;
+    if(installed)return;
+    auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+    // The authenticated CD executable uses absolute x86 operands in the
+    // original lookup and parser. Never reuse these RVAs on another image.
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u)return;
+    const auto* mz=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(mz->e_magic!=IMAGE_DOS_SIGNATURE || mz->e_lfanew<=0 || mz->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+mz->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       pe->OptionalHeader.SizeOfImage!=0x1D7000u) {
+        log_line("RUNTIME-OPTIONS: refused=image");return;
+    }
+    constexpr unsigned parser=0x2EA10u,lookup=0x2E0C0u;
+    constexpr BYTE caller[]{0xE8,0x75,0x68,0x02,0x00};
+    try {
+        r2fix::Sha256 a,b;
+        a.update(base+parser,175);b.update(base+lookup,80);
+        if(a.finish()!="71693dfdb03461368e1b4943056b75d5647d82a2168ab28227f725fc2ef55c10" ||
+           b.finish()!="b9baf69dbedd499c0e0123d703e88d75f8daed1cc47ee0d89c2a36c63179c145" ||
+           std::memcmp(base+0x8196u,caller,sizeof(caller))!=0) {
+            log_line("RUNTIME-OPTIONS: refused=signature");return;
+        }
+    } catch(...) {log_line("RUNTIME-OPTIONS: refused=fingerprint");return;}
+    // Verify the live import slots; never pass a retail FILE* to fix.dll's CRT.
+    const auto crt=GetModuleHandleA("msvcrt.dll");
+    FARPROC read=nullptr,compare=nullptr;
+    std::memcpy(&read,base+0x9C194u,sizeof(read));
+    std::memcpy(&compare,base+0x9C134u,sizeof(compare));
+    if(!crt || !read || !compare || read!=GetProcAddress(crt,"fread") ||
+       compare!=GetProcAddress(crt,"_stricmp")) {
+        log_line("RUNTIME-OPTIONS: refused=native-crt");return;
+    }
+    auto* site=base+parser;
+    DWORD old=0;
+    if(!VirtualProtect(site,5,PAGE_EXECUTE_READWRITE,&old)) {
+        log_line("RUNTIME-OPTIONS: refused=protection");return;
+    }
+    g_options_fread=reinterpret_cast<OptionsFread>(read);
+    g_options_lookup=reinterpret_cast<OptionsLookup>(base+lookup);
+    BYTE patch[5]{0xE9};
+    const auto delta=std::uint32_t(reinterpret_cast<std::uintptr_t>(&guarded_native_options)-
+                                    reinterpret_cast<std::uintptr_t>(site+5));
+    std::memcpy(patch+1,&delta,4);
+    std::memcpy(site,patch,5);
+    FlushInstructionCache(GetCurrentProcess(),site,5);
+    DWORD ignored=0;
+    VirtualProtect(site,5,old,&ignored);
+    installed=true;
+    log_line("RUNTIME-OPTIONS: installed=1 original-parser+lookup+caller-sha-guarded native-crt=1 no-file-patch=1");
+}
+
 DWORD install_camera_hook() {
     if (g_installed) return 1;
     const auto* module = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
@@ -9809,6 +9907,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     const DWORD camera_status = install_camera_hook();
     // Unknown/unsupported game versions never receive additional hooks.
     if (camera_status == 1) {
+        install_native_options_guard();
         // The source transform covers all four native inverse-projection
         // callers and four independent extent operations as a single
         // guarded stage; only then bypass the older viewport squeeze.
