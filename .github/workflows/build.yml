@@ -217,8 +217,8 @@ jobs:
               $initial[7] -ne 'RemoveDialogueBackgrounds=1' -or
               $initial[8] -ne 'RemoveCinematicBars=1' -or
               $initial[9] -ne 'MusicInPauseMenu=1' -or
-              $initial[10] -ne 'LoadingTransitionDuration=2400') {
-            throw "Bootstrap INI must retain feature defaults including the 2400 ms loading transition duration"
+              $initial[10] -ne 'LoadingTransitionDuration=1500') {
+            throw "Bootstrap INI must retain feature defaults including the 1500 ms loading transition duration"
           }
           # Win32 CRLF and UTF-8 BOM parsing plus both-log opt-out.
           # Opt-out must keep the first two logs byte-for-byte unchanged.
@@ -740,7 +740,7 @@ jobs:
           test -f build/Rayman2Fix_installer.log
           test ! -e build/Rayman2Fix.log
           grep -q 'SYS-INFO: END' build/Rayman2Fix_installer.log
-          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nAspectRatio=Auto\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nLoadingTransitionDuration=2400')" || exit 1
+          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nAspectRatio=Auto\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nLoadingTransitionDuration=1500')" || exit 1
           printf 'old game log\n' > build/Rayman2Fix.log
           cp build/Rayman2Fix.log build/expected_runtime.log
           cp build/Rayman2Fix_installer.log build/expected_installer.log

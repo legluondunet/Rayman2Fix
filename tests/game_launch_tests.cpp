@@ -40,13 +40,13 @@ int main(int argc, char** argv) {
         {
             const auto ini=launcher_root/"Rayman2Fix.ini";
             write(ini,"[Features]\nSkipCinematics=1\n");
-            check(r2fix::configured_loading_transition_duration(ini)==2400,
-                  "missing loading duration preserves 70 ms cadence");
+            check(r2fix::configured_loading_transition_duration(ini)==1500,
+                  "missing loading duration defaults to 1500 ms");
             r2fix::ensure_rayman2fix_ini_options(ini);
             {
                 std::ifstream in(ini);
                 const std::string contents(std::istreambuf_iterator<char>{in},std::istreambuf_iterator<char>{});
-                check(contents.find("LoadingTransitionDuration=2400")!=std::string::npos,
+                check(contents.find("LoadingTransitionDuration=1500")!=std::string::npos,
                       "migration adds default loading duration");
             }
             for(unsigned ms:{0u,1200u,4000u,10000u}) {

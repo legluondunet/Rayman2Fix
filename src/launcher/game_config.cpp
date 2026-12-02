@@ -227,7 +227,7 @@ bool configured_remove_cinematic_bars(const fs::path& ini) {
     return read_ini_flag(ini,"Features","RemoveCinematicBars","1");
 }
 std::uint32_t configured_loading_transition_duration(const fs::path& ini) {
-    const auto value=read_ini_setting(ini,"Features","LoadingTransitionDuration","2400");
+    const auto value=read_ini_setting(ini,"Features","LoadingTransitionDuration",std::to_string(kDefaultLoadingTransitionDuration));
     if(value.size()>5 || !std::all_of(value.begin(),value.end(),[](unsigned char ch) {
         return ch>='0' && ch<='9';
     }))
@@ -360,7 +360,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         }
         if(active=="FEATURES" && !loading_duration && !added_loading_duration) {
             output.emplace_back("; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)");
-            output.emplace_back("LoadingTransitionDuration=2400");
+            output.emplace_back("LoadingTransitionDuration="+std::to_string(kDefaultLoadingTransitionDuration));
             added_loading_duration=true;
         }
     };
@@ -438,7 +438,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         output.emplace_back("; Default 1; set 0 to restore original ESC pause music behavior");
         output.emplace_back("MusicInPauseMenu=1");
         output.emplace_back("; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)");
-        output.emplace_back("LoadingTransitionDuration=2400");
+        output.emplace_back("LoadingTransitionDuration="+std::to_string(kDefaultLoadingTransitionDuration));
     }
     // Retain original BOM, comments, unrelated keys and EOL type.
     std::ifstream old(ini,std::ios::binary);

@@ -8,7 +8,7 @@ The full-screen 2D image is also expanded from 4:3 to the native wide
 window. Fix ONLY this exact 1024x768 RGB565+ABGR full-screen transfer.
 Use linear reconstruction for the recognized image and record candidate
 presentation intervals. Pace consecutive recognized loading swaps at a
-configurable minimum interval (70 ms by default), preserving native progress steps and global FPS.
+configurable cadence (1.5 s nominal by default), preserving native progress steps and global FPS.
 """
 from __future__ import annotations
 
@@ -24,9 +24,9 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 // Experimental per-loading-frame cadence, not a game-wide FPS limit.
-// 35 native progress swaps span at least 34 * 70 ms ~= 2.38 seconds.
+// 35 native progress swaps span 34 * 44 ms ~= 1.50 seconds by default.
 // Never wait for the first candidate or any non-loading swap.
-const DEFAULT_DURATION_MS: u64 = 2400;
+const DEFAULT_DURATION_MS: u64 = 1500;
 const MAX_DURATION_MS: u64 = 10000;
 const NATIVE_PROGRESS_GAPS: u64 = 34;
 fn parse_duration(value: Option<&str>) -> u64 {
@@ -230,11 +230,11 @@ mod tests {
     }
     #[test]
     fn duration_options_and_disable() {
-        assert_eq!(parse_duration(None),2400);
+        assert_eq!(parse_duration(None),1500);
         for bad in ["","-1","10001","999999"," 1","1.5","+1"] {
-            assert_eq!(parse_duration(Some(bad)),2400);
+            assert_eq!(parse_duration(Some(bad)),1500);
         }
-        for ms in [0,1200,2400,4000,10000] {
+        for ms in [0,1200,1500,2400,4000,10000] {
             assert_eq!(parse_duration(Some(&ms.to_string())),ms);
             assert_eq!(period_for_duration(ms),Duration::from_millis(ms/34));
         }

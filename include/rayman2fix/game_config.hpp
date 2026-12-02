@@ -41,7 +41,7 @@ bool configured_remove_cinematic_bars(const std::filesystem::path& rayman2fix_in
 bool configured_music_in_pause_menu(const std::filesystem::path& rayman2fix_ini);
 
 // Nominal loading-screen duration in milliseconds; 0 disables extra pacing.
-constexpr std::uint32_t kDefaultLoadingTransitionDuration=2400;
+constexpr std::uint32_t kDefaultLoadingTransitionDuration=1500;
 constexpr std::uint32_t kMaxLoadingTransitionDuration=10000;
 std::uint32_t configured_loading_transition_duration(const std::filesystem::path& rayman2fix_ini);
 

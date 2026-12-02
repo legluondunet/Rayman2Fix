@@ -123,7 +123,7 @@ SkipCinematics=1
 RemoveDialogueBackgrounds=1
 RemoveCinematicBars=1
 MusicInPauseMenu=1
-LoadingTransitionDuration=2400
+LoadingTransitionDuration=1500
 ```
 
 | Setting | Behavior |
@@ -134,7 +134,7 @@ LoadingTransitionDuration=2400
 | RemoveDialogueBackgrounds | Hide native dialogue rectangles |
 | RemoveCinematicBars | Expand recognized cinematic viewports, not 4:3 sidebars |
 | MusicInPauseMenu | Keep native level music during ESC pause |
-| LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 2400 preserves the 70 ms minimum between native progress updates; actual loading time may differ. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
+| LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 1500 targets 1.5 seconds across native progress updates; actual loading time may differ. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
 | Log | 1 for diagnostics; 0 leaves existing logs untouched |
 
 Set a feature to 0 to disable it. On the first successful verified game

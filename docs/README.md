@@ -120,7 +120,7 @@ state/
 - `[Features] MusicInPauseMenu=1` (défaut) : maintenir la musique du
   niveau pendant le menu Échap. Mettre une option à `0` pour la désactiver.
 
-- `[Features] LoadingTransitionDuration=2400` (défaut) : durée indicative
+- `[Features] LoadingTransitionDuration=1500` (défaut) : durée indicative
   des écrans de chargement en millisecondes, de 0 à 10000. 0 désactive
   la temporisation ajoutée. La valeur est répartie sur les 34 intervalles
   typiques de progression native ; le temps réel dépend du chargement.
