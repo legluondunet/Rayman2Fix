@@ -8311,24 +8311,109 @@ OptionsLookup g_options_lookup=nullptr;
 std::atomic<bool> g_options_first_reported{false};
 std::atomic<bool> g_options_error_reported{false};
 
-unsigned char __cdecl guarded_native_options(void* stream) {
-    const auto result=r2fix::read_native_options(
+template<class Find>
+r2fix::OptionsReadResult read_options_stream(void* stream,Find find) {
+    return r2fix::read_native_options(
         [&](void* dest,std::size_t bytes) {
             return stream && g_options_fread(dest,1,bytes,stream)==bytes;
-        },
-        [&](const char* name)->r2fix::OptionsBinding {
-            const auto* entry=static_cast<const BYTE*>(g_options_lookup(name));
-            if(!entry)return {};
-            BYTE* keywords=nullptr;
-            std::memcpy(&keywords,entry+4,sizeof(keywords));
-            return {keywords,true};
+        },find);
+}
+r2fix::OptionsBinding find_native_option(const char* name) {
+    const auto* entry=static_cast<const BYTE*>(g_options_lookup(name));
+    if(!entry)return {};
+    BYTE* keywords=nullptr;
+    std::memcpy(&keywords,entry+4,sizeof(keywords));
+    return {keywords,true};
+}
+
+// One-shot opt-in integration diagnostic, not part of ordinary play.
+// Same parser and native CRT, private synthetic binding records; one
+// separate live lookup checks an unknown name, without exposing native
+// storage. Only temporary streams; no game options/save files are opened.
+void run_options_stream_selftest() {
+    wchar_t enabled[4]{};
+    if(!g_log || GetEnvironmentVariableW(L"RAYMAN2FIX_OPTIONS_SELFTEST",enabled,4)!=1 ||
+       enabled[0]!=L'1')return;
+    const auto crt=GetModuleHandleA("msvcrt.dll");
+    if(!crt) {log_line("RUNTIME-OPTIONS-SELFTEST: skipped=crt");return;}
+    using Open=void* (__cdecl*)(const wchar_t*,const wchar_t*);
+    using Write=std::size_t (__cdecl*)(const void*,std::size_t,std::size_t,void*);
+    using Seek=int (__cdecl*)(void*,long,int);
+    using Close=int (__cdecl*)(void*);
+    const auto open=reinterpret_cast<Open>(GetProcAddress(crt,"_wfopen"));
+    const auto write=reinterpret_cast<Write>(GetProcAddress(crt,"fwrite"));
+    const auto seek=reinterpret_cast<Seek>(GetProcAddress(crt,"fseek"));
+    const auto close=reinterpret_cast<Close>(GetProcAddress(crt,"fclose"));
+    if(!open || !write || !seek || !close) {
+        log_line("RUNTIME-OPTIONS-SELFTEST: skipped=native-crt-exports");return;
+    }
+    wchar_t temp_dir[MAX_PATH]{}, temp_file[MAX_PATH]{};
+    const DWORD n=GetTempPathW(MAX_PATH,temp_dir);
+    if(!n || n>=MAX_PATH || !GetTempFileNameW(temp_dir,L"r2o",0,temp_file)) {
+        log_line("RUNTIME-OPTIONS-SELFTEST: skipped=temporary-file");return;
+    }
+    using S=r2fix::OptionsReadStatus;
+    struct Case {
+        const char* label;
+        BYTE bytes[32];
+        unsigned count;
+        S expected;
+        unsigned applied,key;
+        bool native_lookup;
+    };
+    const Case cases[]={
+        {"empty",{255},1,S::complete,0,77,false},
+        {"valid",{5,74,117,109,112,0,32,0,255},9,S::complete,1,32,false},
+        {"unknown",{8,85,110,107,110,111,119,110,0,255},10,S::unknown_name,0,77,false},
+        {"missing-end",{5,74,117,109,112,0,32,0},8,S::short_read,1,32,false},
+        {"key-256",{5,74,117,109,112,0,0,1,255},9,S::invalid_key,0,77,false},
+        {"truncated-name",{8,85,110,107},4,S::short_read,0,77,false},
+        {"truncated-value",{5,74,117,109,112,0,32},7,S::short_read,0,77,false},
+        {"native-unknown",{18,82,50,70,73,88,95,78,79,95,83,85,67,72,95,75,69,89,0,255},20,S::unknown_name,0,77,true}
+    };
+    unsigned passed=0;
+    for(const auto& test:cases) {
+        BYTE keywords[24]{};
+        keywords[0]=6;keywords[1]=0xf0;keywords[8]=77;
+        auto* stream=open(temp_file,L"w+b");
+        if(!stream) {log_line("RUNTIME-OPTIONS-SELFTEST: blocked=open");break;}
+        if(write(test.bytes,1,test.count,stream)!=test.count || seek(stream,0,SEEK_SET)!=0) {
+            close(stream);log_line("RUNTIME-OPTIONS-SELFTEST: blocked=write-or-seek");break;
+        }
+        const auto result=read_options_stream(stream,[&](const char* name)->r2fix::OptionsBinding {
+            if(test.native_lookup)return {nullptr,g_options_lookup(name)!=nullptr};
+            if(std::strcmp(name,"Jump")==0)return {keywords,true};
+            return {};
         });
+        const int closed=close(stream);
+        const unsigned key=unsigned(keywords[8])|(unsigned(keywords[9])<<8);
+        const bool ok=closed==0 && result.status==test.expected &&
+            result.applied==test.applied && key==test.key;
+        if(ok)++passed;
+        char line[256]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-OPTIONS-SELFTEST: case=%s status=%u applied=%u key=%u ok=%u native_lookup=%u",
+            test.label,unsigned(result.status),result.applied,key,unsigned(ok),unsigned(test.native_lookup));
+        log_line(line);
+    }
+    const BOOL deleted=DeleteFileW(temp_file);
+    char summary[160]{};
+    std::snprintf(summary,sizeof(summary),
+        "RUNTIME-OPTIONS-SELFTEST: passed=%u total=%u temporary_deleted=%u game_bindings_untouched=1",
+        passed,unsigned(sizeof(cases)/sizeof(cases[0])),unsigned(deleted!=FALSE));
+    log_line(summary);
+}
+
+unsigned char __cdecl guarded_native_options(void* stream) {
+    const auto result=read_options_stream(stream,find_native_option);
     if(!g_options_first_reported.exchange(true)) {
         char msg[160]{};
         std::snprintf(msg,sizeof(msg),
             "RUNTIME-OPTIONS: native-reader-called=1 applied=%u status=%u",
             result.applied,unsigned(result.status));
         log_line(msg);
+        // Run only on the game thread, after its first genuine read.
+        run_options_stream_selftest();
     }
     if(result.status!=r2fix::OptionsReadStatus::complete &&
        !g_options_error_reported.exchange(true)) {
