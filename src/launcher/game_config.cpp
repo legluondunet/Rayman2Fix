@@ -227,7 +227,8 @@ bool configured_remove_cinematic_bars(const fs::path& ini) {
     return read_ini_flag(ini,"Features","RemoveCinematicBars","1");
 }
 std::uint32_t configured_loading_transition_duration(const fs::path& ini) {
-    const auto value=read_ini_setting(ini,"Features","LoadingTransitionDuration",std::to_string(kDefaultLoadingTransitionDuration));
+    const auto fallback=std::to_string(kDefaultLoadingTransitionDuration);
+    const auto value=read_ini_setting(ini,"Features","LoadingTransitionDuration",fallback.c_str());
     if(value.size()>5 || !std::all_of(value.begin(),value.end(),[](unsigned char ch) {
         return ch>='0' && ch<='9';
     }))

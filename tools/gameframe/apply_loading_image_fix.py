@@ -194,13 +194,14 @@ mod tests {
     #[test]
     fn cadence_only_waits_between_consecutive_candidates() {
         let p=period_for_duration(DEFAULT_DURATION_MS);
-        assert_eq!(p, Duration::from_millis(70));
+        assert_eq!(p, Duration::from_millis(44));
         assert_eq!(wait_duration(true, None,p), Duration::ZERO);
         assert_eq!(wait_duration(false, Some(Duration::ZERO),p), Duration::ZERO);
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(16)),p), Duration::from_millis(54));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(33)),p), Duration::from_millis(37));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(60)),p), Duration::from_millis(10));
-        assert_eq!(wait_duration(true, Some(Duration::from_millis(70)),p), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(16)),p), Duration::from_millis(28));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(33)),p), Duration::from_millis(11));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(43)),p), Duration::from_millis(1));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(44)),p), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(60)),p), Duration::ZERO);
         assert_eq!(wait_duration(true, Some(Duration::from_secs(2)),p), Duration::ZERO);
     }
     #[test]
