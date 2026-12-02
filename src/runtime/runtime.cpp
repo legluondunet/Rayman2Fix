@@ -7006,6 +7006,7 @@ void poll_sdl3_native() noexcept {
 // the 3D camera for 20+ seconds, while its 2D/viewport callbacks run.
 // The 12ms minimum interval de-duplicates these overlapping native paths;
 // the fallback only activates when the last camera frame is >=48ms old.
+void poll_magnet_gate_probe();
 void poll_game_render_events(r2fix::RenderPollSource source) {
     const DWORD tid=GetCurrentThreadId();
     const DWORD camera_tid=g_game_camera_thread_id.load(
@@ -7065,6 +7066,7 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
     poll_sdl3_native();
 #endif
+    poll_magnet_gate_probe();
     if(first_fallback && g_log) {
         char msg[220]{};
         std::snprintf(msg,sizeof(msg),
@@ -8481,6 +8483,130 @@ void install_native_options_guard() {
     VirtualProtect(site,5,old,&ignored);
     installed=true;
     log_line("RUNTIME-OPTIONS: installed=1 original-parser+lookup+caller-sha-guarded native-crt=1 no-file-patch=1");
+}
+
+// Diagnostic only: the original magnet branch at 0x40ADFF must still
+// see the original EAX and TEST flags. The x86 gateway below uses no
+// CALL, PUSH or stack writes, so it cannot initialize the suspect slot.
+alignas(4) volatile LONG g_magnet_zero=0;
+alignas(4) volatile LONG g_magnet_one=0;
+alignas(4) volatile LONG g_magnet_other=0;
+alignas(4) volatile LONG g_magnet_work_run=0;
+alignas(4) volatile LONG g_magnet_work_skip=0;
+std::uintptr_t g_magnet_resume=0;
+bool g_magnet_probe_installed=false;
+
+void poll_magnet_gate_probe() {
+    if(!g_magnet_probe_installed || !g_log)return;
+    static DWORD last_report=0;
+    static unsigned reports=0;
+    const DWORD now=GetTickCount();
+    if(reports>=120 || (reports && DWORD(now-last_report)<5000u))return;
+    const auto count=[](volatile LONG* p) {
+        return static_cast<unsigned long>(InterlockedCompareExchange(p,0,0));
+    };
+    const auto zero=count(&g_magnet_zero);
+    const auto one=count(&g_magnet_one);
+    const auto other=count(&g_magnet_other);
+    if(zero==0 && one==0 && other==0)return;
+    const auto run=count(&g_magnet_work_run);
+    const auto skip=count(&g_magnet_work_skip);
+    char line[256]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-MAGNET-PROBE: gate_zero=%lu gate_one=%lu gate_other=%lu work_run=%lu work_skip=%lu cumulative=1 branch_unchanged=1",
+        zero,one,other,run,skip);
+    log_line(line);
+    last_report=now;
+    ++reports;
+}
+
+void install_magnet_gate_probe() {
+    wchar_t enabled[4]{};
+    if(g_magnet_probe_installed || !g_log ||
+       GetEnvironmentVariableW(L"RAYMAN2FIX_MAGNET_PROBE",enabled,4)!=1 ||
+       enabled[0]!=L'1')return;
+    auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u) {
+        log_line("RUNTIME-MAGNET-PROBE: refused=image-base");return;
+    }
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       pe->OptionalHeader.SizeOfImage!=0x1D7000u) {
+        log_line("RUNTIME-MAGNET-PROBE: refused=image");return;
+    }
+    constexpr unsigned site_rva=0xADF9u;
+    constexpr BYTE expected[]={0x8B,0x44,0x24,0x08,0x85,0xC0,0x74,0x05,0xE8,0x7A,0x5F,0x03,0x00};
+    constexpr BYTE writer_call[]={0x8D,0x44,0x24,0x08,0x50,0x68,0x58,0x04,0x50,0x00,0x51,0x57,0xE8,0xBE,0x5B,0x01,0x00};
+    const auto fingerprint=[&](unsigned rva,std::size_t n,const char* expected_sha) {
+        r2fix::Sha256 h;h.update(base+rva,n);return h.finish()==expected_sha;
+    };
+    try {
+        if(std::memcmp(base+site_rva,expected,sizeof(expected))!=0 ||
+           std::memcmp(base+0xAF51u,writer_call,sizeof(writer_call))!=0 ||
+           !fingerprint(0xADA0u,358,"18aa85a3b517d1fe45b1e764edeff0cd58cbcf56fea13d317a9644d1f00b15b5") ||
+           !fingerprint(0x40D80u,50,"375bfe184976733975a72c7c0a3135469434221d217e411d920cf3d82ec42cc0") ||
+           !fingerprint(0x20B20u,129,"88107464940aaf3b1dbe5e6f5b0450c126b96622389c96807b1831a9921b9260")) {
+            log_line("RUNTIME-MAGNET-PROBE: refused=signature");return;
+        }
+    } catch(...) {log_line("RUNTIME-MAGNET-PROBE: refused=fingerprint");return;}
+    // Generated and disassembled as i386 before inclusion. Initial
+    // MOV EAX,[ESP+8], TEST; classify 0/1/other with locked counters.
+    // The same two signed-word list tests used by MGT_fn_vTreatMagnets:
+    // active > 0 at 0x50AC90 or pending != 0 at 0x50AC92.
+    // Record work_run/work_skip, restore flags with TEST EAX,EAX,
+    // JMP indirectly back to the untouched native JE at 0x40ADFF.
+    // No other register, x87/SSE state or game data is written.
+    BYTE code[]={
+        0x8B,0x44,0x24,0x08,0x85,0xC0,0x75,0x09,
+        0xF0,0xFF,0x05,0x11,0x11,0x11,0x11,0xEB,0x15,
+        0x83,0xF8,0x01,0x75,0x09,0xF0,0xFF,0x05,0x22,0x22,0x22,0x22,0xEB,0x07,
+        0xF0,0xFF,0x05,0x33,0x33,0x33,0x33,
+        0x66,0x83,0x3D,0x90,0xAC,0x50,0x00,0x00,0x7F,0x0A,
+        0x66,0x83,0x3D,0x92,0xAC,0x50,0x00,0x00,0x74,0x14,
+        0x85,0xC0,0x74,0x09,0xF0,0xFF,0x05,0x44,0x44,0x44,0x44,0xEB,0x07,
+        0xF0,0xFF,0x05,0x55,0x55,0x55,0x55,
+        0x85,0xC0,0xFF,0x25,0x66,0x66,0x66,0x66
+    };
+    static_assert(sizeof(code)==86 && sizeof(std::uintptr_t)==4,"x86 gateway layout");
+    const auto operand=[&](unsigned offset,std::uintptr_t addr) {
+        std::memcpy(code+offset,&addr,4);
+    };
+    operand(11,reinterpret_cast<std::uintptr_t>(&g_magnet_zero));
+    operand(25,reinterpret_cast<std::uintptr_t>(&g_magnet_one));
+    operand(34,reinterpret_cast<std::uintptr_t>(&g_magnet_other));
+    operand(65,reinterpret_cast<std::uintptr_t>(&g_magnet_work_run));
+    operand(74,reinterpret_cast<std::uintptr_t>(&g_magnet_work_skip));
+    g_magnet_resume=reinterpret_cast<std::uintptr_t>(base+site_rva+6);
+    operand(82,reinterpret_cast<std::uintptr_t>(&g_magnet_resume));
+    auto* gateway=static_cast<BYTE*>(VirtualAlloc(nullptr,sizeof(code),
+        MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!gateway){log_line("RUNTIME-MAGNET-PROBE: refused=allocation");return;}
+    std::memcpy(gateway,code,sizeof(code));
+    DWORD old=0;
+    if(!VirtualProtect(gateway,sizeof(code),PAGE_EXECUTE_READ,&old)) {
+        VirtualFree(gateway,0,MEM_RELEASE);
+        log_line("RUNTIME-MAGNET-PROBE: refused=gateway-protection");return;
+    }
+    FlushInstructionCache(GetCurrentProcess(),gateway,sizeof(code));
+    auto* site=base+site_rva;
+    if(!VirtualProtect(site,6,PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(gateway,0,MEM_RELEASE);
+        log_line("RUNTIME-MAGNET-PROBE: refused=site-protection");return;
+    }
+    BYTE patch[6]{0xE9,0,0,0,0,0x90};
+    const auto delta=std::uint32_t(reinterpret_cast<std::uintptr_t>(gateway)-
+                                  reinterpret_cast<std::uintptr_t>(site+5));
+    std::memcpy(patch+1,&delta,4);
+    std::memcpy(site,patch,sizeof(patch));
+    FlushInstructionCache(GetCurrentProcess(),site,sizeof(patch));
+    DWORD ignored=0;
+    VirtualProtect(site,6,old,&ignored);
+    g_magnet_probe_installed=true;
+    log_line("RUNTIME-MAGNET-PROBE: installed=1 stack_writes=0 branch_unchanged=1 counters_only=1");
 }
 
 DWORD install_camera_hook() {
@@ -9993,6 +10119,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     // Unknown/unsupported game versions never receive additional hooks.
     if (camera_status == 1) {
         install_native_options_guard();
+        install_magnet_gate_probe();
         // The source transform covers all four native inverse-projection
         // callers and four independent extent operations as a single
         // guarded stage; only then bypass the older viewport squeeze.
