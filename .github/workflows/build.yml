@@ -680,6 +680,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_sdl3_dependency_contract.py'
       - name: Test pinned GameFrame limiter source integration
         run: python3 -m unittest discover -s tests -p 'test_fps_limit_patch.py'
+      - name: Test GameFrame frame timing accumulator
+        run: python3 -m unittest discover -s tests -p 'test_frame_timing_patch.py'
       - name: Test scoped loading image filtering and cadence
         run: python3 -m unittest discover -s tests -p 'test_loading_image_fix.py'
       - name: Test pinned Innoextract acquisition

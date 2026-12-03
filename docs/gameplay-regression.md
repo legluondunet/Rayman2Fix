@@ -27,6 +27,10 @@ Use the existing standard executable. The last successful CI artifact is [workfl
 
 Start with the normal 60 FPS cap. If a timing-related progression problem is reproduced, repeat at 30 and 20 FPS, preserving the same refresh, checkpoint and input sequence. If needed, compare VSync=0 with VSync=1 at the same cap, then compare supported monitor refresh settings separately. Do not apply a global lower FPS default or assume an nGlide-specific workaround applies to GameFrame. Restore FPSLimit=60 and VSync=1.
 
+## Frame timing diagnostics
+
+The next standard build records bounded `RUNTIME-GLIDE: FRAME-TIMING:` summaries when Log=1. No extra INI option or environment variable is required. Each stream has at most 60 reports, nominally every ten seconds. `game-queue-flush` measures the cadence of submitted swap commands and CPU time spent flushing the queue; `wgl-swap-call` measures actual SwapBuffers entry cadence, call duration and failed calls. These streams are not matched frame-by-frame: front-buffer updates may also swap, and game submissions can be asynchronous. Long idle gaps, menus and loading can contribute to the same windows; compare a known gameplay segment, not a session-wide FPS claim. The WGL timings are CPU-side, not GPU completion or screen presentation timestamps. FPS limit and VSync behavior are unchanged. Compare the same camera movement or level section with the same settings on Windows and Wine.
+
 ## Evidence template
 
 ```text
