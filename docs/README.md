@@ -106,6 +106,14 @@ state/
 - `Rayman2Fix.exe --inspect image.iso` : inspecter le support et produire
   `Rayman2Fix_inspect.log`.
 - `Rayman2Fix.exe --help` : consulter les commandes disponibles.
+- `[Graphics] FPSLimit=60` (défaut) : limite de 15 à 240 FPS ; 0 désactive
+  le limiteur. Ce réglage est indépendant de la synchronisation verticale.
+- `[Graphics] VSync=1` (défaut) : synchroniser la présentation OpenGL avec
+  le rafraîchissement de l’écran ; 0 demande de la désactiver. Le pilote
+  peut refuser ou imposer un autre réglage. Avec `Log=1`, rechercher
+  `RUNTIME-GLIDE: VSYNC:` et `status=confirmed` dans le journal du jeu.
+  La correction du déchirement a été validée sous Windows natif ; la
+  non-régression sous Wine reste à vérifier.
 - `[Features] SkipCinematics=1` (défaut) : autoriser Espace/Entrée/Échap
   à passer `jail_20` et la cinématique `learn_10` (saut natif F248 protégé).
   La première introduction `jail_10` et les autres cinématiques restent inchangées.

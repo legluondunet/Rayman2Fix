@@ -1,6 +1,6 @@
 # Rayman2Fix — release readiness
 
-Updated 27 November 2026. CI artifacts are development builds, not a
+Updated 3 December 2026. CI artifacts are development builds, not a
 public release.
 
 ## Completed engineering work
@@ -42,10 +42,17 @@ public release.
 
 ## Platform validation policy
 
-The maintainer has no native Windows computer available. Native Windows
-hardware/gameplay testing is deferred to potential community testers and
-is not a release prerequisite. Continue Windows x86 automated CI tests;
-report native Windows gameplay coverage as incomplete, not validated.
+Native Windows testing is now available. The maintainer validated the
+VSync correction on AMD Radeon graphics and the GOG edition on 3 December
+2026 (#68). The driver reported requested=1, accepted=1, actual=1.
+A pre-VSync GOG session also exited normally. This is targeted Windows
+coverage, not a complete platform/edition validation. Wine gameplay
+regression with VSync enabled and explicit VSync=0 readback remain open.
+Windows and Linux CI passed workflow 2183; CI is not gameplay validation.
+
+Use [the functional regression protocol](gameplay-regression.md) for
+reported progression and timing issues (#65). Advanced research requiring
+Daybreak is deferred; preserve evidence and do not bypass restrictions.
 
 No public release is authorized by these engineering milestones alone.
 
