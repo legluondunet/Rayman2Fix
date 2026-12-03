@@ -7007,6 +7007,7 @@ void poll_sdl3_native() noexcept {
 // The 12ms minimum interval de-duplicates these overlapping native paths;
 // the fallback only activates when the last camera frame is >=48ms old.
 void poll_magnet_gate_probe();
+void poll_resolution_probe();
 void poll_game_render_events(r2fix::RenderPollSource source) {
     const DWORD tid=GetCurrentThreadId();
     const DWORD camera_tid=g_game_camera_thread_id.load(
@@ -7067,6 +7068,7 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
     poll_sdl3_native();
 #endif
     poll_magnet_gate_probe();
+    poll_resolution_probe();
     if(first_fallback && g_log) {
         char msg[220]{};
         std::snprintf(msg,sizeof(msg),
@@ -8609,6 +8611,113 @@ void install_magnet_gate_probe() {
     log_line("RUNTIME-MAGNET-PROBE: installed=1 stack_writes=0 branch_unchanged=1 counters_only=1");
 }
 
+// Diagnostic only. Read authenticated native graphics globals from the
+// existing game-thread poll; no new native detour, no changes to settings.
+bool g_resolution_probe_enabled=false;
+
+void poll_resolution_probe() {
+    if(!g_resolution_probe_enabled || !g_log)return;
+    static DWORD last_tick=0;
+    static unsigned reports=0;
+    static bool have_last=false;
+    const DWORD now=GetTickCount();
+    if(reports>=64 || (have_last && DWORD(now-last_tick)<500u))return;
+    last_tick=now;
+    const auto* base=reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u)return;
+    const auto read=[&](unsigned rva,void* out,SIZE_T length) {
+        SIZE_T actual=0;
+        return ReadProcessMemory(GetCurrentProcess(),base+rva,out,length,&actual)!=FALSE &&
+            actual==length;
+    };
+    struct Mode { std::uint32_t id,w,h,bpp; };
+    static_assert(sizeof(Mode)==16,"retail display-mode record");
+    struct Overlay { std::uint32_t bytes,address,height,width; };
+    static_assert(sizeof(Overlay)==16,"retail overlay fields");
+    struct Snapshot {
+        std::uint32_t count,index,width,height,bpp,max_w,max_h;
+        std::uint32_t bytes,overlay_w,overlay_h,buffer_present;
+    } next{};
+    static Snapshot last{};
+    Mode modes[36]{};
+    Overlay overlay{};
+    if(!read(0xA7238u,&next.count,4) ||
+       !read(0x104318u,&next.index,4) ||
+       !read(0x1165E8u,&overlay,sizeof(overlay)))return;
+    // Never inspect records outside the original table's 36 slots.
+    // Log the count even if it is out of range; do not try to repair it.
+    if(next.count>0 && next.count<=36u) {
+        if(!read(0x104320u,modes,next.count*sizeof(Mode)))return;
+        if(next.index<next.count) {
+            next.width=modes[next.index].w;
+            next.height=modes[next.index].h;
+            next.bpp=modes[next.index].bpp;
+        }
+        for(unsigned i=0;i<next.count;++i) {
+            if(modes[i].w>next.max_w)next.max_w=modes[i].w;
+            if(modes[i].h>next.max_h)next.max_h=modes[i].h;
+        }
+    }
+    std::uint32_t confirm_count=0,confirm_index=0;
+    Overlay confirm_overlay{};
+    if(!read(0xA7238u,&confirm_count,4) ||
+       !read(0x104318u,&confirm_index,4) ||
+       !read(0x1165E8u,&confirm_overlay,sizeof(confirm_overlay)) ||
+       confirm_count!=next.count || confirm_index!=next.index ||
+       std::memcmp(&overlay,&confirm_overlay,sizeof(overlay))!=0)return;
+    next.bytes=overlay.bytes;next.overlay_w=overlay.width;
+    next.overlay_h=overlay.height;next.buffer_present=overlay.address!=0;
+    if(have_last && std::memcmp(&next,&last,sizeof(next))==0)return;
+    if(next.count==0 && next.bytes==0)return;
+    last=next;have_last=true;++reports;
+    const auto expected=std::uint64_t(next.overlay_w)*next.overlay_h;
+    const bool size_match=expected<=0x7fffffffu &&
+        expected*2u==next.bytes;
+    char line[384]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-RESOLUTION-PROBE: modes=%u capacity=36 over_capacity=%u selected_index=%u selected=%ux%ux%u max_mode_dimensions=%ux%u overlay=%ux%u overlay_bytes=%u buffer_present=%u size_matches=%u read_only=1",
+        unsigned(next.count),unsigned(next.count>36u),unsigned(next.index),
+        unsigned(next.width),unsigned(next.height),unsigned(next.bpp),
+        unsigned(next.max_w),unsigned(next.max_h),unsigned(next.overlay_w),
+        unsigned(next.overlay_h),unsigned(next.bytes),unsigned(next.buffer_present),
+        unsigned(size_match));
+    log_line(line);
+}
+
+void install_resolution_probe() {
+    wchar_t enabled[4]{};
+    if(g_resolution_probe_enabled || !g_log ||
+       GetEnvironmentVariableW(L"RAYMAN2FIX_RESOLUTION_PROBE",enabled,4)!=1 ||
+       enabled[0]!=L'1')return;
+    const auto* base=reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u)return;
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       pe->OptionalHeader.SizeOfImage!=0x1D7000u) {
+        log_line("RUNTIME-RESOLUTION-PROBE: refused=image");return;
+    }
+    // Both owner-supplied executables have these exact byte ranges.
+    // Mode table writer, current-mode accessors, overlay allocation,
+    // and fixed-array stretched bitmap routine authenticate the layout.
+    const auto match=[&](unsigned rva,std::size_t n,const char* sha) {
+        r2fix::Sha256 h;h.update(base+rva,n);return h.finish()==sha;
+    };
+    try {
+        if(!match(0x220A0u,304,"37289a656eaaeb78fc95267f09d9353b153b8621a5e13d439e2ede48cfb8f930") ||
+           !match(0x22050u,80,"46f8963508b70d8da240b8d407f3c8a54dc7fa268784a92719b8077a98ec6a4e") ||
+           !match(0x5EC40u,120,"9df9722b5e7d24225d2ac300585c43b1eb0aaa623d6b93ad1c7a069dce3c2c1a") ||
+           !match(0x2BC20u,250,"0a644597dd147c558faf530b3e8df1cb460703bc12d24480554d1d69af98edf5")) {
+            log_line("RUNTIME-RESOLUTION-PROBE: refused=signature");return;
+        }
+    } catch(...) {log_line("RUNTIME-RESOLUTION-PROBE: refused=fingerprint");return;}
+    g_resolution_probe_enabled=true;
+    log_line("RUNTIME-RESOLUTION-PROBE: installed=1 native_globals_only=1 detours=0 game_writes=0");
+}
+
 DWORD install_camera_hook() {
     if (g_installed) return 1;
     const auto* module = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
@@ -10120,6 +10229,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     if (camera_status == 1) {
         install_native_options_guard();
         install_magnet_gate_probe();
+        install_resolution_probe();
         // The source transform covers all four native inverse-projection
         // callers and four independent extent operations as a single
         // guarded stage; only then bypass the older viewport squeeze.
