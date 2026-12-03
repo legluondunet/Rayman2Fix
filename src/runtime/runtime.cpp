@@ -8613,16 +8613,17 @@ void install_magnet_gate_probe() {
 
 // Diagnostic only. Read authenticated native graphics globals from the
 // existing game-thread poll; no new native detour, no changes to settings.
-bool g_resolution_probe_enabled=false;
+bool g_resolution_probe_modes=false;
+bool g_resolution_probe_overlay=false;
 
 void poll_resolution_probe() {
-    if(!g_resolution_probe_enabled || !g_log)return;
+    if((!g_resolution_probe_modes && !g_resolution_probe_overlay) || !g_log)return;
     static DWORD last_tick=0;
     static unsigned reports=0;
-    static bool have_last=false;
+    static bool have_last=false,have_attempt=false;
     const DWORD now=GetTickCount();
-    if(reports>=64 || (have_last && DWORD(now-last_tick)<500u))return;
-    last_tick=now;
+    if(reports>=64 || (have_attempt && DWORD(now-last_tick)<500u))return;
+    last_tick=now;have_attempt=true;
     const auto* base=reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
     if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u)return;
     const auto read=[&](unsigned rva,void* out,SIZE_T length) {
@@ -8641,9 +8642,9 @@ void poll_resolution_probe() {
     static Snapshot last{};
     Mode modes[36]{};
     Overlay overlay{};
-    if(!read(0xA7238u,&next.count,4) ||
-       !read(0x104318u,&next.index,4) ||
-       !read(0x1165E8u,&overlay,sizeof(overlay)))return;
+    if(g_resolution_probe_modes && (!read(0xA7238u,&next.count,4) ||
+       !read(0x104318u,&next.index,4)))return;
+    if(g_resolution_probe_overlay && !read(0x1165E8u,&overlay,sizeof(overlay)))return;
     // Never inspect records outside the original table's 36 slots.
     // Log the count even if it is out of range; do not try to repair it.
     if(next.count>0 && next.count<=36u) {
@@ -8660,33 +8661,33 @@ void poll_resolution_probe() {
     }
     std::uint32_t confirm_count=0,confirm_index=0;
     Overlay confirm_overlay{};
-    if(!read(0xA7238u,&confirm_count,4) ||
+    if(g_resolution_probe_modes && (!read(0xA7238u,&confirm_count,4) ||
        !read(0x104318u,&confirm_index,4) ||
-       !read(0x1165E8u,&confirm_overlay,sizeof(confirm_overlay)) ||
-       confirm_count!=next.count || confirm_index!=next.index ||
-       std::memcmp(&overlay,&confirm_overlay,sizeof(overlay))!=0)return;
+       confirm_count!=next.count || confirm_index!=next.index))return;
+    if(g_resolution_probe_overlay && (!read(0x1165E8u,&confirm_overlay,sizeof(confirm_overlay)) ||
+       std::memcmp(&overlay,&confirm_overlay,sizeof(overlay))!=0))return;
     next.bytes=overlay.bytes;next.overlay_w=overlay.width;
     next.overlay_h=overlay.height;next.buffer_present=overlay.address!=0;
     if(have_last && std::memcmp(&next,&last,sizeof(next))==0)return;
-    if(next.count==0 && next.bytes==0)return;
+    if(!have_last && next.count==0 && next.bytes==0)return;
     last=next;have_last=true;++reports;
     const auto expected=std::uint64_t(next.overlay_w)*next.overlay_h;
     const bool size_match=expected<=0x7fffffffu &&
         expected*2u==next.bytes;
-    char line[384]{};
+    char line[448]{};
     std::snprintf(line,sizeof(line),
-        "RUNTIME-RESOLUTION-PROBE: modes=%u capacity=36 over_capacity=%u selected_index=%u selected=%ux%ux%u max_mode_dimensions=%ux%u overlay=%ux%u overlay_bytes=%u buffer_present=%u size_matches=%u read_only=1",
-        unsigned(next.count),unsigned(next.count>36u),unsigned(next.index),
+        "RUNTIME-RESOLUTION-PROBE: modes_verified=%u overlay_verified=%u modes=%u capacity=36 over_capacity=%u selected_index=%u selected=%ux%ux%u max_mode_dimensions=%ux%u overlay=%ux%u overlay_bytes=%u buffer_present=%u size_matches=%u read_only=1",
+        unsigned(g_resolution_probe_modes),unsigned(g_resolution_probe_overlay),unsigned(next.count),unsigned(next.count>36u),unsigned(next.index),
         unsigned(next.width),unsigned(next.height),unsigned(next.bpp),
         unsigned(next.max_w),unsigned(next.max_h),unsigned(next.overlay_w),
         unsigned(next.overlay_h),unsigned(next.bytes),unsigned(next.buffer_present),
-        unsigned(size_match));
+        unsigned(g_resolution_probe_overlay && size_match));
     log_line(line);
 }
 
 void install_resolution_probe() {
     wchar_t enabled[4]{};
-    if(g_resolution_probe_enabled || !g_log ||
+    if(g_resolution_probe_modes || g_resolution_probe_overlay || !g_log ||
        GetEnvironmentVariableW(L"RAYMAN2FIX_RESOLUTION_PROBE",enabled,4)!=1 ||
        enabled[0]!=L'1')return;
     const auto* base=reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
@@ -8700,22 +8701,47 @@ void install_resolution_probe() {
        pe->OptionalHeader.SizeOfImage!=0x1D7000u) {
         log_line("RUNTIME-RESOLUTION-PROBE: refused=image");return;
     }
-    // Both owner-supplied executables have these exact byte ranges.
-    // Mode table writer, current-mode accessors, overlay allocation,
-    // and fixed-array stretched bitmap routine authenticate the layout.
-    const auto match=[&](unsigned rva,std::size_t n,const char* sha) {
-        r2fix::Sha256 h;h.update(base+rva,n);return h.finish()==sha;
+    // Authenticate each independent read-only layout. A different blit
+    // implementation is not authority to read any native global, and
+    // cannot invalidate an independently verified mode or overlay layout.
+    // The accessor range contains only the four original table getters.
+    const auto match=[&](const char* name,unsigned rva,std::size_t count,const char* sha) {
+        BYTE bytes[304]{};
+        SIZE_T actual=0;
+        if(count>sizeof(bytes) || rva>=pe->OptionalHeader.SizeOfImage ||
+           count>pe->OptionalHeader.SizeOfImage-rva ||
+           !ReadProcessMemory(GetCurrentProcess(),base+rva,bytes,count,&actual) ||
+           actual!=count) {
+            char line[192]{};
+            std::snprintf(line,sizeof(line),"RUNTIME-RESOLUTION-FINGERPRINT: region=%s readable=0",name);
+            log_line(line);return false;
+        }
+        r2fix::Sha256 h;h.update(bytes,count);
+        const auto digest=h.finish();
+        const bool ok=digest==sha;
+        char line[256]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-RESOLUTION-FINGERPRINT: region=%s matches_cd=%u sha256=%s",
+            name,unsigned(ok),digest.c_str());
+        log_line(line);
+        return ok;
     };
     try {
-        if(!match(0x220A0u,304,"37289a656eaaeb78fc95267f09d9353b153b8621a5e13d439e2ede48cfb8f930") ||
-           !match(0x22050u,80,"46f8963508b70d8da240b8d407f3c8a54dc7fa268784a92719b8077a98ec6a4e") ||
-           !match(0x5EC40u,120,"9df9722b5e7d24225d2ac300585c43b1eb0aaa623d6b93ad1c7a069dce3c2c1a") ||
-           !match(0x2BC20u,250,"0a644597dd147c558faf530b3e8df1cb460703bc12d24480554d1d69af98edf5")) {
-            log_line("RUNTIME-RESOLUTION-PROBE: refused=signature");return;
-        }
+        const bool writer=match("mode-writer",0x220A0u,304,"37289a656eaaeb78fc95267f09d9353b153b8621a5e13d439e2ede48cfb8f930");
+        const bool accessors=match("mode-getters",0x22060u,64,"299ddd33a8b363831e793984ae66e5fd92ddef506b1b0eae2a3178d8d290f4d2");
+        const bool overlay=match("overlay-allocation",0x5EC40u,120,"9df9722b5e7d24225d2ac300585c43b1eb0aaa623d6b93ad1c7a069dce3c2c1a");
+        (void)match("stretched-blit",0x2BC20u,250,"0a644597dd147c558faf530b3e8df1cb460703bc12d24480554d1d69af98edf5");
+        g_resolution_probe_modes=writer && accessors;
+        g_resolution_probe_overlay=overlay;
     } catch(...) {log_line("RUNTIME-RESOLUTION-PROBE: refused=fingerprint");return;}
-    g_resolution_probe_enabled=true;
-    log_line("RUNTIME-RESOLUTION-PROBE: installed=1 native_globals_only=1 detours=0 game_writes=0");
+    if(!g_resolution_probe_modes && !g_resolution_probe_overlay) {
+        log_line("RUNTIME-RESOLUTION-PROBE: refused=signature");return;
+    }
+    char line[192]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-RESOLUTION-PROBE: installed=1 modes_verified=%u overlay_verified=%u native_globals_only=1 detours=0 game_writes=0",
+        unsigned(g_resolution_probe_modes),unsigned(g_resolution_probe_overlay));
+    log_line(line);
 }
 
 DWORD install_camera_hook() {
