@@ -53,6 +53,8 @@ void ensure_rayman2fix_ini_options(const std::filesystem::path& rayman2fix_ini);
 // INIs and subsequent launches. Preserves the rest of the INI.
 bool finish_first_session_logging(const std::filesystem::path& rayman2fix_ini);
 
+bool configured_vsync(const std::filesystem::path& rayman2fix_ini);
+
 // 60 FPS by default; 0 means unlimited, otherwise accept 15..240 FPS.
 std::uint32_t configured_fps_limit(
     const std::filesystem::path& rayman2fix_ini);

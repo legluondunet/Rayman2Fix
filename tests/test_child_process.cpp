@@ -45,6 +45,8 @@ int main() {
     GetEnvironmentVariableW(L"GLIDE_SIZE", buffer, 128);
     wchar_t frame_limit[64]{};
     GetEnvironmentVariableW(L"RAYMAN2FIX_FPS_LIMIT", frame_limit, 64);
+    wchar_t vsync[16]{};
+    GetEnvironmentVariableW(L"RAYMAN2FIX_VSYNC",vsync,16);
     std::wstring child_path(32768, L'\0');
     const DWORD path_len=GetEnvironmentVariableW(
         L"PATH",child_path.data(),static_cast<DWORD>(child_path.size()));
@@ -62,7 +64,8 @@ int main() {
          << rect.left << L' ' << rect.top << L' '
          << (rect.right - rect.left) << L' '
          << (rect.bottom - rect.top) << L'\n'
-         << frame_limit << L'\n';
+         << frame_limit << L'\n'
+         << vsync << L'\n';
     info.close();
     if(icon_test) {
         const HICON big=reinterpret_cast<HICON>(

@@ -387,6 +387,8 @@ void Startup::initialize(bool provision_files) {
 
                "; FPSLimit=0 disables the cap; accepted range: 15..240\n"
                "FPSLimit=60\n"
+               "; 1 = synchronize presentation to monitor refresh; 0 = off\n"
+               "VSync=1\n"
                "; Auto = monitor aspect ratio; 4:3 = centered classic picture\n"
                "AspectRatio=Auto\n"
                "\n"
@@ -526,6 +528,7 @@ void Startup::initialize(bool provision_files) {
     log("CONFIG: Graphics.FPSLimit=" +
         (fps.empty() ? "60 (default)" : fps));
     const bool have_ini=fs::exists(ini_path_);
+    log(std::string("CONFIG: Graphics.VSync=")+(!have_ini || configured_vsync(ini_path_)?"1":"0"));
     log(std::string("CONFIG: Graphics.AspectRatio=") +
         (have_ini ? configured_aspect_ratio(ini_path_) : "Auto"));
     log(std::string("CONFIG: Features.SkipCinematics=") +

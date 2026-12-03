@@ -69,6 +69,52 @@ fn line(message: &str) {
         let _ = writeln!(file, "RUNTIME-GLIDE: {message}");
     }
 }
+
+ // Presentation sync is independent of diagnostic logging and the producer
+ // FPS cap. Call only with the render thread's current WGL context.
+fn valid_wgl_proc(p: *const std::ffi::c_void) -> bool {
+    (p as usize) >= 4 && p as isize != -1
+}
+
+pub fn configure_vsync(reason: &str) {
+    let requested = if std::env::var("RAYMAN2FIX_VSYNC").ok().as_deref() == Some("0") {0} else {1};
+    unsafe {
+        if crate::win32::wglGetCurrentContext().is_null() {
+            line(&format!("VSYNC: reason={reason} requested={requested} status=no-context"));
+            return;
+        }
+        let set = crate::win32::wglGetProcAddress(c"wglSwapIntervalEXT".as_ptr().cast());
+        if !valid_wgl_proc(set) {
+            line(&format!("VSYNC: reason={reason} requested={requested} status=unsupported"));
+            return;
+        }
+        let set: unsafe extern "system" fn(i32)->i32 = std::mem::transmute(set);
+        let accepted = set(requested) != 0;
+        let get = crate::win32::wglGetProcAddress(c"wglGetSwapIntervalEXT".as_ptr().cast());
+        if valid_wgl_proc(get) {
+            let get: unsafe extern "system" fn()->i32 = std::mem::transmute(get);
+            let actual = get();
+            let status = if !accepted {"rejected"} else if actual == requested {"confirmed"} else {"mismatch"};
+            line(&format!("VSYNC: reason={reason} requested={requested} accepted={} actual={actual} status={status}", u8::from(accepted)));
+        } else {
+            let status = if accepted {"accepted-unverified"} else {"rejected"};
+            line(&format!("VSYNC: reason={reason} requested={requested} accepted={} actual=unknown status={status}", u8::from(accepted)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod vsync_tests {
+    use super::valid_wgl_proc;
+    #[test]
+    fn rejects_wgl_error_sentinels() {
+        for value in [0usize,1,2,3,usize::MAX] {
+            assert!(!valid_wgl_proc(value as *const std::ffi::c_void));
+        }
+        assert!(valid_wgl_proc(0x1000usize as *const std::ffi::c_void));
+    }
+}
+
 fn cinematic_active() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     active() && *ENABLED.get_or_init(|| {
@@ -358,6 +404,12 @@ def install(root: pathlib.Path) -> None:
                    '    shim::call!("grTexDownloadTablePartial", tmu, kind, crate::callargs::table(kind, data, first, last), first, last);\n'
                    "    crate::render_probe::palette(kind, first, last);")
     e = renderer.read_text(encoding="utf-8")
+    e = substitute(e, '            let dc = crate::window::context(hwnd)?;',
+                   '            let dc = crate::window::context(hwnd)?;\n'
+                   '            crate::render_probe::configure_vsync("context-created");')
+    e = substitute(e, '                    (g.dc, g.hwnd) = (dc, hwnd);',
+                   '                    (g.dc, g.hwnd) = (dc, hwnd);\n'
+                   '                    crate::render_probe::configure_vsync("drawable-changed");')
     e = substitute(e,
                    '            self.gpu = Some(Gpu { gl, programs, dc, hwnd, frame, vbo: ids[0], lfb_tex: ids[1], lfb_size: (0, 0) });',
                    '            let renderer = s(RENDERER);\n'

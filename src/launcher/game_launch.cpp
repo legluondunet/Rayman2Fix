@@ -233,6 +233,7 @@ ChildProcessResult run_child_process(
     // extension RAYMAN2FIX_FPS_LIMIT for producer-side grBufferSwap pacing.
     ScopedChildEnvironment glide_size(L"GLIDE_SIZE");
     ScopedChildEnvironment fps_limit(L"RAYMAN2FIX_FPS_LIMIT");
+    ScopedChildEnvironment vsync(L"RAYMAN2FIX_VSYNC");
     ScopedChildEnvironment loading_duration(L"RAYMAN2FIX_LOADING_TRANSITION_DURATION");
     ScopedChildEnvironment glide_probe(L"RAYMAN2FIX_GLIDE_PROBE");
     ScopedChildEnvironment cinematic_probe(L"RAYMAN2FIX_CINEMATIC_PROBE");
@@ -242,6 +243,8 @@ ChildProcessResult run_child_process(
         return {false, 0, ERROR_INVALID_PARAMETER};
     if (!loading_duration.set(std::to_wstring(display.loading_transition_duration)))
         return {false, 0, loading_duration.error()};
+    if (!vsync.set(display.vsync ? L"1" : L"0"))
+        return {false, 0, vsync.error()};
     if (!glide_probe.set(display.log_enabled ? L"1" : L"0"))
         return {false, 0, glide_probe.error()};
     // The existing cinematic feature is also the opt-in for read-only
@@ -271,6 +274,7 @@ ChildProcessResult run_child_process(
     cinematic_probe.restore();
     glide_probe.restore();
     loading_duration.restore();
+    vsync.restore();
     fps_limit.restore();
     glide_size.restore();
     if (!created) return {false, 0, spawn_error};
@@ -384,6 +388,7 @@ int launch_verified_game(Startup& startup, bool verify) {
     display.enable_fov = true;
     display.fps_limit = unchecked_without_ini
         ? 60u : configured_fps_limit(startup.ini_path());
+    display.vsync = unchecked_without_ini || configured_vsync(startup.ini_path());
     display.loading_transition_duration = unchecked_without_ini ? kDefaultLoadingTransitionDuration :
         configured_loading_transition_duration(startup.ini_path());
     display.skip_executable_precheck = !verify;
@@ -427,6 +432,7 @@ int launch_verified_game(Startup& startup, bool verify) {
     startup.log(std::string("FEATURES: RemoveCinematicBars=") +
                 (display.remove_cinematic_bars ? "1 (experimental GLI letterbox filter)" : "0"));
     startup.log("FEATURES: LoadingTransitionDuration=" + std::to_string(display.loading_transition_duration) + " ms (nominal loading cadence; 0 disables extra pacing)");
+    startup.log(std::string("VSYNC: requested=")+(display.vsync?"1":"0")+" (GameFrame WGL swap interval)");
     startup.log("FPS: limiter=" + std::to_string(display.fps_limit) +
                 (display.fps_limit ? " cap at GameFrame.grBufferSwap"
                                    : " unlimited (GameFrame pacing disabled)"));

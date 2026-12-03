@@ -259,6 +259,10 @@ std::pair<std::uint32_t,std::uint32_t> configured_render_resolution(
         physical.first,physical.second,configured_aspect_ratio_is_4_3(ini));
 }
 
+bool configured_vsync(const fs::path& ini) {
+    return read_ini_flag(ini,"Graphics","VSync","1");
+}
+
 // FPSLimit=60 by default; 0 = unlimited for troubleshooting, 15-240 =
 // supported limits. Keep this in the single Rayman2Fix.ini user config.
 std::uint32_t configured_fps_limit(const fs::path& ini) {
@@ -277,7 +281,7 @@ std::uint32_t configured_fps_limit(const fs::path& ini) {
 void ensure_rayman2fix_ini_options(const fs::path& ini) {
     const auto raw=lines_of(ini);
     std::string current;
-    bool graphics=false,features=false,aspect=false,force=false,skip=false;
+    bool graphics=false,features=false,aspect=false,force=false,skip=false,vsync=false;
     bool dialogue=false,cinematic=false,legacy=false,music=false,old_early_theme=false,old_skip_learn10=false;
     bool obsolete_resolution=false,obsolete_skip_comments=false,loading_duration=false;
     for(const auto& text:raw) {
@@ -302,6 +306,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         if(current=="GRAPHICS" && key=="FORCE4X3")force=true;
         if(current=="GRAPHICS" && key=="RESOLUTION")obsolete_resolution=true;
         if(current=="GRAPHICS" && key=="ASPECTRATIO")aspect=true;
+        if(current=="GRAPHICS" && key=="VSYNC")vsync=true;
         if(current=="FEATURES" && key=="SKIPCINEMATICS")skip=true;
         if(current=="FEATURES" && key=="SKIPLEARN10")old_skip_learn10=true;
         if(current=="FEATURES" && key=="REMOVEDIALOGUEBACKGROUNDS")dialogue=true;
@@ -321,17 +326,23 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
     // Respect an explicitly configured AspectRatio if both keys are present.
     // Reject invalid settings before changing the user's file.
     if(aspect)(void)configured_aspect_ratio(ini);
+    if(vsync)(void)configured_vsync(ini);
     const std::string migrated_aspect=(!aspect && force &&
         read_ini_flag(ini,"Graphics","Force4x3")) ? "4:3" : "Auto";
     if(loading_duration)(void)configured_loading_transition_duration(ini);
-    if(aspect && !force && skip && dialogue && cinematic && music && loading_duration &&
+    if(aspect && vsync && !force && skip && dialogue && cinematic && music && loading_duration &&
        !old_early_theme && !old_skip_learn10 && !legacy &&
        !obsolete_resolution && !obsolete_skip_comments)return;
     std::vector<std::string> output;
     std::string active;
     bool added_aspect=false,added_skip=false,added_dialogue=false,added_cinematic=false,added_music=false;
-    bool added_loading_duration=false;
+    bool added_loading_duration=false,added_vsync=false;
     const auto inject=[&]() {
+        if(active=="GRAPHICS" && !vsync && !added_vsync) {
+            output.emplace_back("; 1 = synchronize presentation to monitor refresh; 0 = off");
+            output.emplace_back("VSync=1");
+            added_vsync=true;
+        }
         if(active=="GRAPHICS" && !aspect && !force && !added_aspect) {
             output.emplace_back("; Auto = monitor aspect ratio; 4:3 = centered classic picture");
             output.emplace_back("AspectRatio=Auto");
@@ -421,6 +432,8 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         if(!output.empty() && !output.back().empty())
             output.emplace_back();
         output.emplace_back("[Graphics]");
+        output.emplace_back("; 1 = synchronize presentation to monitor refresh; 0 = off");
+        output.emplace_back("VSync=1");
         output.emplace_back("; Auto = monitor aspect ratio; 4:3 = centered classic picture");
         output.emplace_back("AspectRatio=Auto");
     }

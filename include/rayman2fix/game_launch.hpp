@@ -46,6 +46,7 @@ struct ChildDisplayOptions {
     bool log_enabled = true;
     bool skip_executable_precheck = false; // only explicit --launch-no-verify
     std::uint32_t loading_transition_duration = 2400; // nominal ms; 0 disables extra pacing
+    bool vsync = true; // WGL swap interval 1; independent of FPS cap
 };
 
 // An external PMv2 activation manifest does not change the user's
