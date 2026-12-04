@@ -25,7 +25,8 @@ def install(root):
             });
             let mut glyph_art=None;""")
     b=once(b,"                            if hd_chain_ok {",
-           """                            if glyph_chain_ok {
+           """                            crate::murfy_glyph_art::observe(lw,lh,i.format,&img.pixels);
+                            if glyph_chain_ok {
                                 glyph_art=crate::murfy_glyph_art::replacement(lw,lh,i.format,&img.pixels);
                             }
                             if hd_chain_ok {""")
