@@ -37,3 +37,9 @@ A log installation message proves only pointer replacement, not glyph display.
 
 This PR is deliberately experimental and should not be merged as the final
 feature. No game assets are distributed.
+
+## Artwork proof (page 6)
+
+Owner validated all five inventory pages in build dad95380. See #70 for the exact visual map. No further arbitrary character sweeps needed.
+
+Use `RAYMAN2FIX_MURFY_GLYPH_PROBE=6` with Log=1. The native tutorial shows PS GLYPH TEST, A/B candidates and unchanged L/stick references. GameFrame can replace only the 64x64 A/B white alpha masks recognized by exact full-plane fingerprints (original, flipped, and two 4-bit quantizations). The procedural white badges contain Cross/Circle cutouts and preserve the original texture dimensions and mip chain. Unknown uploads are untouched. The proof applies to matched A/B textures for the entire opted-in process, not just this dialogue; never use it in ordinary play. Production must scope replacement to the actual tutorial glyph draw and active input device. No claim that GF-to-Glide conversion matches the candidate hashes yet. A/B might still display unchanged; send screenshot and log including MURFY-GLYPH-ART lines. Exit/restart without variable to restore everything.

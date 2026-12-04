@@ -1162,7 +1162,7 @@ void murfy_glyph_probe_at_flip() noexcept {
     static const unsigned page=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)!=1 ||
-           value[0]<L'1' || value[0]>L'5')return 0u;
+           value[0]<L'1' || value[0]>L'6')return 0u;
         return murfy_probe_page_number(static_cast<char>(value[0]));
     }();
     if(!page || !g_logger)return;

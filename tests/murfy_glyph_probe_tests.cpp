@@ -15,12 +15,12 @@ static_assert(!murfy_probe_original(murfy_probe_text(1)));
 static_assert(murfy_probe_page_number('1')==1u);
 static_assert(murfy_probe_page_number('5')==5u);
 static_assert(murfy_probe_page_number('0')==0u);
-static_assert(murfy_probe_page_number('6')==0u);
+static_assert(murfy_probe_page_number('6')==6u);
 static_assert(murfy_probe_page_number('x')==0u);
 static_assert(murfy_probe_text(0)==nullptr);
-static_assert(murfy_probe_text(6)==nullptr);
+static_assert(murfy_probe_text(7)==nullptr);
 int main() {
-    for(unsigned page=1;page<=5;++page) {
+    for(unsigned page=1;page<=6;++page) {
         const std::string_view probe(murfy_probe_text(page));
         if(probe.size()>=kMurfyProbeBufferSize ||
            murfy_probe_original(probe))return 1;
