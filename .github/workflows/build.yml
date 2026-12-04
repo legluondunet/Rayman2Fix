@@ -256,8 +256,13 @@ jobs:
               !$help.Contains('-h') -or $help.Contains('--extract')) {
             throw 'Help must show only supported installer commands'
           }
-          & $exe --version
-          if ($LASTEXITCODE -ne 0) { throw '--version failed' }
+          $versionMatch = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(Rayman2Fix VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)')
+          if (!$versionMatch.Success) { throw 'Missing CMake project version' }
+          $expectedVersion = 'Rayman2Fix ' + $versionMatch.Groups[1].Value
+          $reportedVersion = (& $exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne $expectedVersion -or !$help.StartsWith($expectedVersion + "`n") -and !$help.StartsWith($expectedVersion + "`r`n")) {
+            throw 'Launcher help/version must match the CMake project version'
+          }
           & $exe --inspect test.iso
           if ($LASTEXITCODE -ne 2) { throw 'Missing/unsupported ISO must fail with a log' }
           if (!(Test-Path build/Release/Rayman2Fix_inspect.log) -or

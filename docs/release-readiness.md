@@ -76,3 +76,17 @@ The owner confirmed visual/gameplay integrity after six cinematic tests. The sam
 - Before public release: confirm version, corresponding source availability
   and dependency notices; perform a normal final smoke test. No public release
   has been authorized. No exhaustive hardware matrix is claimed.
+
+## 1.0.0 release candidate — distribution review
+
+The project version is set in CMake and consumed by the launcher help,
+version command, installer log and build metadata. The public workflow
+stages exactly one Rayman2Fix.exe, with the project license, separate
+GameFrame/SDL3 notices and audited innoextract dependency notices embedded.
+Upstream GameFrame commit f195a074a63cc150673c38becdec696163b0b3d1 and
+SDL 3.4.20 / innoextract 1.9 release source pages were confirmed available.
+The README links the exact dependency versions and local GameFrame patch
+scripts. Verify the final CI binary and license deployment; keep corresponding
+source available at its eventual immutable release tag. The original game
+assets and private patch payload must not be part of the public distribution.
+This is a release candidate, not publication authorization or a legal certification.

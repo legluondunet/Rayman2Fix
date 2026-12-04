@@ -427,7 +427,7 @@ void Startup::initialize(bool provision_files) {
     char when[32]{};
     std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &local);
 #ifndef RAYMAN2FIX_VERSION
-#define RAYMAN2FIX_VERSION "0.1.0"
+#define RAYMAN2FIX_VERSION "unknown"
 #endif
 #ifndef RAYMAN2FIX_BUILD_COMMIT
 #define RAYMAN2FIX_BUILD_COMMIT "unknown"
@@ -518,7 +518,7 @@ void Startup::initialize(bool provision_files) {
     // retained unless another verified game session actually starts.
     log_stream_.open(log_path_, std::ios::binary | std::ios::trunc);
     if (!log_stream_) throw std::runtime_error("cannot create Rayman2Fix_installer.log");
-    log(std::string("Rayman2Fix ") + RAYMAN2FIX_VERSION + "-bootstrap commit=" + RAYMAN2FIX_BUILD_COMMIT);
+    log(std::string("Rayman2Fix ") + RAYMAN2FIX_VERSION + " commit=" + RAYMAN2FIX_BUILD_COMMIT);
     log(std::string("START: local_time=") + when);
     log("LAYOUT: launcher=Rayman2Fix.exe game=game/ runtime=game/fix.dll config=Rayman2Fix.ini renderer=game/glide2x.dll mods=mods/ docs=docs/ state=state/ logs=launcher_directory");
     log("CONFIG: Debug.Log=" +

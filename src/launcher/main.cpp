@@ -15,9 +15,13 @@
 
 namespace fs = std::filesystem;
 
+#ifndef RAYMAN2FIX_VERSION
+#define RAYMAN2FIX_VERSION "unknown"
+#endif
+
 static void usage() {
     std::cout
-        << "Rayman2Fix 0.1.0 (bootstrap)\n"
+        << "Rayman2Fix " RAYMAN2FIX_VERSION "\n"
         << "Install, verify and launch supported Rayman 2 PC CD and GOG editions.\n\n"
         << "Usage:\n"
         << "  Rayman2Fix.exe                       automatic install/verify/launch\n"
@@ -139,7 +143,7 @@ static int cli(int argc, const fs::path* args) {
         if (!media.empty()) {usage();return 2;}
         if (command == "--help" || command == "-h") {usage();return 0;}
         if (command == "--version") {
-            std::cout << "Rayman2Fix 0.1.0-bootstrap\n";return 0;
+            std::cout << "Rayman2Fix " RAYMAN2FIX_VERSION "\n";return 0;
         }
 
         // Only the ordinary no-argument flow needs Wine audio.

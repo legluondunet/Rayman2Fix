@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — release candidate (unpublished)
 
 ### Added
 - Configurable VSync (enabled by default), independent of the FPS cap.

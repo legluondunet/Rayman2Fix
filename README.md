@@ -6,7 +6,7 @@ Rayman2Fix is developed from scratch, not a fork of Ray2Fix. It combines
 a verified CD/GOG offline installer, launcher and runtime compatibility fixes in one
 Windows x86 executable.
 
-> **Development status:** tested in gameplay under Wine. Automated Linux
+> **Development status:** version 1.0.0 is being prepared; tested in gameplay under Wine. Automated Linux
 > and Windows x86 CI tests pass on the audited SDL3 integration. Native
 > Windows gameplay is not fully validated. No public release has been
 > authorized yet; the Actions artifacts are development builds.
@@ -225,6 +225,13 @@ Rayman2Fix is licensed under **GNU GPL version 3 only**
 license and SDL3 its zlib license. The bundled innoextract 1.9 and its
 upstream dependency notices are documented in `docs/innoextract-notices.txt`.
 The launcher deploys the separate notices alongside the project license.
+
+Corresponding source and build inputs: the tagged project source and its
+build workflow (including local GameFrame modifications in `tools/gameframe/`),
+[pinned GameFrame source](https://github.com/tanepiper/game-frame/tree/f195a074a63cc150673c38becdec696163b0b3d1),
+[SDL 3.4.20 source release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20),
+and [innoextract 1.9 source release](https://github.com/dscharrer/innoextract/releases/tag/1.9).
+The release tag must identify the exact published launcher source.
 No copyrighted game assets, commercial executables or private patch
 payloads are distributed in the public build.
 
