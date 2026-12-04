@@ -11,13 +11,27 @@ static_assert(!murfy_probe_original_fingerprint(513,120,0x66c730c92f0cef55ULL));
 static_assert(!murfy_probe_original_fingerprint(514,121,0x66c730c92f0cef55ULL));
 static_assert(!murfy_probe_original_fingerprint(514,120,0));
 static_assert(!murfy_probe_original(""));
-static_assert(!murfy_probe_original(kMurfyProbeText));
-static_assert(std::string_view(kMurfyProbeText).size()<116);
+static_assert(!murfy_probe_original(murfy_probe_text(1)));
+static_assert(murfy_probe_page_number('1')==1u);
+static_assert(murfy_probe_page_number('5')==5u);
+static_assert(murfy_probe_page_number('0')==0u);
+static_assert(murfy_probe_page_number('6')==0u);
+static_assert(murfy_probe_page_number('x')==0u);
+static_assert(murfy_probe_text(0)==nullptr);
+static_assert(murfy_probe_text(6)==nullptr);
 int main() {
-    const std::string_view probe(kMurfyProbeText);
-    for(const auto glyph:{'p','L','A','B'}) {
-        char token[]{'/','o','8','0','0',':',glyph,'/','o','4','0','0',':',0};
-        if(probe.find(token)==std::string_view::npos)return 1;
+    for(unsigned page=1;page<=5;++page) {
+        const std::string_view probe(murfy_probe_text(page));
+        if(probe.size()>=kMurfyProbeBufferSize ||
+           murfy_probe_original(probe))return 1;
+        const std::string_view glyphs(kMurfyProbeCandidates[page-1]);
+        if(glyphs.size()!=4)return 2;
+        for(char glyph:glyphs) {
+            char token[]{'/','o','8','0','0',':',glyph,'/','o','4','0','0',':',0};
+            const auto first=probe.find(token);
+            if(first==std::string_view::npos ||
+               probe.find(token,first+1)!=std::string_view::npos)return 3;
+        }
     }
     return 0;
 }

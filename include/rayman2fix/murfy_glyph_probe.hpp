@@ -6,9 +6,25 @@ namespace r2fix {
 // One existing tutorial, exact original byte fingerprints from the five
 // owner-provided retail localization tables. No original text is embedded.
 inline constexpr unsigned kMurfyProbeHandle = 514u;
-inline constexpr char kMurfyProbeText[] =
-    "/o400:GLYPH TEST/L:p: /o800:p/o400:  L: /o800:L/o400:"
-    "/L:A: /o800:A/o400:  B: /o800:B/o400:";
+// Five short, independently selected pages. Page 1 was visually validated
+// on Wine. All characters on pages 2-5 are unverified candidates.
+inline constexpr const char* kMurfyProbePages[]{
+    "/o400:GLYPH TEST 1/L:p: /o800:p/o400:  L: /o800:L/o400:/L:A: /o800:A/o400:  B: /o800:B/o400:",
+    "/o400:GLYPH TEST 2/L:R: /o800:R/o400:  Z: /o800:Z/o400:/L:S: /o800:S/o400:  j: /o800:j/o400:",
+    "/o400:GLYPH TEST 3/L:q: /o800:q/o400:  r: /o800:r/o400:/L:s: /o800:s/o400:  t: /o800:t/o400:",
+    "/o400:GLYPH TEST 4/L:u: /o800:u/o400:  v: /o800:v/o400:/L:w: /o800:w/o400:  x: /o800:x/o400:",
+    "/o400:GLYPH TEST 5/L:C: /o800:C/o400:  D: /o800:D/o400:/L:y: /o800:y/o400:  z: /o800:z/o400:"
+};
+inline constexpr const char* kMurfyProbeCandidates[]{
+    "pLAB", "RZSj", "qrst", "uvwx", "CDyz"
+};
+constexpr unsigned murfy_probe_page_number(char value) noexcept {
+    return value>='1' && value<='5' ? unsigned(value-'0') : 0u;
+}
+constexpr const char* murfy_probe_text(unsigned page) noexcept {
+    return page>=1u && page<=5u ? kMurfyProbePages[page-1u] : nullptr;
+}
+inline constexpr unsigned kMurfyProbeBufferSize=116u;
 constexpr std::uint64_t murfy_probe_hash(std::string_view text) noexcept {
     std::uint64_t h=14695981039346656037ULL;
     for(char ch:text) {

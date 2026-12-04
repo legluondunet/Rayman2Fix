@@ -1,8 +1,8 @@
 # Native Murfy glyph probe (#70)
 
 Developer-only experiment; no new public INI option. Standard executable
-with `RAYMAN2FIX_MURFY_GLYPH_PROBE=1` and Log=1. Without the environment
-variable, normal behavior remains unchanged.
+with `RAYMAN2FIX_MURFY_GLYPH_PROBE=1` through `5` and Log=1. Without a
+valid single-digit value, normal behavior remains unchanged.
 
 The five original byte fingerprints for handle 514 were derived from the
 owner's Fix.sna/RTB. A bounded check and atomic pointer swap use the existing
@@ -13,18 +13,27 @@ process only. It can be installed again if the game reloads its language
 table. Exit and restart without the variable to recover original wording.
 Do not use the probe for normal play or save progression during the test.
 
-Candidates: p (known from PC direction instructions), L (community text
-example of uncertain edition), A and B (hypotheses). The probe displays
-their ordinary labels beside their /o800: formatted forms, using the
-native renderer. No candidate except p is known to be supported on PC.
-If a glyph is missing or the game crashes, stop the test and report it.
+## Pages
 
-Test: from the beginning of the Fairy Glade, reach the original tutorial
-that explains jump, fire and calling Murfy. Capture the GLYPH TEST screen
-and provide the runtime log. A log installation message proves only that
-the pointer was replaced, not that the formatter used it or displayed a
-specific glyph. If the screen is unchanged, inspect caching/lookup timing
-before changing more handles.
+| Value | Candidates in display order | Evidence |
+| --- | --- | --- |
+| 1 | p, L, A, B | Visually confirmed: up arrow, boxed L, circled A and B (owner screenshot, 4 Dec 2026; build 21a2dbac). |
+| 2 | R, Z, S, j | Unverified candidates for shoulder, Z, Start or stick. |
+| 3 | q, r, s, t | Unverified candidates near the confirmed directional code p. |
+| 4 | u, v, w, x | Optional follow-up. |
+| 5 | C, D, y, z | Optional follow-up. |
 
-This PR is deliberately experimental and should not be merged before
-visual validation. No game assets are distributed.
+These guesses are not a character map. Ordinary labels may be rendered in
+upper case even when the tested code is lower case. Match by row/column.
+Each page retains the validated two-by-two layout and bounded text length.
+The actual appearance and safety of previously untested glyphs are unknown.
+If a glyph is missing or the game crashes, stop and report it.
+
+Test: from the Fairy Glade, reach the original tutorial that explains jump,
+fire and calling Murfy. Capture the GLYPH TEST page number and provide the
+runtime log. Start with pages 2 and 3. Reuse an existing save if it can
+reach the same tutorial. Pages 4 and 5 are optional, only if required.
+A log installation message proves only pointer replacement, not glyph display.
+
+This PR is deliberately experimental and should not be merged as the final
+feature. No game assets are distributed.

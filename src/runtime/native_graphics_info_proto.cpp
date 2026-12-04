@@ -1159,12 +1159,13 @@ namespace {
 // dialogue code could retain a pointer. Only the exact original handle
 // is substituted, using the existing native text table/atomic swap.
 void murfy_glyph_probe_at_flip() noexcept {
-    static const bool enabled=[] {
+    static const unsigned page=[] {
         wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 &&
-               value[0]==L'1';
+        if(GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)!=1 ||
+           value[0]<L'1' || value[0]>L'5')return 0u;
+        return murfy_probe_page_number(static_cast<char>(value[0]));
     }();
-    if(!enabled || !g_logger)return;
+    if(!page || !g_logger)return;
     static DWORD last=0;
     const DWORD now=GetTickCount();
     if(last && DWORD(now-last)<100u)return;
@@ -1176,8 +1177,9 @@ void murfy_glyph_probe_at_flip() noexcept {
     std::uint32_t original=0;
     if(!read32(slot,original) || !writable_slot(slot))return;
     static auto buffer=[] {
-        std::array<char,sizeof(kMurfyProbeText)> result{};
-        std::memcpy(result.data(),kMurfyProbeText,result.size());
+        std::array<char,kMurfyProbeBufferSize> result{};
+        const auto* text=murfy_probe_text(page);
+        if(text)std::memcpy(result.data(),text,std::strlen(text)+1u);
         return result;
     }();
     if(original==reinterpret_cast<std::uintptr_t>(buffer.data()) ||
@@ -1196,8 +1198,13 @@ void murfy_glyph_probe_at_flip() noexcept {
        !murfy_probe_original(std::string_view(source,length)))return;
     if(swap_slot(slot,original,buffer.data())) {
         static unsigned reports=0;
-        if(reports++<12u)
-            g_logger("RUNTIME-MURFY-GLYPH-PROBE: installed handle=514 candidates=p,L,A,B diagnostic-only=1");
+        if(reports++<12u) {
+            char line[160]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-MURFY-GLYPH-PROBE: installed handle=514 page=%u candidates=%s diagnostic-only=1",
+                page,kMurfyProbeCandidates[page-1u]);
+            g_logger(line);
+        }
     }
 }
 } // namespace
