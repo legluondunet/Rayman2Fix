@@ -37,6 +37,49 @@ int main(int argc, char** argv) {
     fs::create_directories(root);
     try {
         // The single public option enables both skips by default.
+        {
+            const auto ini=launcher_root/"Rayman2Fix.ini";
+            write(ini,"[Features]\nSkipCinematics=1\n");
+            check(r2fix::configured_loading_transition_duration(ini)==1500,
+                  "missing loading duration defaults to 1500 ms");
+            r2fix::ensure_rayman2fix_ini_options(ini);
+            {
+                std::ifstream in(ini);
+                const std::string contents(std::istreambuf_iterator<char>{in},std::istreambuf_iterator<char>{});
+                check(contents.find("LoadingTransitionDuration=1500")!=std::string::npos,
+                      "migration adds default loading duration");
+            }
+            for(unsigned ms:{0u,1200u,4000u,10000u}) {
+                write(ini,"[Features]\nLoadingTransitionDuration="+std::to_string(ms)+"\n");
+                r2fix::ensure_rayman2fix_ini_options(ini);
+                check(r2fix::configured_loading_transition_duration(ini)==ms,
+                      "migration preserves user loading duration");
+            }
+            for(const char* bad:{"-1","10001","1.5","abc",""}) {
+                write(ini,std::string("[Features]\nLoadingTransitionDuration=")+bad+"\n");
+                bool threw=false;
+                try{(void)r2fix::configured_loading_transition_duration(ini);}catch(const std::runtime_error&){threw=true;}
+                check(threw,"reject malformed loading duration");
+            }
+        }
+        {
+            const auto ini=launcher_root/"Rayman2Fix.ini";
+            write(ini,"[Features]\nSkipCinematics=1\n");
+            check(r2fix::configured_vsync(ini),"missing VSync defaults to on");
+            r2fix::ensure_rayman2fix_ini_options(ini);
+            {
+                std::ifstream in(ini);
+                const std::string contents(std::istreambuf_iterator<char>{in},std::istreambuf_iterator<char>{});
+                check(contents.find("VSync=1")!=std::string::npos,"migration adds VSync");
+            }
+            write(ini,"[Graphics]\nVSync=0\n");
+            r2fix::ensure_rayman2fix_ini_options(ini);
+            check(!r2fix::configured_vsync(ini),"migration preserves VSync opt-out");
+            write(ini,"[Graphics]\nVSync=2\n");
+            bool threw=false;
+            try{r2fix::ensure_rayman2fix_ini_options(ini);}catch(const std::runtime_error&){threw=true;}
+            check(threw,"reject invalid VSync");
+        }
         // The manual [Debug] opt-out disables only Learn_10.
         const auto ini=launcher_root/"Rayman2Fix.ini";
         write(ini,"[Debug]\nLog=0\n[Features]\nSkipCinematics=1\n");
@@ -153,6 +196,8 @@ int main(int argc, char** argv) {
         fs::copy_file(local_runtime, root / "fix.dll");
         options.enable_fov = true;
         options.fps_limit = 75;
+        options.vsync = false;
+        check(SetEnvironmentVariableW(L"RAYMAN2FIX_VSYNC",L"1")!=0,"set parent VSync for restoration check");
         options.log_enabled = false;
         check(SetEnvironmentVariableW(L"RAYMAN2FIX_FPS_LIMIT", L"99") != 0,
               "set existing parent FPS setting for restoration check");
@@ -187,6 +232,10 @@ int main(int argc, char** argv) {
         check(std::wstring(parent_fps) == L"99",
               "launcher restores parent FPS variable after game creation");
         SetEnvironmentVariableW(L"RAYMAN2FIX_FPS_LIMIT", nullptr);
+        wchar_t parent_vsync[16]{};
+        GetEnvironmentVariableW(L"RAYMAN2FIX_VSYNC",parent_vsync,16);
+        check(std::wstring(parent_vsync)==L"1","restore parent VSync");
+        SetEnvironmentVariableW(L"RAYMAN2FIX_VSYNC",nullptr);
         check(fullscreen.started && fullscreen.error_code == 0 &&
               fullscreen.exit_code == 17,
               "borderless-window child launched and returned expected exit code");
@@ -218,6 +267,9 @@ int main(int argc, char** argv) {
         std::wstring inherited_fps;
         window >> inherited_size >> style >> left >> top >> width >> height
                >> inherited_fps;
+        std::wstring inherited_vsync;
+        window >> inherited_vsync;
+        check(inherited_vsync==L"0","child receives explicit VSync opt-out");
         check(static_cast<bool>(window), "child reported window and env values");
         check(inherited_fps == L"75",
               "child inherits configured FPSLimit, not parent's prior value");

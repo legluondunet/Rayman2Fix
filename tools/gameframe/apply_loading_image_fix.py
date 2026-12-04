@@ -6,6 +6,9 @@ while Glide reports an ABGR color format. GameFrame currently swaps R/B
 for ALL ABGR LFB pixels, making this specific loading artwork blue.
 The full-screen 2D image is also expanded from 4:3 to the native wide
 window. Fix ONLY this exact 1024x768 RGB565+ABGR full-screen transfer.
+Use linear reconstruction for the recognized image and record candidate
+presentation intervals. Pace consecutive recognized loading swaps at a
+configurable cadence (1.5 s nominal by default), preserving native progress steps and global FPS.
 """
 from __future__ import annotations
 
@@ -16,6 +19,148 @@ MODULE = r'''//! Rayman2Fix-specific, fully qualified CPU loading-art correction
 //! Does not touch 3D vertices, GPU textures, video playback or HUD sprites.
 
 use crate::consts::{COLORFORMAT_ABGR, LFB_565};
+use std::cell::Cell;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+// Experimental per-loading-frame cadence, not a game-wide FPS limit.
+// 35 native progress swaps span 34 * 44 ms ~= 1.50 seconds by default.
+// Never wait for the first candidate or any non-loading swap.
+const DEFAULT_DURATION_MS: u64 = 1500;
+const MAX_DURATION_MS: u64 = 10000;
+const NATIVE_PROGRESS_GAPS: u64 = 34;
+fn parse_duration(value: Option<&str>) -> u64 {
+    value.filter(|v| !v.is_empty() && v.len()<=5 && v.bytes().all(|b| b.is_ascii_digit()))
+         .and_then(|v| v.parse::<u64>().ok())
+         .filter(|&v| v<=MAX_DURATION_MS)
+         .unwrap_or(DEFAULT_DURATION_MS)
+}
+pub fn loading_duration_ms() -> u64 {
+    static MS: OnceLock<u64> = OnceLock::new();
+    *MS.get_or_init(|| parse_duration(std::env::var("RAYMAN2FIX_LOADING_TRANSITION_DURATION").ok().as_deref()))
+}
+fn period_for_duration(ms: u64) -> Duration {
+    Duration::from_millis(ms / NATIVE_PROGRESS_GAPS)
+}
+pub fn loading_period_ms() -> u64 {
+    loading_duration_ms() / NATIVE_PROGRESS_GAPS
+}
+
+thread_local! {
+    static CANDIDATE: Cell<bool> = const { Cell::new(false) };
+    static PREVIOUS: Cell<Option<Instant>> = const { Cell::new(None) };
+    static SKIP: Cell<SkipLatch> = const { Cell::new(SkipLatch::new()) };
+}
+// A fresh edge within one recognized loading episode cancels only its extra
+// pacing. Held menu-confirm keys, focus changes and the next episode cannot
+// inherit an old skip. Independent bits allow a new key while another is held.
+#[derive(Clone, Copy)]
+struct SkipLatch {
+    previous: Option<u32>,
+    skipped: bool,
+}
+impl SkipLatch {
+    const fn new() -> Self { Self { previous: None, skipped: false } }
+    fn observe(&mut self, input: Option<u32>) -> u32 {
+        let edges = match (self.previous, input) {
+            (Some(old), Some(new)) => new & !old,
+            _ => 0,
+        };
+        self.previous = input;
+        if !self.skipped && edges != 0 {
+            self.skipped = true;
+            return edges;
+        }
+        0
+    }
+}
+
+#[cfg(windows)]
+fn sample_input() -> Option<u32> {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0;
+        if hwnd.is_null() || GetWindowThreadProcessId(hwnd, &mut pid) == 0 ||
+            pid != GetCurrentProcessId() { return None; }
+        let mut mask = 0u32;
+        for (vk, bit) in [(0x0d, 1u32), (0x20, 2), (0x1b, 4)] {
+            if GetAsyncKeyState(vk) < 0 { mask |= bit; }
+        }
+        // The fix runtime stays loaded for the game's lifetime; keyboard
+        // skipping also works if SDL or the optional bridge is unavailable.
+        let name = [102u16,105,120,46,100,108,108,0]; // fix.dll
+        let module = GetModuleHandleW(name.as_ptr());
+        if !module.is_null() {
+            let mut proc = GetProcAddress(module, b"Rayman2Fix_LoadingSkipPadDown\0".as_ptr());
+            if proc.is_null() {
+                proc = GetProcAddress(module, b"_Rayman2Fix_LoadingSkipPadDown\0".as_ptr());
+            }
+            if !proc.is_null() {
+                let read: unsafe extern "C" fn() -> u32 = std::mem::transmute(proc);
+                if read() != 0 { mask |= 8; }
+            }
+        }
+        Some(mask)
+    }
+}
+#[cfg(not(windows))]
+fn sample_input() -> Option<u32> { None }
+
+fn wait_duration(candidate: bool, elapsed: Option<Duration>, period: Duration) -> Duration {
+    if !candidate { return Duration::ZERO; }
+    elapsed.map(|d| period.saturating_sub(d)).unwrap_or_default()
+}
+pub fn loading_drawn() {
+    CANDIDATE.with(|c| c.set(true));
+}
+pub fn cancel_candidate() {
+    // A subsequent clear can erase the full-screen upload before presentation.
+    CANDIDATE.with(|c| c.set(false));
+}
+pub fn before_present() -> u32 {
+    let candidate = CANDIDATE.with(Cell::get);
+    let period = period_for_duration(loading_duration_ms());
+    if !candidate || period.is_zero() || SKIP.with(|s| s.get().skipped) { return 0; }
+    let elapsed = PREVIOUS.with(|p| p.get().map(|t| t.elapsed()));
+    let deadline = Instant::now() + wait_duration(candidate, elapsed, period);
+    // Check even the first (unpaced) swap to establish the input baseline.
+    // Poll in short bounded slices so a fresh press also interrupts a wait.
+    loop {
+        let edges = SKIP.with(|cell| {
+            let mut state = cell.get();
+            let edges = state.observe(sample_input());
+            cell.set(state);
+            edges
+        });
+        if edges != 0 { return edges; }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() { return 0; }
+        std::thread::sleep(remaining.min(Duration::from_millis(8)));
+    }
+}
+pub fn after_present() {
+    let candidate = CANDIDATE.with(|c| c.replace(false));
+    PREVIOUS.with(|p| p.set(if candidate { Some(Instant::now()) } else { None }));
+    if !candidate { SKIP.with(|s| s.set(SkipLatch::new())); }
+}
+pub fn reset() {
+    CANDIDATE.with(|c| c.set(false));
+    PREVIOUS.with(|p| p.set(None));
+    SKIP.with(|s| s.set(SkipLatch::new()));
+}
 
 pub fn is_loading_art(w: u32, h: u32, x0: u32, y0: u32,
                       x1: u32, y1: u32, mode: u32, format: u32) -> bool {
@@ -46,6 +191,56 @@ pub fn rect(loading_art: bool, x: u32, y: u32, w: u32, h: u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cadence_only_waits_between_consecutive_candidates() {
+        let p=period_for_duration(DEFAULT_DURATION_MS);
+        assert_eq!(p, Duration::from_millis(44));
+        assert_eq!(wait_duration(true, None,p), Duration::ZERO);
+        assert_eq!(wait_duration(false, Some(Duration::ZERO),p), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(16)),p), Duration::from_millis(28));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(33)),p), Duration::from_millis(11));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(43)),p), Duration::from_millis(1));
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(44)),p), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_millis(60)),p), Duration::ZERO);
+        assert_eq!(wait_duration(true, Some(Duration::from_secs(2)),p), Duration::ZERO);
+    }
+    #[test]
+    fn fresh_skip_latches_only_for_current_episode() {
+        for bit in [1,2,4,8] {
+            let mut state=SkipLatch::new();
+            assert_eq!(state.observe(Some(bit)),0); // held on entry
+            assert_eq!(state.observe(Some(bit)),0);
+            assert!(!state.skipped);
+            assert_eq!(state.observe(Some(0)),0);
+            assert_eq!(state.observe(Some(bit)),bit);
+            assert!(state.skipped);
+            assert_eq!(state.observe(Some(0)),0);
+            assert_eq!(state.observe(Some(bit)),0); // report only once
+            assert!(!SkipLatch::new().skipped);
+        }
+    }
+    #[test]
+    fn focus_and_independent_input_edges() {
+        let mut state=SkipLatch::new();
+        assert_eq!(state.observe(Some(1)),0);
+        assert_eq!(state.observe(None),0);
+        assert_eq!(state.observe(Some(3)),0); // refocus with held input
+        assert!(!state.skipped);
+        assert_eq!(state.observe(Some(7)),4); // Esc edge while others held
+        assert!(state.skipped);
+    }
+    #[test]
+    fn duration_options_and_disable() {
+        assert_eq!(parse_duration(None),1500);
+        for bad in ["","-1","10001","999999"," 1","1.5","+1"] {
+            assert_eq!(parse_duration(Some(bad)),1500);
+        }
+        for ms in [0,1200,1500,2400,4000,10000] {
+            assert_eq!(parse_duration(Some(&ms.to_string())),ms);
+            assert_eq!(period_for_duration(ms),Duration::from_millis(ms/34));
+        }
+        assert_eq!(wait_duration(true,Some(Duration::ZERO),period_for_duration(0)),Duration::ZERO);
+    }
     #[test]
     fn only_cpu_loading_picture_is_selected() {
         assert!(is_loading_art(1024,768,0,0,1024,768,LFB_565,COLORFORMAT_ABGR));
@@ -81,12 +276,14 @@ def install(root: pathlib.Path) -> None:
     lfb = base / "api" / "lfb.rs"
     render = base / "render" / "mod.rs"
     module = base / "loading_image_fix.rs"
+    art_module = base / "loading_art_source.rs"
     paths = (lib, cmd, lfb, render)
-    if not all(p.is_file() for p in paths) or module.exists():
+    if not all(p.is_file() for p in paths) or module.exists() or art_module.exists():
         raise SystemExit("Pinned GameFrame files missing or patch already installed")
+    art_source = pathlib.Path(__file__).with_name("loading_art_source.rs").read_text(encoding="utf-8")
     a,b,c,d = (p.read_text(encoding="utf-8") for p in paths)
     a = replace_exact(a, "#[cfg(windows)]\nmod render_probe;",
-                      "#[cfg(windows)]\nmod render_probe;\n#[cfg(windows)]\nmod loading_image_fix;")
+                      "#[cfg(windows)]\nmod render_probe;\n#[cfg(windows)]\nmod loading_image_fix;\n#[cfg(windows)]\nmod loading_art_source;")
     b = replace_exact(b,
                       "    pub rgba: Vec<u8>,\n    /// Through the pixel pipeline",
                       "    pub rgba: Vec<u8>,\n"
@@ -115,6 +312,19 @@ def install(root: pathlib.Path) -> None:
                       "        h: (y1 - y0) as u32, rgba: rgba_out,\n"
                       "        four_three_loading: loading_art, pipeline: !l.bypass })")
     d = replace_exact(d,
+                      "        let same = g.lfb_size == (img.w, img.h);",
+                      "        let (restored, source_report) = if img.four_three_loading && !g.frame.front {\n"
+                      "            crate::loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline)\n"
+                      "        } else { (None, String::new()) };\n"
+                      "        let upload = restored.as_deref().unwrap_or(&img.rgba);\n"
+                      "        let same = g.lfb_size == (img.w, img.h);")
+    d = replace_exact(d,
+                      "img.rgba.as_ptr().cast());",
+                      "upload.as_ptr().cast());", 2)
+    d = replace_exact(d,
+                      "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };",
+                      "let filter = if img.four_three_loading || crate::config::get().lfb_linear { LINEAR } else { NEAREST };")
+    d = replace_exact(d,
                       "            let (x, y) = (img.x as f32, img.y as f32);\n"
                       '            (gl.Uniform4f)(p.loc("uRect"), x, y, x + img.w as f32, y + img.h as f32);',
                       "            let rect = crate::loading_image_fix::rect(\n"
@@ -132,11 +342,34 @@ def install(root: pathlib.Path) -> None:
                       "                (gl.ClearColor)(0.0, 0.0, 0.0, 1.0);\n"
                       "                (gl.Clear)(COLOR_BUFFER_BIT);\n"
                       "            }\n"
-                      "            (gl.DrawArrays)(0x0005, 0, 4);")
+                      "            (gl.DrawArrays)(0x0005, 0, 4);\n"
+                      "            if img.four_three_loading && !g.frame.front {\n"
+                      "                crate::loading_image_fix::loading_drawn();\n"
+                      "                crate::render_probe::loading_drawn(g.frame.ow, g.frame.oh);\n"
+                      "                crate::render_probe::loading_source(&source_report, &img.rgba, img.w, img.h);\n"
+                      "            }")
+    d = replace_exact(d,
+                      "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };",
+                      "                    let skipped = crate::loading_image_fix::before_present();\n"
+                      "                    if skipped != 0 { crate::render_probe::loading_skipped(skipped); }\n"
+                      "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n"
+                      "                    crate::loading_image_fix::after_present();\n"
+                      "                    crate::render_probe::loading_presented();")
+    d = replace_exact(d,
+                      "    unsafe fn clear(&mut self, color: u32, alpha: u32, depth: u32) {",
+                      "    unsafe fn clear(&mut self, color: u32, alpha: u32, depth: u32) {\n"
+                      "        crate::loading_image_fix::cancel_candidate();\n"
+                      "        crate::render_probe::loading_cancelled();")
+    d = replace_exact(d,
+                      "            Open { width, height, out, hwnd } => {",
+                      "            Open { width, height, out, hwnd } => {\n"
+                      "                crate::loading_image_fix::reset();\n"
+                      "                crate::render_probe::loading_cancelled();")
     # Commit changes only after all source anchors have been checked.
     for path,text in zip(paths,(a,b,c,d)):
         path.write_text(text,encoding="utf-8")
     module.write_text(MODULE,encoding="utf-8")
+    art_module.write_text(art_source,encoding="utf-8")
     print("Applied Rayman2Fix RGB565 loading image colors and centered 4:3 canvas")
 
 if __name__ == "__main__":

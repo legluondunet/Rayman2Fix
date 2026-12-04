@@ -106,6 +106,14 @@ state/
 - `Rayman2Fix.exe --inspect image.iso` : inspecter le support et produire
   `Rayman2Fix_inspect.log`.
 - `Rayman2Fix.exe --help` : consulter les commandes disponibles.
+- `[Graphics] FPSLimit=60` (défaut) : limite de 15 à 240 FPS ; 0 désactive
+  le limiteur. Ce réglage est indépendant de la synchronisation verticale.
+- `[Graphics] VSync=1` (défaut) : synchroniser la présentation OpenGL avec
+  le rafraîchissement de l’écran ; 0 demande de la désactiver. Le pilote
+  peut refuser ou imposer un autre réglage. Avec `Log=1`, rechercher
+  `RUNTIME-GLIDE: VSYNC:` et `status=confirmed` dans le journal du jeu.
+  La correction du déchirement a été validée sous Windows natif ; la
+  non-régression sous Wine reste à vérifier.
 - `[Features] SkipCinematics=1` (défaut) : autoriser Espace/Entrée/Échap
   à passer `jail_20` et la cinématique `learn_10` (saut natif F248 protégé).
   La première introduction `jail_10` et les autres cinématiques restent inchangées.
@@ -120,8 +128,15 @@ state/
 - `[Features] MusicInPauseMenu=1` (défaut) : maintenir la musique du
   niveau pendant le menu Échap. Mettre une option à `0` pour la désactiver.
 
-Ces quatre options sont activées pour une installation neuve. Une valeur
-`0` déjà présente dans un INI existant reste respectée.
+- `[Features] LoadingTransitionDuration=1500` (défaut) : durée indicative
+  des écrans de chargement en millisecondes, de 0 à 10000. 0 désactive
+  la temporisation ajoutée. La valeur est répartie sur les 34 intervalles
+  typiques de progression native ; le temps réel dépend du chargement.
+  Une nouvelle pression sur Croix / A, Entrée, Espace ou Échap annule
+  uniquement la temporisation de l'écran de chargement en cours.
+
+Les valeurs par défaut sont ajoutées aux installations neuves et aux INI
+existants sans écraser les réglages de l'utilisateur.
 
 Le chargement du runtime `game/fix.dll` utilise l'injection validée ; la
 bibliothèque GameFrame est chargée depuis `game/glide2x.dll`.

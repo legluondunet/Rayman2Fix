@@ -244,27 +244,81 @@ int main() {
           "controller LFB preserves physical 4:3 geometry");
     check(kPadInfoY==kVideoInfoY && !pad_info_placement(0.f).width,"shared VIDEO origin and invalid scale refused");
     float tx0=19.3f,ty0=24.97f,tx1=23.5f,ty1=30.03f;
-    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==12.f&&ty1==17.f,
-          "long native CONTROL title preserved");
-    ty0=12.5f;ty1=17.5f;
-    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==12.f,"native MENU 15 percent title band");
+    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==24.97f&&ty1==30.03f,
+          "native CONTROL title positions preserved exactly");
+    ty0=15.f;ty1=20.f;
+    check(pad_info_native_title(false,tx0,ty0,tx1,ty1)&&ty0==15.f&&ty1==20.f,"native MENU title band unchanged");
+    ty0=20.f;ty1=25.f;
+    check(pad_info_native_title(true,tx0,ty0,tx1,ty1)&&ty0==20.f&&ty1==25.f,
+          "PAUSE CONTROL native VIDEO-aligned title coordinates unchanged");
     ty0=47.5f;ty1=52.5f;
     check(!pad_info_native_title(false,tx0,ty0,tx1,ty1),"calibration body glyph remains hidden");
-    float cy=.5f;
-    check(align_pad_info_companion(true,true,0,.5f,cy,.015f)&&cy>.32f&&cy<.35f,
-          "native companion moves above panel");
-    for(float y:{.08f,.147f,.16f,.33f,.34f,.54f,.65f,.84f}) {
-        check(align_pad_info_companion(true,true,0,.5f,y,.015f)&&y>.32f&&y<.35f,
-              "continuous MENU companion travel remains above panel");
+    // Shared layout center; the perspective projection uses the actual
+    // composed camera depth, so previous native placement and depth
+    // variations cannot determine final vertical placement.
+    check(std::fabs(pad_info_companion_visual_center()-
+          (.17f+284.f/768.f)*.5f)<.00001f,"companion visual gap midpoint");
+    check(std::fabs(pad_info_companion_visual_center()+kPauseCompanionMeshOffset-.295f)<.00001f,
+          "validated PAUSE source position preserved");
+    for(unsigned mode:{100u,101u,102u,103u}) {
+        for(unsigned width:{1024u,1280u,1920u,3440u}) {
+            for(float z:{5.f,20.f,100.f}) {
+                const PadCompanionCamera camera{mode,width,768,1.f,-float(width)*.5f,-384.f,float(width)*.5f,384.f};
+                const float f=mode>=102?1.f/z:1.f;
+                for(float native_y:{.15f,.282f,.5f,.8f}) {
+                    const PadCompanionVec p{0.f,(native_y*768.f-384.f)/(-384.f*f),z};
+                    PadCompanionProjection projected{};
+                    check(pad_info_companion_camera_project(camera,p,projected)&&
+                        std::fabs(projected.x-.5f)<.00001f&&std::fabs(projected.y-native_y)<.00001f&&
+                        projected.translation[0]==p[0]&&projected.translation[2]==p[2]&&
+                        std::fabs((-384.f*f*projected.translation[1]+384.f)/768.f-
+                                  pad_info_companion_render_anchor())<.00001f,
+                          "camera-space render centering stable across depth and viewport changes");
+                }
+            }
+        }
     }
-    float pause_y=.54f;
-    check(align_pad_info_companion(true,true,0,.5f,pause_y,.015f,true)&&pause_y>.28f&&pause_y<.31f,
-          "Pause firefly raised separately from MENU butterfly");
+    PadCompanionProjection refused{};
+    const PadCompanionCamera camera{102,1024,768,1,-512,-384,512,384};
+    check(!pad_info_companion_camera_project(camera,{0,0,0},refused)&&
+          !pad_info_companion_camera_project({99,1024,768,1,-512,-384,512,384},{0,0,10},refused)&&
+          !pad_info_companion_camera_project({102,1024,768,1,-512,0,512,384},{0,0,10},refused),
+          "camera projection refuses invalid depth, mode and degenerate scale");
+    // A real model center can be in front of the camera even when the
+    // actor's pivot is at Z=0, as recorded on the MENU butterfly.
+    const std::array<float,18> identity_basis{
+        1,0,0,0,1,0,0,0,1, 1,0,0,0,1,0,0,0,1};
+    const PadCompanionVec zero_root{0.f,.1f,0.f},local_center{0.f,1.f,5.f};
+    PadCompanionVec bound_camera{};
+    PadCompanionProjection bound_projection{};
+    for(unsigned type:{2u,3u,4u}) {
+        check(pad_info_companion_bound_project(camera,type,zero_root,identity_basis,
+            local_center,1.f,bound_projection,bound_camera)&&
+            std::fabs(bound_camera[1]-1.1f)<.00001f&&bound_camera[2]==5.f&&
+            bound_projection.translation[0]==zero_root[0]&&bound_projection.translation[2]==0.f&&
+            std::fabs((-384.f*(bound_camera[1]+bound_projection.translation[1]-zero_root[1])/5.f+384.f)/768.f-
+                pad_info_companion_visual_center())<.00001f,
+            "sphere-center projection preserves root depth and aligns true model center");
+    }
+    auto scaled_basis=identity_basis;scaled_basis[13]=2.f;
+    check(pad_info_companion_bound_project(camera,4,zero_root,scaled_basis,
+          local_center,1.f,bound_projection,bound_camera)&&std::fabs(bound_camera[1]-2.1f)<.00001f,
+          "complete matrix uses transform columns, not rotation columns");
+    check(!pad_info_companion_bound_project(camera,4,zero_root,identity_basis,{0,0,0},1.f,bound_projection,bound_camera)&&
+          !pad_info_companion_bound_project(camera,4,zero_root,identity_basis,local_center,0.f,bound_projection,bound_camera)&&
+          !pad_info_companion_camera_project(camera,{0,0,.1f},refused),
+          "no fabricated depth, invalid sphere or below-near-plane projection");
+    PadCompanionGeometryBounds submitted{};
+    submitted.add(.3f,.6f,.4f,.5f,.5f,.7f);
+    submitted.add(.2f,.4f,.6f,.8f,.3f,.5f);
+    submitted.add(9.f,0.f,0.f,0.f,0.f,0.f);
+    check(submitted.triangles==2&&submitted.invalid==1&&
+        std::fabs(submitted.min_x-.2f)<.00001f&&std::fabs(submitted.max_x-.6f)<.00001f&&
+        std::fabs(submitted.min_y-.4f)<.00001f&&std::fabs(submitted.max_y-.8f)<.00001f,
+        "read-only normalized geometry census merges triangle bounds and rejects invalid points");
     check(pad_may_take_owner(true,false,true,true)&&!pad_may_take_owner(true,true,true,true)&&
           !pad_may_take_owner(true,false,false,true)&&!pad_may_take_owner(false,false,true,true),
           "neutral-to-active secondary controller ownership, no focus or held-owner steal");
-    check(!align_pad_info_companion(false,true,0,.5f,cy,.015f)&&
-          !align_pad_info_companion(true,true,2,.5f,cy,.015f),"other pages and text unchanged");
     check(map_transition_full_width(true,true,0,0,100,100)&&
           !map_transition_full_width(false,true,0,0,100,100)&&
           !map_transition_full_width(true,false,0,0,100,100)&&

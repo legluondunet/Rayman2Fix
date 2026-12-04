@@ -40,6 +40,11 @@ bool configured_remove_dialogue_backgrounds(const std::filesystem::path& rayman2
 bool configured_remove_cinematic_bars(const std::filesystem::path& rayman2fix_ini);
 bool configured_music_in_pause_menu(const std::filesystem::path& rayman2fix_ini);
 
+// Nominal loading-screen duration in milliseconds; 0 disables extra pacing.
+constexpr std::uint32_t kDefaultLoadingTransitionDuration=1500;
+constexpr std::uint32_t kMaxLoadingTransitionDuration=10000;
+std::uint32_t configured_loading_transition_duration(const std::filesystem::path& rayman2fix_ini);
+
 // Add missing new options to existing INIs without discarding user settings.
 void ensure_rayman2fix_ini_options(const std::filesystem::path& rayman2fix_ini);
 
@@ -47,6 +52,8 @@ void ensure_rayman2fix_ini_options(const std::filesystem::path& rayman2fix_ini);
 // the first successful verified game session. Returns false for user-managed
 // INIs and subsequent launches. Preserves the rest of the INI.
 bool finish_first_session_logging(const std::filesystem::path& rayman2fix_ini);
+
+bool configured_vsync(const std::filesystem::path& rayman2fix_ini);
 
 // 60 FPS by default; 0 means unlimited, otherwise accept 15..240 FPS.
 std::uint32_t configured_fps_limit(

@@ -10,6 +10,108 @@ from __future__ import annotations
 import pathlib
 import sys
 
+TIMING_MODULE = r'''//! Bounded, observational GameFrame timing summaries. No pacing policy.
+const WINDOW_US: u64 = 10_000_000;
+const MAX_REPORTS: u32 = 60;
+
+#[derive(Default, Debug)]
+pub struct Report {
+    pub start_us: u64,
+    pub end_us: u64,
+    pub calls: u64,
+    pub intervals: u64,
+    pub interval_total_us: u64,
+    pub interval_max_us: u64,
+    pub over25: u64,
+    pub over50: u64,
+    pub over100: u64,
+    pub call_total_us: u64,
+    pub call_max_us: u64,
+    pub failed: u64,
+}
+
+#[derive(Default)]
+pub struct Sampler {
+    last: Option<u64>,
+    reports: u32,
+    window: Report,
+}
+impl Sampler {
+    // All timestamps are monotonic microseconds from a common process origin.
+    // Count each interval once, including long idle gaps. Do not equate
+    // mixed loading/menu/gameplay windows to a simulation tick rate.
+    pub fn record(&mut self, now: u64, call_us: u64, failed: bool) -> Option<Report> {
+        if self.reports >= MAX_REPORTS { return None; }
+        if let Some(last) = self.last {
+            let dt = now.saturating_sub(last);
+            self.window.intervals += 1;
+            self.window.interval_total_us = self.window.interval_total_us.saturating_add(dt);
+            self.window.interval_max_us = self.window.interval_max_us.max(dt);
+            self.window.over25 += u64::from(dt > 25_000);
+            self.window.over50 += u64::from(dt > 50_000);
+            self.window.over100 += u64::from(dt > 100_000);
+        } else {
+            self.window.start_us = now;
+        }
+        self.last = Some(now);
+        self.window.calls += 1;
+        self.window.call_total_us = self.window.call_total_us.saturating_add(call_us);
+        self.window.call_max_us = self.window.call_max_us.max(call_us);
+        self.window.failed += u64::from(failed);
+        if now.saturating_sub(self.window.start_us) < WINDOW_US { return None; }
+        self.window.end_us = now;
+        self.reports += 1;
+        let result = std::mem::take(&mut self.window);
+        self.window.start_us = now;
+        Some(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn constant_cadence() {
+        let mut s = Sampler::default();
+        for n in 0..600 {
+            assert!(s.record(n * 16_667, 100, false).is_none());
+        }
+        let r = s.record(600 * 16_667, 100, false).unwrap();
+        assert_eq!((r.calls, r.intervals, r.interval_max_us), (601,600,16_667));
+        assert_eq!(r.interval_total_us, 600*16_667);
+        assert_eq!((r.over25,r.over50,r.over100,r.failed), (0,0,0,0));
+        assert_eq!((r.call_total_us,r.call_max_us),(60_100,100));
+    }
+    #[test]
+    fn long_gap_failure_and_window_boundary() {
+        let mut s = Sampler::default();
+        assert!(s.record(500, 5, false).is_none());
+        assert!(s.record(30_500, 10, true).is_none());
+        let r = s.record(10_000_500, 50, false).unwrap();
+        assert_eq!((r.start_us,r.end_us,r.calls,r.intervals),(500,10_000_500,3,2));
+        assert_eq!((r.over25,r.over50,r.over100,r.failed),(2,1,1,1));
+        assert_eq!((r.call_total_us,r.call_max_us),(65,50));
+        let next = s.record(20_000_500,1,false).unwrap();
+        assert_eq!((next.start_us,next.calls,next.intervals,next.interval_total_us),(10_000_500,1,1,10_000_000));
+        assert_eq!(next.failed,0);
+    }
+    #[test]
+    fn threshold_is_strict_and_cap_is_bounded() {
+        let mut s = Sampler::default();
+        s.record(0,0,false);
+        s.record(25_000,0,false);
+        s.record(75_000,0,false);
+        s.record(175_000,0,false);
+        let r = s.record(WINDOW_US,0,false).unwrap();
+        assert_eq!((r.over25,r.over50,r.over100),(3,2,1));
+        for n in 2..=u64::from(MAX_REPORTS) {
+            assert!(s.record(n*WINDOW_US,0,false).is_some());
+        }
+        assert!(s.record((u64::from(MAX_REPORTS)+1)*WINDOW_US,0,false).is_none());
+    }
+}
+'''
+
 MODULE = r'''//! Rayman2Fix: limited Glide 2D colour-path diagnostics only.
 //! The renderer's pixels and state are never modified here.
 use std::fs::OpenOptions;
@@ -69,6 +171,93 @@ fn line(message: &str) {
         let _ = writeln!(file, "RUNTIME-GLIDE: {message}");
     }
 }
+
+// Separate CPU-side queue submission and actual WGL call timings.
+// Log=0 avoids timestamps and per-frame sampling entirely.
+static TIMING_ORIGIN: OnceLock<Instant> = OnceLock::new();
+std::thread_local! {
+    static SUBMIT_TIMING: std::cell::RefCell<crate::frame_timing::Sampler> = Default::default();
+    static PRESENT_TIMING: std::cell::RefCell<crate::frame_timing::Sampler> = Default::default();
+}
+pub fn timing_start() -> Option<Instant> {
+    if !active() { return None; }
+    let now = Instant::now();
+    TIMING_ORIGIN.get_or_init(|| now);
+    Some(now)
+}
+fn micros(d: std::time::Duration) -> u64 {
+    d.as_micros().min(u128::from(u64::MAX)) as u64
+}
+fn timing_end(start: Option<Instant>, present: bool, failed: bool) {
+    let Some(start) = start else { return };
+    let Some(origin) = TIMING_ORIGIN.get() else { return };
+    let now = Instant::now();
+    // Entry timestamps for both streams, durations measured to return.
+    let stamp = micros(start.saturating_duration_since(*origin));
+    let duration = micros(now.saturating_duration_since(start));
+    let report = if present {
+        PRESENT_TIMING.with(|s| s.borrow_mut().record(stamp,duration,failed))
+    } else {
+        SUBMIT_TIMING.with(|s| s.borrow_mut().record(stamp,duration,false))
+    };
+    if let Some(r) = report {
+        let stream = if present {"wgl-swap-call"} else {"game-queue-flush"};
+        let mean = r.interval_total_us.checked_div(r.intervals).unwrap_or(0);
+        let call_mean = r.call_total_us.checked_div(r.calls).unwrap_or(0);
+        line(&format!(
+            "FRAME-TIMING: stream={stream} start_ms={} end_ms={} calls={} intervals={} interval_mean_us={} interval_max_us={} over25ms={} over50ms={} over100ms={} call_mean_us={} call_max_us={} failed_wgl={} mixed_phases=1",
+            r.start_us/1000,r.end_us/1000,r.calls,r.intervals,mean,r.interval_max_us,
+            r.over25,r.over50,r.over100,call_mean,r.call_max_us,r.failed));
+    }
+}
+pub fn timing_submit(start: Option<Instant>) { timing_end(start,false,false); }
+pub fn timing_present(start: Option<Instant>, succeeded: bool) { timing_end(start,true,!succeeded); }
+
+ // Presentation sync is independent of diagnostic logging and the producer
+ // FPS cap. Call only with the render thread's current WGL context.
+fn valid_wgl_proc(p: *const std::ffi::c_void) -> bool {
+    (p as usize) >= 4 && p as isize != -1
+}
+
+pub fn configure_vsync(reason: &str) {
+    let requested = if std::env::var("RAYMAN2FIX_VSYNC").ok().as_deref() == Some("0") {0} else {1};
+    unsafe {
+        if crate::win32::wglGetCurrentContext().is_null() {
+            line(&format!("VSYNC: reason={reason} requested={requested} status=no-context"));
+            return;
+        }
+        let set = crate::win32::wglGetProcAddress(c"wglSwapIntervalEXT".as_ptr().cast());
+        if !valid_wgl_proc(set) {
+            line(&format!("VSYNC: reason={reason} requested={requested} status=unsupported"));
+            return;
+        }
+        let set: unsafe extern "system" fn(i32)->i32 = std::mem::transmute(set);
+        let accepted = set(requested) != 0;
+        let get = crate::win32::wglGetProcAddress(c"wglGetSwapIntervalEXT".as_ptr().cast());
+        if valid_wgl_proc(get) {
+            let get: unsafe extern "system" fn()->i32 = std::mem::transmute(get);
+            let actual = get();
+            let status = if !accepted {"rejected"} else if actual == requested {"confirmed"} else {"mismatch"};
+            line(&format!("VSYNC: reason={reason} requested={requested} accepted={} actual={actual} status={status}", u8::from(accepted)));
+        } else {
+            let status = if accepted {"accepted-unverified"} else {"rejected"};
+            line(&format!("VSYNC: reason={reason} requested={requested} accepted={} actual=unknown status={status}", u8::from(accepted)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod vsync_tests {
+    use super::valid_wgl_proc;
+    #[test]
+    fn rejects_wgl_error_sentinels() {
+        for value in [0usize,1,2,3,usize::MAX] {
+            assert!(!valid_wgl_proc(value as *const std::ffi::c_void));
+        }
+        assert!(valid_wgl_proc(0x1000usize as *const std::ffi::c_void));
+    }
+}
+
 fn cinematic_active() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     active() && *ENABLED.get_or_init(|| {
@@ -145,6 +334,110 @@ pub fn cinematic_swap() {
             CINEMATIC_BLACK_CLEARS.load(Ordering::Relaxed)));
     }
 }
+// Renderer-thread only, bounded diagnostic. A candidate frame contains a
+// recognized back-buffer loading upload; later native drawing may obscure
+// it. Swap return time is not a GPU fence or a display-photon timestamp.
+#[derive(Default)]
+struct LoadingPresentation {
+    drawn: Option<(u32,u32)>,
+    episode: Option<(Instant,u32)>,
+    reports: u32,
+    source_frames: u32,
+    calibration_names: Vec<String>,
+    previous_name: String,
+    previous_frame: Vec<u8>,
+    delta: Option<crate::loading_art_source::Delta>,
+    delta_pairs: u32,
+    compared_pairs: u32,
+}
+thread_local! {
+    static LOADING_PRESENTATION: std::cell::RefCell<LoadingPresentation> =
+        std::cell::RefCell::new(LoadingPresentation::default());
+}
+pub fn loading_drawn(output_w: u32, output_h: u32) {
+    if !active() { return; }
+    LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = Some((output_w,output_h)));
+}
+fn flush_loading_delta(p:&mut LoadingPresentation) {
+    if !p.previous_name.is_empty() && p.compared_pairs>0 {
+        if let Some(d)=p.delta {
+            line(&format!("LOADING-DELTA: name={} compared_pairs={} changed_pairs={} bounds={}..{},{}..{} accumulated_changed_pixels={} coordinates=upload-top-left exclusive_end=1",p.previous_name,p.compared_pairs,p.delta_pairs,d.x0,d.x1,d.y0,d.y1,d.pixels));
+        } else {
+            line(&format!("LOADING-DELTA: name={} compared_pairs={} changed_pairs=0 bounds=none",p.previous_name,p.compared_pairs));
+        }
+    }
+    p.previous_name.clear();p.previous_frame.clear();p.delta=None;p.delta_pairs=0;p.compared_pairs=0;
+}
+pub fn loading_source(report: &str,rgba:&[u8],w:u32,h:u32) {
+    if !active() { return; }
+    LOADING_PRESENTATION.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.reports >= 32 { return; }
+        p.source_frames = p.source_frames.saturating_add(1);
+        if matches!(p.source_frames,1|8|24) {line(&format!("LOADING-SOURCE: {report}"));}
+        if (w,h)!=(1024,768) || rgba.len()!=1024*768*4 {return;}
+        let Some(name)=report.split_whitespace().find_map(|s|s.strip_prefix("dense_name=")) else {
+            flush_loading_delta(&mut p);return;
+        };
+        if p.previous_name!=name {
+            flush_loading_delta(&mut p);
+            p.previous_name=name.to_owned();
+        } else if p.previous_frame.len()==rgba.len() {
+            p.compared_pairs+=1;
+            if let Some(d)=crate::loading_art_source::frame_delta(&p.previous_frame,rgba,w as usize,h as usize) {
+                p.delta_pairs+=1;
+                p.delta=Some(p.delta.map_or(d,|old|old.union(d)));
+            }
+        }
+        p.previous_frame.clear();p.previous_frame.extend_from_slice(rgba);
+        // Keep only small samples in the user-enabled local log, no dumps.
+        if p.calibration_names.len()<8 && !p.calibration_names.iter().any(|n|n==name) {
+            let patches=crate::loading_art_source::calibration_patches(rgba,w,h);
+            if !patches.is_empty() {
+                p.calibration_names.push(name.to_owned());
+                for patch in patches {line(&format!("LOADING-CALIBRATION: name={name} {patch}"));}
+            }
+        }
+    });
+}
+pub fn loading_cancelled() {
+    if !active() { return; }
+    LOADING_PRESENTATION.with(|p| p.borrow_mut().drawn = None);
+}
+pub fn loading_skipped(edges: u32) {
+    if !active() { return; }
+    static SKIPS: AtomicU32 = AtomicU32::new(0);
+    if SKIPS.fetch_add(1, Ordering::Relaxed) < 32 {
+        line(&format!("LOADING-PRESENT: stage=skip input_mask=0x{edges:x} (Enter=1 Space=2 Esc=4 South=8) extra_pacing=off native_progress=preserved"));
+    }
+}
+pub fn loading_presented() {
+    if !active() { return; }
+    LOADING_PRESENTATION.with(|p| {
+        let mut p = p.borrow_mut();
+        let now = Instant::now();
+        match (p.drawn.take(),p.episode.take()) {
+            (Some((w,h)),None) => {
+                if p.reports < 32 {
+                    line(&format!("LOADING-PRESENT: stage=start source=1024x768-rgb565 output={}x{} filter=linear min_interval_ms={} configured_duration_ms={} candidate=1",w,h,crate::loading_image_fix::loading_period_ms(),crate::loading_image_fix::loading_duration_ms()));
+                }
+                p.episode = Some((now,1));
+            }
+            (Some(_),Some((start,n))) => {
+                p.episode = Some((start,n.saturating_add(1)));
+            }
+            (None,Some((start,n))) => {
+                p.source_frames = 0;
+                flush_loading_delta(&mut p);
+                if p.reports < 32 {
+                    line(&format!("LOADING-PRESENT: stage=end candidate_swaps={} elapsed_ms={} timing=swap-return candidate=1",n,now.duration_since(start).as_millis()));
+                    p.reports += 1;
+                }
+            }
+            (None,None) => { p.source_frames = 0; flush_loading_delta(&mut p); }
+        }
+    });
+}
 pub fn loading_corrected() {
     static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
@@ -208,14 +501,20 @@ def install(root: pathlib.Path) -> None:
     tex = source / "api" / "tex.rs"
     probe = source / "render_probe.rs"
     renderer = source / "render" / "mod.rs"
-    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer)) or probe.exists():
+    frame = source / "render" / "frame.rs"
+    timing = source / "frame_timing.rs"
+    if not all(p.is_file() for p in (lib, sst, lfb, tex, renderer, frame)) or probe.exists() or timing.exists():
         raise SystemExit("Pinned GameFrame sources missing or probe already installed")
     a, b, c, d = (p.read_text(encoding="utf-8") for p in (lib, sst, lfb, tex))
     a = substitute(a, "#[cfg(windows)]\nmod fps_limit;",
-                   "#[cfg(windows)]\nmod fps_limit;\n#[cfg(windows)]\nmod render_probe;")
+                   "#[cfg(windows)]\nmod fps_limit;\n#[cfg(windows)]\nmod render_probe;\n#[cfg(windows)]\nmod frame_timing;")
     b = substitute(b, "    let (ow, oh) = crate::config::get().output(w, h);",
                    "    crate::render_probe::opened(w, h, format, origin);\n"
                    "    let (ow, oh) = crate::config::get().output(w, h);", 2)
+    b = substitute(b, "    push(Cmd::Swap);\n    flush();\n    crate::fps_limit::pace();",
+                   "    push(Cmd::Swap);\n    let r2fix_flush_start = crate::render_probe::timing_start();\n"
+                   "    flush();\n    crate::render_probe::timing_submit(r2fix_flush_start);\n"
+                   "    crate::fps_limit::pace();")
     b = substitute(b, "    super::movie::frame();",
                    "    super::movie::frame();\n    crate::render_probe::cinematic_swap();")
     b = substitute(b, "    push(Cmd::Clear { color: argb(color), alpha: alpha & 0xff, depth: depth & 0xffff });",
@@ -254,16 +553,28 @@ def install(root: pathlib.Path) -> None:
                    '    shim::call!("grTexDownloadTablePartial", tmu, kind, crate::callargs::table(kind, data, first, last), first, last);\n'
                    "    crate::render_probe::palette(kind, first, last);")
     e = renderer.read_text(encoding="utf-8")
+    e = substitute(e, '            let dc = crate::window::context(hwnd)?;',
+                   '            let dc = crate::window::context(hwnd)?;\n'
+                   '            crate::render_probe::configure_vsync("context-created");')
+    e = substitute(e, '                    (g.dc, g.hwnd) = (dc, hwnd);',
+                   '                    (g.dc, g.hwnd) = (dc, hwnd);\n'
+                   '                    crate::render_probe::configure_vsync("drawable-changed");')
     e = substitute(e,
                    '            self.gpu = Some(Gpu { gl, programs, dc, hwnd, frame, vbo: ids[0], lfb_tex: ids[1], lfb_size: (0, 0) });',
                    '            let renderer = s(RENDERER);\n'
                    '            crate::render_probe::context_renderer(&renderer);\n'
                    '            self.gpu = Some(Gpu { gl, programs, dc, hwnd, frame, vbo: ids[0], lfb_tex: ids[1], lfb_size: (0, 0) });')
+    frame_contents = substitute(frame.read_text(encoding="utf-8"),
+                   "            crate::win32::SwapBuffers(dc);",
+                   "            let r2fix_swap_start = crate::render_probe::timing_start();\n"
+                   "            let r2fix_swap_ok = crate::win32::SwapBuffers(dc) != 0;\n"
+                   "            crate::render_probe::timing_present(r2fix_swap_start, r2fix_swap_ok);")
     # All replacements have been verified before mutating any upstream file.
-    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e)):
+    for path, contents in ((lib,a),(sst,b),(lfb,c),(tex,d),(renderer,e),(frame,frame_contents)):
         path.write_text(contents,encoding="utf-8")
     probe.write_text(MODULE,encoding="utf-8")
-    print("Applied read-only Rayman2Fix Glide color-path diagnostics (single log)")
+    timing.write_text(TIMING_MODULE,encoding="utf-8")
+    print("Applied Rayman2Fix Glide diagnostics (native draw queue untouched)")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

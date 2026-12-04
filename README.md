@@ -17,7 +17,8 @@ Windows x86 executable.
   offline installer, verification and launch.
 - Pinned GameFrame Glide 2 renderer, DPI-aware borderless fullscreen at
   desktop resolution, widescreen Hor+ world rendering and centered 4:3 HUD.
-- Optional centered 4:3 output and configurable FPS limit (60 by default).
+- Optional centered 4:3 output, configurable FPS limit (60 by default),
+  and vertical synchronization (enabled by default).
 - SDL3 controller support, automatic controller selection and an integrated
   illustrated Controls page with live button indicators.
 - Read-only Video information in the main and pause Options menus, showing
@@ -116,6 +117,7 @@ Log=1
 
 [Graphics]
 FPSLimit=60
+VSync=1
 AspectRatio=Auto
 
 [Features]
@@ -123,16 +125,19 @@ SkipCinematics=1
 RemoveDialogueBackgrounds=1
 RemoveCinematicBars=1
 MusicInPauseMenu=1
+LoadingTransitionDuration=1500
 ```
 
 | Setting | Behavior |
 |---|---|
-| FPSLimit | 15–240 FPS, or 0 to disable |
+| FPSLimit | 15–240 FPS, or 0 to disable the producer-side cap |
+| VSync | 1 (default) requests monitor-synchronized presentation; 0 requests unsynchronized presentation. Driver overrides or unavailable swap-control support may affect the result. Independent of FPSLimit. |
 | AspectRatio | Auto for desktop aspect ratio; 4:3 for the classic centered image |
 | SkipCinematics | Space/Enter/Escape or South (A/Cross) requests supported intro skips |
 | RemoveDialogueBackgrounds | Hide native dialogue rectangles |
 | RemoveCinematicBars | Expand recognized cinematic viewports, not 4:3 sidebars |
 | MusicInPauseMenu | Keep native level music during ESC pause |
+| LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 1500 targets 1.5 seconds across native progress updates; actual loading time may differ. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
 | Log | 1 for diagnostics; 0 leaves existing logs untouched |
 
 Set a feature to 0 to disable it. On the first successful verified game

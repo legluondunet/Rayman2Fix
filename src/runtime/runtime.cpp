@@ -8,6 +8,8 @@
 #include <windows.h>
 #include <intrin.h>
 #include "rayman2fix/fov_math.hpp"
+#include "rayman2fix/options_parser_policy.hpp"
+#include "rayman2fix/sha256.hpp"
 #include "rayman2fix/hud_math.hpp"
 #include "rayman2fix/black_frame_filter.hpp"
 #include "rayman2fix/cinematic_black_polygon.hpp"
@@ -6131,6 +6133,9 @@ void poll_second_intro_skip() {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 // Cache is owned exclusively by the authenticated original game thread.
 std::atomic<DWORD> g_sdl_input_owner{0};
+// Read-only identity of the already selected SDL gamepad for GameFrame's
+// loading renderer. No cross-thread access to the owner-thread input cache.
+std::atomic<std::uint32_t> g_sdl_loading_device{0};
 r2fix::PadContext g_sdl_input_context = r2fix::PadContext::inactive;
 std::uint32_t g_sdl_input_scene = 0;
 std::uint32_t g_sdl_input_actions = 0;
@@ -6163,6 +6168,12 @@ thread_local DWORD g_sdl_f1_delivery_tick=0;
 thread_local bool g_sdl_f1_delivery_pending=false;
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
 thread_local int g_controller_drawn_scope=0;
+// Diagnostic epochs are independent of MENU/PAUSE and reset after each
+// displayed page. A previous PAUSE visit must never consume MENU evidence.
+struct ControllerCompanionTrace {
+    unsigned frames=0,accepted=0,rejected=0,scope_mismatch=0;
+};
+thread_local ControllerCompanionTrace g_controller_companion_trace[2]{};
 thread_local bool g_controller_connected=false;
 thread_local r2fix::PadInfoActivity g_controller_activity{};
 thread_local DWORD g_controller_activity_tick=0;
@@ -6947,6 +6958,8 @@ void poll_sdl3_native() noexcept {
     learn_trace_active=learn_trace;
 #endif
     observe_native_ipt_readonly(context);
+    g_sdl_loading_device.store(sample.connected ? sample.device_id : 0u,
+                               std::memory_order_release);
     g_sdl_native_joystick_owned=sample.connected && sample.device_id!=0 && foreground;
     g_sdl_input_context = context;
     g_sdl_input_scene = scene;
@@ -6993,6 +7006,8 @@ void poll_sdl3_native() noexcept {
 // the 3D camera for 20+ seconds, while its 2D/viewport callbacks run.
 // The 12ms minimum interval de-duplicates these overlapping native paths;
 // the fallback only activates when the last camera frame is >=48ms old.
+void poll_magnet_gate_probe();
+void poll_resolution_probe();
 void poll_game_render_events(r2fix::RenderPollSource source) {
     const DWORD tid=GetCurrentThreadId();
     const DWORD camera_tid=g_game_camera_thread_id.load(
@@ -7052,6 +7067,8 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
     poll_sdl3_native();
 #endif
+    poll_magnet_gate_probe();
+    poll_resolution_probe();
     if(first_fallback && g_log) {
         char msg[220]{};
         std::snprintf(msg,sizeof(msg),
@@ -7808,13 +7825,26 @@ void __cdecl centered_native_screen_to_vertex(
             const float original_y=y;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
             const int controller_scope=controller_info_scope();
-            if(r2fix::align_pad_info_companion(controller_scope!=0,
-                    viewport==g_approved_overlay_viewport,route,before,y,depth,controller_scope==2)) {
-                static unsigned reports=0;
-                if(reports++<8u){
-                    char msg[180]{};
-                    std::snprintf(msg,sizeof(msg),"RUNTIME-CONTROLLER-MENU: companion-lift=1 route=%u y=%.4f->%.4f",route,double(original_y),double(y));
-                    log_line(msg);
+            // Both CONTROL pages use their authenticated native script
+            // destinations. Never alter companion geometry here.
+            constexpr bool companion_aligned=false;
+            if(g_log && route<=1u) {
+                // Use the previously displayed page only for tracing a scope
+                // mismatch, never as permission to alter native geometry.
+                const int trace_scope=controller_scope?controller_scope:g_controller_drawn_scope;
+                if(trace_scope==1 || trace_scope==2) {
+                    auto& trace=g_controller_companion_trace[trace_scope-1];
+                    auto& count=companion_aligned?trace.accepted:trace.rejected;
+                    ++count;
+                    if(controller_scope!=trace_scope)++trace.scope_mismatch;
+                    if(count<=12u) {
+                        char msg[280]{};
+                        std::snprintf(msg,sizeof(msg),
+                            "RUNTIME-CONTROLLER-COMPANION: scope=%s live_scope=%d drawn_scope=%d applied=%u route=%u x=%.5f y=%.5f->%.5f depth=%.5f caller_rva=0x%06X",
+                            trace_scope==1?"MENU":"PAUSE",controller_scope,g_controller_drawn_scope,
+                            unsigned(companion_aligned),route,double(before),double(original_y),double(y),double(depth),unsigned(return_rva));
+                        log_line(msg);
+                    }
                 }
             }
 #endif
@@ -8276,6 +8306,444 @@ void install_superimposed_proc_probe() {
     VirtualProtect(target,sizeof(kSuperimposedProcExpected),previous,&unused);
     log_line("RUNTIME-OVERLAY-ACTOR: approved CD superimposed script dispatcher monitored (procedures 409..413; read-only, no actor or geometry changes)");
 }
+// Native retail input-options reader. All FILE operations stay in the
+// game's own MSVCRT, and name matching stays in its own IPT lookup.
+using OptionsFread=std::size_t (__cdecl*)(void*,std::size_t,std::size_t,void*);
+using OptionsLookup=void* (__cdecl*)(const char*);
+OptionsFread g_options_fread=nullptr;
+OptionsLookup g_options_lookup=nullptr;
+std::atomic<bool> g_options_first_reported{false};
+std::atomic<bool> g_options_error_reported{false};
+
+template<class Find>
+r2fix::OptionsReadResult read_options_stream(void* stream,Find find) {
+    return r2fix::read_native_options(
+        [&](void* dest,std::size_t bytes) {
+            return stream && g_options_fread(dest,1,bytes,stream)==bytes;
+        },find);
+}
+r2fix::OptionsBinding find_native_option(const char* name) {
+    const auto* entry=static_cast<const BYTE*>(g_options_lookup(name));
+    if(!entry)return {};
+    BYTE* keywords=nullptr;
+    std::memcpy(&keywords,entry+4,sizeof(keywords));
+    return {keywords,true};
+}
+
+// One-shot opt-in integration diagnostic, not part of ordinary play.
+// Same parser and native CRT, private synthetic binding records; one
+// separate live lookup checks an unknown name, without exposing native
+// storage. Only temporary streams; no game options/save files are opened.
+void run_options_stream_selftest() {
+    wchar_t enabled[4]{};
+    if(!g_log || GetEnvironmentVariableW(L"RAYMAN2FIX_OPTIONS_SELFTEST",enabled,4)!=1 ||
+       enabled[0]!=L'1')return;
+    const auto crt=GetModuleHandleA("msvcrt.dll");
+    if(!crt) {log_line("RUNTIME-OPTIONS-SELFTEST: skipped=crt");return;}
+    using Open=void* (__cdecl*)(const wchar_t*,const wchar_t*);
+    using Write=std::size_t (__cdecl*)(const void*,std::size_t,std::size_t,void*);
+    using Seek=int (__cdecl*)(void*,long,int);
+    using Close=int (__cdecl*)(void*);
+    const auto open=reinterpret_cast<Open>(GetProcAddress(crt,"_wfopen"));
+    const auto write=reinterpret_cast<Write>(GetProcAddress(crt,"fwrite"));
+    const auto seek=reinterpret_cast<Seek>(GetProcAddress(crt,"fseek"));
+    const auto close=reinterpret_cast<Close>(GetProcAddress(crt,"fclose"));
+    if(!open || !write || !seek || !close) {
+        log_line("RUNTIME-OPTIONS-SELFTEST: skipped=native-crt-exports");return;
+    }
+    wchar_t temp_dir[MAX_PATH]{}, temp_file[MAX_PATH]{};
+    const DWORD n=GetTempPathW(MAX_PATH,temp_dir);
+    if(!n || n>=MAX_PATH || !GetTempFileNameW(temp_dir,L"r2o",0,temp_file)) {
+        log_line("RUNTIME-OPTIONS-SELFTEST: skipped=temporary-file");return;
+    }
+    using S=r2fix::OptionsReadStatus;
+    struct Case {
+        const char* label;
+        BYTE bytes[32];
+        unsigned count;
+        S expected;
+        unsigned applied,key;
+        bool native_lookup;
+    };
+    const Case cases[]={
+        {"empty",{255},1,S::complete,0,77,false},
+        {"valid",{5,74,117,109,112,0,32,0,255},9,S::complete,1,32,false},
+        {"unknown",{8,85,110,107,110,111,119,110,0,255},10,S::unknown_name,0,77,false},
+        {"missing-end",{5,74,117,109,112,0,32,0},8,S::short_read,1,32,false},
+        {"key-256",{5,74,117,109,112,0,0,1,255},9,S::invalid_key,0,77,false},
+        {"truncated-name",{8,85,110,107},4,S::short_read,0,77,false},
+        {"truncated-value",{5,74,117,109,112,0,32},7,S::short_read,0,77,false},
+        {"native-unknown",{18,82,50,70,73,88,95,78,79,95,83,85,67,72,95,75,69,89,0,255},20,S::unknown_name,0,77,true}
+    };
+    unsigned passed=0;
+    for(const auto& test:cases) {
+        BYTE keywords[24]{};
+        keywords[0]=6;keywords[1]=0xf0;keywords[8]=77;
+        auto* stream=open(temp_file,L"w+b");
+        if(!stream) {log_line("RUNTIME-OPTIONS-SELFTEST: blocked=open");break;}
+        if(write(test.bytes,1,test.count,stream)!=test.count || seek(stream,0,SEEK_SET)!=0) {
+            close(stream);log_line("RUNTIME-OPTIONS-SELFTEST: blocked=write-or-seek");break;
+        }
+        const auto result=read_options_stream(stream,[&](const char* name)->r2fix::OptionsBinding {
+            if(test.native_lookup)return {nullptr,g_options_lookup(name)!=nullptr};
+            if(std::strcmp(name,"Jump")==0)return {keywords,true};
+            return {};
+        });
+        const int closed=close(stream);
+        const unsigned key=unsigned(keywords[8])|(unsigned(keywords[9])<<8);
+        const bool ok=closed==0 && result.status==test.expected &&
+            result.applied==test.applied && key==test.key;
+        if(ok)++passed;
+        char line[256]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-OPTIONS-SELFTEST: case=%s status=%u applied=%u key=%u ok=%u native_lookup=%u",
+            test.label,unsigned(result.status),result.applied,key,unsigned(ok),unsigned(test.native_lookup));
+        log_line(line);
+    }
+    const BOOL deleted=DeleteFileW(temp_file);
+    char summary[160]{};
+    std::snprintf(summary,sizeof(summary),
+        "RUNTIME-OPTIONS-SELFTEST: passed=%u total=%u temporary_deleted=%u game_bindings_untouched=1",
+        passed,unsigned(sizeof(cases)/sizeof(cases[0])),unsigned(deleted!=FALSE));
+    log_line(summary);
+}
+
+unsigned char __cdecl guarded_native_options(void* stream) {
+    const auto result=read_options_stream(stream,find_native_option);
+    if(!g_options_first_reported.exchange(true)) {
+        char msg[160]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-OPTIONS: native-reader-called=1 applied=%u status=%u",
+            result.applied,unsigned(result.status));
+        log_line(msg);
+        // Run only on the game thread, after its first genuine read.
+        run_options_stream_selftest();
+    }
+    if(result.status!=r2fix::OptionsReadStatus::complete &&
+       !g_options_error_reported.exchange(true)) {
+        char msg[180]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-OPTIONS: invalid-input-list stopped=1 reason=%u retained=%u",
+            unsigned(result.status),result.applied);
+        log_line(msg);
+    }
+    // The verified original routine always returns AL=1, and its caller
+    // closes the file and validates options. Keep that contract unchanged.
+    return 1;
+}
+
+void install_native_options_guard() {
+    static bool installed=false;
+    if(installed)return;
+    auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+    // The authenticated CD executable uses absolute x86 operands in the
+    // original lookup and parser. Never reuse these RVAs on another image.
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u)return;
+    const auto* mz=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(mz->e_magic!=IMAGE_DOS_SIGNATURE || mz->e_lfanew<=0 || mz->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+mz->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       pe->OptionalHeader.SizeOfImage!=0x1D7000u) {
+        log_line("RUNTIME-OPTIONS: refused=image");return;
+    }
+    constexpr unsigned parser=0x2EA10u,lookup=0x2E0C0u;
+    constexpr BYTE caller[]{0xE8,0x75,0x68,0x02,0x00};
+    try {
+        r2fix::Sha256 a,b;
+        a.update(base+parser,175);b.update(base+lookup,80);
+        if(a.finish()!="71693dfdb03461368e1b4943056b75d5647d82a2168ab28227f725fc2ef55c10" ||
+           b.finish()!="b9baf69dbedd499c0e0123d703e88d75f8daed1cc47ee0d89c2a36c63179c145" ||
+           std::memcmp(base+0x8196u,caller,sizeof(caller))!=0) {
+            log_line("RUNTIME-OPTIONS: refused=signature");return;
+        }
+    } catch(...) {log_line("RUNTIME-OPTIONS: refused=fingerprint");return;}
+    // Verify the live import slots; never pass a retail FILE* to fix.dll's CRT.
+    const auto crt=GetModuleHandleA("msvcrt.dll");
+    FARPROC read=nullptr,compare=nullptr;
+    std::memcpy(&read,base+0x9C194u,sizeof(read));
+    std::memcpy(&compare,base+0x9C134u,sizeof(compare));
+    if(!crt || !read || !compare || read!=GetProcAddress(crt,"fread") ||
+       compare!=GetProcAddress(crt,"_stricmp")) {
+        log_line("RUNTIME-OPTIONS: refused=native-crt");return;
+    }
+    auto* site=base+parser;
+    DWORD old=0;
+    if(!VirtualProtect(site,5,PAGE_EXECUTE_READWRITE,&old)) {
+        log_line("RUNTIME-OPTIONS: refused=protection");return;
+    }
+    g_options_fread=reinterpret_cast<OptionsFread>(read);
+    g_options_lookup=reinterpret_cast<OptionsLookup>(base+lookup);
+    BYTE patch[5]{0xE9};
+    const auto delta=std::uint32_t(reinterpret_cast<std::uintptr_t>(&guarded_native_options)-
+                                    reinterpret_cast<std::uintptr_t>(site+5));
+    std::memcpy(patch+1,&delta,4);
+    std::memcpy(site,patch,5);
+    FlushInstructionCache(GetCurrentProcess(),site,5);
+    DWORD ignored=0;
+    VirtualProtect(site,5,old,&ignored);
+    installed=true;
+    log_line("RUNTIME-OPTIONS: installed=1 original-parser+lookup+caller-sha-guarded native-crt=1 no-file-patch=1");
+}
+
+// Diagnostic only: the original magnet branch at 0x40ADFF must still
+// see the original EAX and TEST flags. The x86 gateway below uses no
+// CALL, PUSH or stack writes, so it cannot initialize the suspect slot.
+alignas(4) volatile LONG g_magnet_zero=0;
+alignas(4) volatile LONG g_magnet_one=0;
+alignas(4) volatile LONG g_magnet_other=0;
+alignas(4) volatile LONG g_magnet_work_run=0;
+alignas(4) volatile LONG g_magnet_work_skip=0;
+std::uintptr_t g_magnet_resume=0;
+bool g_magnet_probe_installed=false;
+
+void poll_magnet_gate_probe() {
+    if(!g_magnet_probe_installed || !g_log)return;
+    static DWORD last_report=0;
+    static unsigned reports=0;
+    const DWORD now=GetTickCount();
+    if(reports>=120 || (reports && DWORD(now-last_report)<5000u))return;
+    const auto count=[](volatile LONG* p) {
+        return static_cast<unsigned long>(InterlockedCompareExchange(p,0,0));
+    };
+    const auto zero=count(&g_magnet_zero);
+    const auto one=count(&g_magnet_one);
+    const auto other=count(&g_magnet_other);
+    if(zero==0 && one==0 && other==0)return;
+    const auto run=count(&g_magnet_work_run);
+    const auto skip=count(&g_magnet_work_skip);
+    char line[256]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-MAGNET-PROBE: gate_zero=%lu gate_one=%lu gate_other=%lu work_run=%lu work_skip=%lu cumulative=1 branch_unchanged=1",
+        zero,one,other,run,skip);
+    log_line(line);
+    last_report=now;
+    ++reports;
+}
+
+void install_magnet_gate_probe() {
+    wchar_t enabled[4]{};
+    if(g_magnet_probe_installed || !g_log ||
+       GetEnvironmentVariableW(L"RAYMAN2FIX_MAGNET_PROBE",enabled,4)!=1 ||
+       enabled[0]!=L'1')return;
+    auto* base=reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u) {
+        log_line("RUNTIME-MAGNET-PROBE: refused=image-base");return;
+    }
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       pe->OptionalHeader.SizeOfImage!=0x1D7000u) {
+        log_line("RUNTIME-MAGNET-PROBE: refused=image");return;
+    }
+    constexpr unsigned site_rva=0xADF9u;
+    constexpr BYTE expected[]={0x8B,0x44,0x24,0x08,0x85,0xC0,0x74,0x05,0xE8,0x7A,0x5F,0x03,0x00};
+    constexpr BYTE writer_call[]={0x8D,0x44,0x24,0x08,0x50,0x68,0x58,0x04,0x50,0x00,0x51,0x57,0xE8,0xBE,0x5B,0x01,0x00};
+    const auto fingerprint=[&](unsigned rva,std::size_t n,const char* expected_sha) {
+        r2fix::Sha256 h;h.update(base+rva,n);return h.finish()==expected_sha;
+    };
+    try {
+        if(std::memcmp(base+site_rva,expected,sizeof(expected))!=0 ||
+           std::memcmp(base+0xAF51u,writer_call,sizeof(writer_call))!=0 ||
+           !fingerprint(0xADA0u,358,"18aa85a3b517d1fe45b1e764edeff0cd58cbcf56fea13d317a9644d1f00b15b5") ||
+           !fingerprint(0x40D80u,50,"375bfe184976733975a72c7c0a3135469434221d217e411d920cf3d82ec42cc0") ||
+           !fingerprint(0x20B20u,129,"88107464940aaf3b1dbe5e6f5b0450c126b96622389c96807b1831a9921b9260")) {
+            log_line("RUNTIME-MAGNET-PROBE: refused=signature");return;
+        }
+    } catch(...) {log_line("RUNTIME-MAGNET-PROBE: refused=fingerprint");return;}
+    // Generated and disassembled as i386 before inclusion. Initial
+    // MOV EAX,[ESP+8], TEST; classify 0/1/other with locked counters.
+    // The same two signed-word list tests used by MGT_fn_vTreatMagnets:
+    // active > 0 at 0x50AC90 or pending != 0 at 0x50AC92.
+    // Record work_run/work_skip, restore flags with TEST EAX,EAX,
+    // JMP indirectly back to the untouched native JE at 0x40ADFF.
+    // No other register, x87/SSE state or game data is written.
+    BYTE code[]={
+        0x8B,0x44,0x24,0x08,0x85,0xC0,0x75,0x09,
+        0xF0,0xFF,0x05,0x11,0x11,0x11,0x11,0xEB,0x15,
+        0x83,0xF8,0x01,0x75,0x09,0xF0,0xFF,0x05,0x22,0x22,0x22,0x22,0xEB,0x07,
+        0xF0,0xFF,0x05,0x33,0x33,0x33,0x33,
+        0x66,0x83,0x3D,0x90,0xAC,0x50,0x00,0x00,0x7F,0x0A,
+        0x66,0x83,0x3D,0x92,0xAC,0x50,0x00,0x00,0x74,0x14,
+        0x85,0xC0,0x74,0x09,0xF0,0xFF,0x05,0x44,0x44,0x44,0x44,0xEB,0x07,
+        0xF0,0xFF,0x05,0x55,0x55,0x55,0x55,
+        0x85,0xC0,0xFF,0x25,0x66,0x66,0x66,0x66
+    };
+    static_assert(sizeof(code)==86 && sizeof(std::uintptr_t)==4,"x86 gateway layout");
+    const auto operand=[&](unsigned offset,std::uintptr_t addr) {
+        std::memcpy(code+offset,&addr,4);
+    };
+    operand(11,reinterpret_cast<std::uintptr_t>(&g_magnet_zero));
+    operand(25,reinterpret_cast<std::uintptr_t>(&g_magnet_one));
+    operand(34,reinterpret_cast<std::uintptr_t>(&g_magnet_other));
+    operand(65,reinterpret_cast<std::uintptr_t>(&g_magnet_work_run));
+    operand(74,reinterpret_cast<std::uintptr_t>(&g_magnet_work_skip));
+    g_magnet_resume=reinterpret_cast<std::uintptr_t>(base+site_rva+6);
+    operand(82,reinterpret_cast<std::uintptr_t>(&g_magnet_resume));
+    auto* gateway=static_cast<BYTE*>(VirtualAlloc(nullptr,sizeof(code),
+        MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!gateway){log_line("RUNTIME-MAGNET-PROBE: refused=allocation");return;}
+    std::memcpy(gateway,code,sizeof(code));
+    DWORD old=0;
+    if(!VirtualProtect(gateway,sizeof(code),PAGE_EXECUTE_READ,&old)) {
+        VirtualFree(gateway,0,MEM_RELEASE);
+        log_line("RUNTIME-MAGNET-PROBE: refused=gateway-protection");return;
+    }
+    FlushInstructionCache(GetCurrentProcess(),gateway,sizeof(code));
+    auto* site=base+site_rva;
+    if(!VirtualProtect(site,6,PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(gateway,0,MEM_RELEASE);
+        log_line("RUNTIME-MAGNET-PROBE: refused=site-protection");return;
+    }
+    BYTE patch[6]{0xE9,0,0,0,0,0x90};
+    const auto delta=std::uint32_t(reinterpret_cast<std::uintptr_t>(gateway)-
+                                  reinterpret_cast<std::uintptr_t>(site+5));
+    std::memcpy(patch+1,&delta,4);
+    std::memcpy(site,patch,sizeof(patch));
+    FlushInstructionCache(GetCurrentProcess(),site,sizeof(patch));
+    DWORD ignored=0;
+    VirtualProtect(site,6,old,&ignored);
+    g_magnet_probe_installed=true;
+    log_line("RUNTIME-MAGNET-PROBE: installed=1 stack_writes=0 branch_unchanged=1 counters_only=1");
+}
+
+// Diagnostic only. Read authenticated native graphics globals from the
+// existing game-thread poll; no new native detour, no changes to settings.
+bool g_resolution_probe_modes=false;
+bool g_resolution_probe_overlay=false;
+
+void poll_resolution_probe() {
+    if((!g_resolution_probe_modes && !g_resolution_probe_overlay) || !g_log)return;
+    static DWORD last_tick=0;
+    static unsigned reports=0;
+    static bool have_last=false,have_attempt=false;
+    const DWORD now=GetTickCount();
+    if(reports>=64 || (have_attempt && DWORD(now-last_tick)<500u))return;
+    last_tick=now;have_attempt=true;
+    const auto* base=reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u)return;
+    const auto read=[&](unsigned rva,void* out,SIZE_T length) {
+        SIZE_T actual=0;
+        return ReadProcessMemory(GetCurrentProcess(),base+rva,out,length,&actual)!=FALSE &&
+            actual==length;
+    };
+    struct Mode { std::uint32_t id,w,h,bpp; };
+    static_assert(sizeof(Mode)==16,"retail display-mode record");
+    struct Overlay { std::uint32_t bytes,address,height,width; };
+    static_assert(sizeof(Overlay)==16,"retail overlay fields");
+    struct Snapshot {
+        std::uint32_t count,index,width,height,bpp,max_w,max_h;
+        std::uint32_t bytes,overlay_w,overlay_h,buffer_present;
+    } next{};
+    static Snapshot last{};
+    Mode modes[36]{};
+    Overlay overlay{};
+    if(g_resolution_probe_modes && (!read(0xA7238u,&next.count,4) ||
+       !read(0x104318u,&next.index,4)))return;
+    if(g_resolution_probe_overlay && !read(0x1165E8u,&overlay,sizeof(overlay)))return;
+    // Never inspect records outside the original table's 36 slots.
+    // Log the count even if it is out of range; do not try to repair it.
+    if(next.count>0 && next.count<=36u) {
+        if(!read(0x104320u,modes,next.count*sizeof(Mode)))return;
+        if(next.index<next.count) {
+            next.width=modes[next.index].w;
+            next.height=modes[next.index].h;
+            next.bpp=modes[next.index].bpp;
+        }
+        for(unsigned i=0;i<next.count;++i) {
+            if(modes[i].w>next.max_w)next.max_w=modes[i].w;
+            if(modes[i].h>next.max_h)next.max_h=modes[i].h;
+        }
+    }
+    std::uint32_t confirm_count=0,confirm_index=0;
+    Overlay confirm_overlay{};
+    if(g_resolution_probe_modes && (!read(0xA7238u,&confirm_count,4) ||
+       !read(0x104318u,&confirm_index,4) ||
+       confirm_count!=next.count || confirm_index!=next.index))return;
+    if(g_resolution_probe_overlay && (!read(0x1165E8u,&confirm_overlay,sizeof(confirm_overlay)) ||
+       std::memcmp(&overlay,&confirm_overlay,sizeof(overlay))!=0))return;
+    next.bytes=overlay.bytes;next.overlay_w=overlay.width;
+    next.overlay_h=overlay.height;next.buffer_present=overlay.address!=0;
+    if(have_last && std::memcmp(&next,&last,sizeof(next))==0)return;
+    if(!have_last && next.count==0 && next.bytes==0)return;
+    last=next;have_last=true;++reports;
+    const auto expected=std::uint64_t(next.overlay_w)*next.overlay_h;
+    const bool size_match=expected<=0x7fffffffu &&
+        expected*2u==next.bytes;
+    char line[448]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-RESOLUTION-PROBE: modes_verified=%u overlay_verified=%u modes=%u capacity=36 over_capacity=%u selected_index=%u selected=%ux%ux%u max_mode_dimensions=%ux%u overlay=%ux%u overlay_bytes=%u buffer_present=%u size_matches=%u read_only=1",
+        unsigned(g_resolution_probe_modes),unsigned(g_resolution_probe_overlay),unsigned(next.count),unsigned(next.count>36u),unsigned(next.index),
+        unsigned(next.width),unsigned(next.height),unsigned(next.bpp),
+        unsigned(next.max_w),unsigned(next.max_h),unsigned(next.overlay_w),
+        unsigned(next.overlay_h),unsigned(next.bytes),unsigned(next.buffer_present),
+        unsigned(g_resolution_probe_overlay && size_match));
+    log_line(line);
+}
+
+void install_resolution_probe() {
+    wchar_t enabled[4]{};
+    if(g_resolution_probe_modes || g_resolution_probe_overlay || !g_log ||
+       GetEnvironmentVariableW(L"RAYMAN2FIX_RESOLUTION_PROBE",enabled,4)!=1 ||
+       enabled[0]!=L'1')return;
+    const auto* base=reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    if(reinterpret_cast<std::uintptr_t>(base)!=0x400000u)return;
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       pe->OptionalHeader.SizeOfImage!=0x1D7000u) {
+        log_line("RUNTIME-RESOLUTION-PROBE: refused=image");return;
+    }
+    // Authenticate each independent read-only layout. A different blit
+    // implementation is not authority to read any native global, and
+    // cannot invalidate an independently verified mode or overlay layout.
+    // The accessor range contains only the four original table getters.
+    const auto match=[&](const char* name,unsigned rva,std::size_t count,const char* sha) {
+        BYTE bytes[304]{};
+        SIZE_T actual=0;
+        if(count>sizeof(bytes) || rva>=pe->OptionalHeader.SizeOfImage ||
+           count>pe->OptionalHeader.SizeOfImage-rva ||
+           !ReadProcessMemory(GetCurrentProcess(),base+rva,bytes,count,&actual) ||
+           actual!=count) {
+            char line[192]{};
+            std::snprintf(line,sizeof(line),"RUNTIME-RESOLUTION-FINGERPRINT: region=%s readable=0",name);
+            log_line(line);return false;
+        }
+        r2fix::Sha256 h;h.update(bytes,count);
+        const auto digest=h.finish();
+        const bool ok=digest==sha;
+        char line[256]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-RESOLUTION-FINGERPRINT: region=%s matches_cd=%u sha256=%s",
+            name,unsigned(ok),digest.c_str());
+        log_line(line);
+        return ok;
+    };
+    try {
+        const bool writer=match("mode-writer",0x220A0u,304,"37289a656eaaeb78fc95267f09d9353b153b8621a5e13d439e2ede48cfb8f930");
+        const bool accessors=match("mode-getters",0x22060u,64,"299ddd33a8b363831e793984ae66e5fd92ddef506b1b0eae2a3178d8d290f4d2");
+        const bool overlay=match("overlay-allocation",0x5EC40u,120,"9df9722b5e7d24225d2ac300585c43b1eb0aaa623d6b93ad1c7a069dce3c2c1a");
+        (void)match("stretched-blit",0x2BC20u,250,"0a644597dd147c558faf530b3e8df1cb460703bc12d24480554d1d69af98edf5");
+        g_resolution_probe_modes=writer && accessors;
+        g_resolution_probe_overlay=overlay;
+    } catch(...) {log_line("RUNTIME-RESOLUTION-PROBE: refused=fingerprint");return;}
+    if(!g_resolution_probe_modes && !g_resolution_probe_overlay) {
+        log_line("RUNTIME-RESOLUTION-PROBE: refused=signature");return;
+    }
+    char line[192]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-RESOLUTION-PROBE: installed=1 modes_verified=%u overlay_verified=%u native_globals_only=1 detours=0 game_writes=0",
+        unsigned(g_resolution_probe_modes),unsigned(g_resolution_probe_overlay));
+    log_line(line);
+}
+
 DWORD install_camera_hook() {
     if (g_installed) return 1;
     const auto* module = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
@@ -8720,6 +9188,17 @@ void __cdecl standalone_video_flip() {
             previous_mask=activity.mask;
         }
         g_controller_drawn_scope=scope;
+        if(g_log) {
+            auto& trace=g_controller_companion_trace[scope-1];
+            ++trace.frames;
+            if(trace.frames==1u || trace.frames==30u || trace.frames==120u) {
+                char msg[320]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-CONTROLLER-COMPANION: summary scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
+                    scope==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
+                log_line(msg);
+            }
+        }
         if(previous!=scope) {
             log_line(scope==1?"RUNTIME-CONTROLLER-MENU: panel-drawn=1 scope=MENU normal=21 reflex=0":"RUNTIME-CONTROLLER-MENU: panel-drawn=1 scope=PAUSE normal=17 reflex=2");
             if(g_log) {
@@ -8730,6 +9209,15 @@ void __cdecl standalone_video_flip() {
                 log_line(msg);
             }
         }
+    }
+    if(g_log && previous>=1 && previous<=2 && previous!=g_controller_drawn_scope) {
+        auto& trace=g_controller_companion_trace[previous-1];
+        char msg[320]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-CONTROLLER-COMPANION: close scope=%s frames=%u applied=%u refused=%u scope_mismatch=%u",
+            previous==1?"MENU":"PAUSE",trace.frames,trace.accepted,trace.rejected,trace.scope_mismatch);
+        log_line(msg);
+        trace={};
     }
 #endif
     const auto original=reinterpret_cast<void (__cdecl*)()>(
@@ -9616,6 +10104,40 @@ void r2fix_sdl_note_pause_delivery() noexcept {
 }
 #endif
 
+// Called only by GameFrame during recognized loading presentation. SDL's
+// gamepad update/read/joystick lock APIs are thread-safe. Reuse the already
+// opened, selected pad; never initialize SDL, open devices, pump game events
+// or modify native input on the renderer thread.
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadDown() noexcept {
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if (!game_window_is_foreground()) return 0;
+    const auto id=g_sdl_loading_device.load(std::memory_order_acquire);
+    if (!id) return 0;
+    HMODULE dll=nullptr;
+    if (!GetModuleHandleExW(0,L"SDL3.dll",&dll)) return 0;
+    struct ModuleRef { HMODULE dll; ~ModuleRef(){FreeLibrary(dll);} } module{dll};
+    using VoidFn=void (__cdecl*)();
+    using FromIdFn=void* (__cdecl*)(std::uint32_t);
+    using ConnectedFn=bool (__cdecl*)(void*);
+    using ButtonFn=bool (__cdecl*)(void*,int);
+    const auto update=reinterpret_cast<VoidFn>(GetProcAddress(dll,"SDL_UpdateGamepads"));
+    const auto lock=reinterpret_cast<VoidFn>(GetProcAddress(dll,"SDL_LockJoysticks"));
+    const auto unlock=reinterpret_cast<VoidFn>(GetProcAddress(dll,"SDL_UnlockJoysticks"));
+    const auto from_id=reinterpret_cast<FromIdFn>(GetProcAddress(dll,"SDL_GetGamepadFromID"));
+    const auto connected=reinterpret_cast<ConnectedFn>(GetProcAddress(dll,"SDL_GamepadConnected"));
+    const auto button=reinterpret_cast<ButtonFn>(GetProcAddress(dll,"SDL_GetGamepadButton"));
+    if (!update || !lock || !unlock || !from_id || !connected || !button) return 0;
+    update();
+    lock();
+    struct Unlock { VoidFn fn; ~Unlock(){fn();} } guard{unlock};
+    const auto pad=from_id(id);
+    // SDL_GAMEPAD_BUTTON_SOUTH=0 (PlayStation Cross / Xbox A).
+    return pad && connected(pad) && button(pad,0) ? 1u : 0u;
+#else
+    return 0;
+#endif
+}
+
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {
     return 2;
 }
@@ -9731,11 +10253,17 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     const DWORD camera_status = install_camera_hook();
     // Unknown/unsupported game versions never receive additional hooks.
     if (camera_status == 1) {
+        install_native_options_guard();
+        install_magnet_gate_probe();
+        install_resolution_probe();
         // The source transform covers all four native inverse-projection
         // callers and four independent extent operations as a single
         // guarded stage; only then bypass the older viewport squeeze.
         // Native companion positioning is also needed at true 4:3.
         install_approved_overlay_source_patch();
+#if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE && defined(RAYMAN2FIX_BUNDLED_SDL3)
+        log_line("RUNTIME-CONTROLLER-RENDER: MENU and PAUSE title/companion source-owned; no CONTROL render translation");
+#endif
         // Hook the common native 2D entry before the game draws any
         // UI; the downstream driver callback monitor still handles
         // screen sprites submitted through other engine paths.
