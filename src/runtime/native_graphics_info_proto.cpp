@@ -19,6 +19,7 @@
 #include "rayman2fix/graphics_menu_target.hpp"
 #include "rayman2fix/graphics_menu_glyph_layout.hpp"
 #include "rayman2fix/native_graphics_text_storage.hpp"
+#include "rayman2fix/murfy_glyph_probe.hpp"
 #include "rayman2fix/graphics_menu_controller_trace.hpp"
 #include "rayman2fix/graphics_menu_controller_model.hpp"
 #include "rayman2fix/graphics_menu_controller_vars.hpp"
@@ -1152,7 +1153,56 @@ DWORD WINAPI worker(void*) {
 }
 } // namespace
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
+namespace {
+// Explicit developer-only session. No writes on the normal launch path.
+// The published buffer has process lifetime; never free it while native
+// dialogue code could retain a pointer. Only the exact original handle
+// is substituted, using the existing native text table/atomic swap.
+void murfy_glyph_probe_at_flip() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 &&
+               value[0]==L'1';
+    }();
+    if(!enabled || !g_logger)return;
+    static DWORD last=0;
+    const DWORD now=GetTickCount();
+    if(last && DWORD(now-last)<100u)return;
+    last=now;
+    if(!approved())return;
+    const auto table=text_slot_table();
+    if(!table || !menu_safe_ptr(table,(kMurfyProbeHandle+1u)*4u))return;
+    const auto slot=table+kMurfyProbeHandle*4u;
+    std::uint32_t original=0;
+    if(!read32(slot,original) || !writable_slot(slot))return;
+    static auto buffer=[] {
+        std::array<char,sizeof(kMurfyProbeText)> result{};
+        std::memcpy(result.data(),kMurfyProbeText,result.size());
+        return result;
+    }();
+    if(original==reinterpret_cast<std::uintptr_t>(buffer.data()) ||
+       !menu_safe_ptr(original))return;
+    // Read a bounded NUL-terminated source, without assuming adjacent
+    // allocations are readable. Refuse all unfamiliar text and editions.
+    char source[126]{};
+    unsigned length=0;
+    for(;length<sizeof(source);++length) {
+        std::uint8_t ch=0;
+        if(!read8(std::uintptr_t(original)+length,ch))return;
+        if(!ch)break;
+        source[length]=static_cast<char>(ch);
+    }
+    if(length==sizeof(source) ||
+       !murfy_probe_original(std::string_view(source,length)))return;
+    if(swap_slot(slot,original,buffer.data())) {
+        static unsigned reports=0;
+        if(reports++<12u)
+            g_logger("RUNTIME-MURFY-GLYPH-PROBE: installed handle=514 candidates=p,L,A,B diagnostic-only=1");
+    }
+}
+} // namespace
 void native_graphics_info_stabilize_video_cursor_at_flip() noexcept {
+    murfy_glyph_probe_at_flip();
     // The localized table (and its backing text) can be replaced on
     // language changes or a new scene. A one-shot success in startup
     // MENU did not cover the Spanish Pause caption in the owner test.
