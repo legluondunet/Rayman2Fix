@@ -18,7 +18,7 @@ def install(root):
     a,b=lib.read_text(encoding="utf-8"),tex.read_text(encoding="utf-8")
     a=once(a,"#[cfg(windows)]\nmod intro_logo_hd;",
            "#[cfg(windows)]\nmod intro_logo_hd;\n#[cfg(windows)]\nmod murfy_glyph_art;")
-    b=once(b,"    stale: bool,", "    stale: bool,\\n    murfy_known: bool,\\n    murfy_ps: bool,")
+    b=once(b,"    stale: bool,", "    stale: bool,\n    murfy_known: bool,\n    murfy_ps: bool,")
     b=once(b,"Texture { id, ranges, stale: true }",
            "Texture { id, ranges, stale: true, murfy_known: false, murfy_ps: false }")
     b=once(b,"        if t.stale {",
