@@ -20,8 +20,8 @@ def install(root):
            "#[cfg(windows)]\nmod intro_logo_hd;\n#[cfg(windows)]\nmod murfy_glyph_art;")
     b=once(b,"            let mut hd_tile:Option<Vec<u8>>=None;",
            """            let mut hd_tile:Option<Vec<u8>>=None;
-            let glyph_chain_ok=w==64 && h==64 && levels.clone().all(|lod| {
-                size(lod,i.aspect).map_or(false,|(mw,mh)|mw==mh && mw>0 && mw<=64 && mw.is_power_of_two())
+            let glyph_chain_ok=w==32 && h==32 && i.format==12 && levels.clone().all(|lod| {
+                size(lod,i.aspect).map_or(false,|(mw,mh)|mw==mh && mw>0 && mw<=32 && mw.is_power_of_two())
             });
             let mut glyph_art=None;""")
     b=once(b,"                            if hd_chain_ok {",
