@@ -7,11 +7,50 @@ use std::sync::{Mutex, OnceLock};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph { Cross, Circle }
 
-fn enabled() -> bool {
+pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE").ok().as_deref()==Some("6"))
 }
 
+// Same process-lifetime bridge contract as the loading-pad reader.
+// Only query when the diagnostic is enabled and a known glyph is bound.
+#[cfg(windows)]
+pub fn playstation_active()->bool {
+    if !enabled(){return false;}
+    use std::ffi::c_void;
+    #[link(name="kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name:*const u16)->*mut c_void;
+        fn GetProcAddress(module:*mut c_void,name:*const u8)->*mut c_void;
+    }
+    type Read=unsafe extern "C" fn()->u32;
+    static READER:OnceLock<Read>=OnceLock::new();
+    if let Some(read)=READER.get(){return unsafe{read()}==2;}
+    unsafe {
+        let name=[102u16,105,120,46,100,108,108,0];
+        let module=GetModuleHandleW(name.as_ptr());
+        if module.is_null(){return false;}
+        let mut proc=GetProcAddress(module,b"Rayman2Fix_MurfyPromptDevice\0".as_ptr());
+        if proc.is_null(){proc=GetProcAddress(module,b"_Rayman2Fix_MurfyPromptDevice\0".as_ptr());}
+        if proc.is_null(){return false;}
+        let read:Read=std::mem::transmute(proc);
+        let _=READER.set(read);
+        read()==2
+    }
+}
+#[cfg(not(windows))]
+pub fn playstation_active()->bool {false}
+
+pub fn trace_upload(glyph:Glyph,playstation:bool) {
+    use std::sync::atomic::{AtomicU32,Ordering};
+    static COUNT:AtomicU32=AtomicU32::new(0);
+    if COUNT.fetch_add(1,Ordering::Relaxed)>=96{return;}
+    let Ok(cwd)=std::env::current_dir() else{return;};
+    let Some(parent)=cwd.parent() else{return;};
+    if let Ok(mut f)=std::fs::OpenOptions::new().append(true).open(parent.join("Rayman2Fix.log")) {
+        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-GLYPH-UPLOAD: glyph={glyph:?} playstation={playstation} diagnostic-only=1");
+    }
+}
 // Exact decoded alpha-plane identities from the owner's page-6 calibration
 // log (build 42406cbf, lines 499 and 501). The vertically flipped 16x16
 // coverage previews show the circled B and A respectively. No source pixels

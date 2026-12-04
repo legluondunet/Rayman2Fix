@@ -18,6 +18,19 @@ def install(root):
     a,b=lib.read_text(encoding="utf-8"),tex.read_text(encoding="utf-8")
     a=once(a,"#[cfg(windows)]\nmod intro_logo_hd;",
            "#[cfg(windows)]\nmod intro_logo_hd;\n#[cfg(windows)]\nmod murfy_glyph_art;")
+    b=once(b,"    stale: bool,", "    stale: bool,\\n    murfy_known: bool,\\n    murfy_ps: bool,")
+    b=once(b,"Texture { id, ranges, stale: true }",
+           "Texture { id, ranges, stale: true, murfy_known: false, murfy_ps: false }")
+    b=once(b,"        if t.stale {",
+           """        // Re-decode only the two previously identified glyph textures
+        // when their selected art changes. Original bytes stay in TMU memory.
+        let murfy_ps=if t.murfy_known || (t.stale && w==32 && h==32 && i.format==12) {
+            crate::murfy_glyph_art::playstation_active()
+        } else {false};
+        if t.murfy_known && t.murfy_ps!=murfy_ps {t.stale=true;}
+        if t.stale {
+            t.murfy_known=false;
+            t.murfy_ps=murfy_ps;""")
     b=once(b,"            let mut hd_tile:Option<Vec<u8>>=None;",
            """            let mut hd_tile:Option<Vec<u8>>=None;
             let glyph_chain_ok=w==32 && h==32 && i.format==12 && levels.clone().all(|lod| {
@@ -27,7 +40,12 @@ def install(root):
     b=once(b,"                            if hd_chain_ok {",
            """                            crate::murfy_glyph_art::observe(lw,lh,i.format,&img.pixels);
                             if glyph_chain_ok {
-                                glyph_art=crate::murfy_glyph_art::replacement(lw,lh,i.format,&img.pixels);
+                                let matched=crate::murfy_glyph_art::replacement(lw,lh,i.format,&img.pixels);
+                                if let Some(glyph)=matched {
+                                    t.murfy_known=true;
+                                    crate::murfy_glyph_art::trace_upload(glyph,murfy_ps);
+                                    if murfy_ps {glyph_art=Some(glyph);}
+                                }
                             }
                             if hd_chain_ok {""")
     b=once(b,"                        if let Some(ref base)=hd_tile {",
