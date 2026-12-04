@@ -113,7 +113,8 @@ state/
   peut refuser ou imposer un autre réglage. Avec `Log=1`, rechercher
   `RUNTIME-GLIDE: VSYNC:` et `status=confirmed` dans le journal du jeu.
   La correction du déchirement a été validée sous Windows natif ; la
-  non-régression sous Wine reste à vérifier.
+  cadence sous Wine et les demandes VSync=0/1 ont également été vérifiées
+  dans les journaux du 4 décembre 2026.
 - `[Features] SkipCinematics=1` (défaut) : autoriser Espace/Entrée/Échap
   à passer `jail_20` et la cinématique `learn_10` (saut natif F248 protégé).
   La première introduction `jail_10` et les autres cinématiques restent inchangées.
@@ -158,21 +159,22 @@ Rond/B ou Échap permettent de revenir au menu précédent.
 | Action | Xbox | PlayStation |
 |---|---|---|
 | Déplacement | Stick gauche | Stick gauche |
-| Sauter / remonter* | A | Croix |
+| Sauter / remonter | A | Croix |
 | Tirer | B | Rond |
 | Caméra gauche / droite | X ou LB / Y ou RB | Carré ou L1 / Triangle ou R1 |
 | Rotation caméra | Stick droit | Stick droit |
-| Cibler / plonger* | LT | L2 |
+| Cibler / plonger | LT | L2 |
 | Statistiques | RT | R2 |
 | Connaissance du monde* / appeler Murfy | Croix haut / bas | Croix haut / bas |
 | Pause | Start | Options |
 
-*La nage et la connaissance du monde restent à vérifier spécifiquement
-en jeu. L'illumination valide la réception de l'entrée physique, pas
-l'effet natif dans chaque situation. Les deux familles ont été testées
-sous Wine. Les tests de jeu sous Windows natif sont différés faute de
-matériel disponible et ne bloquent pas la publication ; les retours de la
-communauté seront bienvenus. La CI Windows x86 reste obligatoire.
+La nage, la plongée et la remontée ont été validées le 4 décembre 2026
+avec les manettes Xbox 360 et PlayStation sous Wine (cf39c061).
+Les deux commandes Connaissance du monde et Murfy utilisent la route F1
+native du PC ; le contenu exact des écrans ouverts reste à confirmer.
+Les indicateurs physiques ne prouvent pas à eux seuls l’effet en jeu.
+Des tests ciblés sous Windows natif ont été réalisés (GOG et VSync), sans
+prétendre à une couverture exhaustive. La CI Windows x86 reste obligatoire.
 
 La notice zlib de SDL3 est installée dans `docs/SDL3-LICENSE.txt`.
 

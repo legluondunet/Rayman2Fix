@@ -1,8 +1,8 @@
 # Functional gameplay regression protocol
 
-Updated 3 December 2026. Tracking: [#65](https://github.com/legluondunet/Rayman2Fix/issues/65), [#68](https://github.com/legluondunet/Rayman2Fix/issues/68).
+Updated 4 December 2026. Historical cases below are reference only; test them if an actual symptom is reproduced, not as a mandatory release matrix. Tracking: [#65](https://github.com/legluondunet/Rayman2Fix/issues/65), [#68](https://github.com/legluondunet/Rayman2Fix/issues/68).
 
-Use the existing standard executable. The last successful CI artifact is [workflow 2183](https://github.com/legluondunet/Rayman2Fix/actions/runs/47096490958/artifacts/15713675858), commit 14aa66d. No additional research build, memory inspection, or experimental probe is needed.
+Use the existing standard executable. The validated main CI artifact is [workflow 2187](https://github.com/legluondunet/Rayman2Fix/actions/runs/47302292634/artifacts/15825620474), commit cf39c061. No additional research build, memory inspection, or experimental probe is needed.
 
 ## Baseline
 
@@ -21,7 +21,7 @@ Use the existing standard executable. The last successful CI artifact is [workfl
 | Plum/lava stream | Traverse the same section at normal gameplay speed; watch camera and animation. | Stable movement and camera pacing. | Community report |
 | Clark / Tomb of the Ancients | Reach the laser encounter and follow the normal progression. | Required switch is present and usable. | Community report |
 | Top of the World | Complete the level with verified local files. | No false missing-CD interruption. | Historical report |
-| VSync on Wine | Move and rotate the camera; pause/resume, Alt+Tab, change level; repeat with VSync=0. | No new stutter, freeze or input regression; log requested/actual interval if available. | Native Windows validated, Wine pending |
+| VSync on Wine | Move and rotate the camera; pause/resume, Alt+Tab, change level; repeat with VSync=0. | No new stutter, freeze or input regression; log requested/actual interval if available. | Native Windows validated; Wine 0/1 readback and cadence confirmed |
 
 ## Timing comparison
 

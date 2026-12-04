@@ -19,6 +19,8 @@ Windows x86 executable.
   desktop resolution, widescreen Hor+ world rendering and centered 4:3 HUD.
 - Optional centered 4:3 output, configurable FPS limit (60 by default),
   and vertical synchronization (enabled by default).
+- Original loading artwork restored to RGB24 when positively identified,
+  centered 4:3 presentation, linear filtering and configurable, skippable pacing.
 - SDL3 controller support, automatic controller selection and an integrated
   illustrated Controls page with live button indicators.
 - Read-only Video information in the main and pause Options menus, showing
@@ -87,22 +89,21 @@ The page is informational, not a remapping or calibration tool.
 | Action | Xbox | PlayStation |
 |---|---|---|
 | Move | Left stick | Left stick |
-| Jump / surface* | A | Cross |
+| Jump / surface | A | Cross |
 | Shoot | B | Circle |
 | Camera left / right | X or LB / Y or RB | Square or L1 / Triangle or R1 |
 | Camera rotation | Right stick | Right stick |
-| Target / dive* | LT | L2 |
+| Target / dive | LT | L2 |
 | Statistics | RT | R2 |
 | World knowledge* / call Murfy | D-pad up / down | D-pad up / down |
 | Pause | Start | Options |
 
-*Swimming and world-knowledge behavior remain pending targeted in-game
-validation. The physical input indicators are not proof that a particular
-native game action works in every scene. The owner tested both PS4 and
-Xbox-compatible controllers under Wine; broader hardware and native
-Windows gameplay coverage is incomplete; native Windows testing is deferred
-to optional community feedback, not a release prerequisite. Automated
-Windows x86 CI remains required.
+Swimming, diving and surfacing were confirmed with Xbox 360 and PlayStation
+controllers under Wine on 4 December 2026 (build cf39c061). Both D-pad
+knowledge/Murfy actions reach the original PC F1 route; the exact screen
+content remains unverified. Physical indicators alone are not proof of a
+gameplay effect. Native Windows coverage is targeted (including GOG and VSync),
+not exhaustive. Automated Windows x86 CI remains required.
 
 SDL3 3.4.20 (x86) is bundled with its separate zlib license. No new INI
 setting is required. See [technical notes](docs/sdl3-gamepad-policy.md).

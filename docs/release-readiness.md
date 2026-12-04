@@ -1,6 +1,6 @@
 # Rayman2Fix — release readiness
 
-Updated 3 December 2026. CI artifacts are development builds, not a
+Updated 4 December 2026. CI artifacts are development builds, not a
 public release.
 
 ## Completed engineering work
@@ -29,10 +29,10 @@ public release.
    six F248 handover passes with restored slot and bit1188=0, plus
    explicit visual/gameplay approval. Retain the validated runtime.
    Reopen only on concrete regression evidence.
-2. Targeted controller tests: jump/surface and target/dive in an actual
-   swimming scene, and world-knowledge versus Murfy in eligible contexts.
-   Keep the pending markers until the actual native effect is confirmed.
-   Validate these behaviors under Wine with the available controllers.
+2. Controller validation: swimming, diving and surfacing confirmed on both
+   Xbox 360 and PlayStation under Wine (cf39c061, owner confirmation 4 Dec).
+   Knowledge/Murfy F1 delivery confirmed; exact screen semantics remain
+   an optional observation during normal gameplay, not a release blocker.
 3. Cross-edition fresh-install regression passed (PR #62 merged as 51ec1665).
    CD log 20261127-010554: 2095 files verified, approved EXE and backup,
    successful game exit; GOG installation and repeat verification passed earlier.
@@ -46,9 +46,10 @@ Native Windows testing is now available. The maintainer validated the
 VSync correction on AMD Radeon graphics and the GOG edition on 3 December
 2026 (#68). The driver reported requested=1, accepted=1, actual=1.
 A pre-VSync GOG session also exited normally. This is targeted Windows
-coverage, not a complete platform/edition validation. Wine gameplay
-regression with VSync enabled and explicit VSync=0 readback remain open.
-Windows and Linux CI passed workflow 2183; CI is not gameplay validation.
+coverage, not a complete platform/edition validation. Wine VSync=0 and VSync=1 readback and stable gameplay cadence were recorded
+on 4 December. The RGB24 loading restoration and progress bar were visually
+approved on Wine, with native Windows coverage of this path still limited.
+Windows and Linux CI passed workflow 2187 (main cf39c061); CI is not gameplay validation.
 
 Use [the functional regression protocol](gameplay-regression.md) for
 reported progression and timing issues (#65). Advanced research requiring
@@ -63,3 +64,15 @@ The existing mapping remains unchanged. South (A/Cross) supplies native IPT10/15
 ## Owner validation checkpoint 20261127-082021
 
 The owner confirmed visual/gameplay integrity after six cinematic tests. The same runtime log records three D-pad Up and one D-pad Down activations reaching the verified DIK_F1 merge in Learn_10 (lines 1064–1091); original IPT22/23 positive states are observed on the first three activations. No generic menu opening or paired audio continuation attributable to those four presses is recorded. This establishes delivery, not the native screen effect. Jump reaches IPT10/15/21, but no swimming-specific movement is established and no target/dive press appears. Test F1 in an eligible gameplay situation (including sustained hold) and compare physical keyboard F1 to the two pad directions. Test LT/L2 and South in actual water. The validated d88a8501 artifact already contains the required input and audio traces; reuse it rather than rebuilding solely for documentation changes. Leave pending labels unchanged until the owner confirms the actual effects.
+
+## Current release preparation — 4 December 2026
+
+- Shared CD/GOG runtime validation is sufficient for common functionality;
+  use edition-specific checks for actual installation or edition-specific defects.
+- Historical community reports and deferred research are not mandatory tests
+  unless reproduced in normal play (#65).
+- Loading artwork and controller confirmations: #66, #67 and #40. No new
+  defect reported in owner session 20261204-095429.
+- Before public release: confirm version, corresponding source availability
+  and dependency notices; perform a normal final smoke test. No public release
+  has been authorized. No exhaustive hardware matrix is claimed.
