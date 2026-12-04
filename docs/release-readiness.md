@@ -90,3 +90,11 @@ scripts. Verify the final CI binary and license deployment; keep corresponding
 source available at its eventual immutable release tag. The original game
 assets and private patch payload must not be part of the public distribution.
 This is a release candidate, not publication authorization or a legal certification.
+
+## Maintainer scope decision — approved enhancements
+
+See [the roadmap](roadmap.md). Issue #69 is the current CD installation
+release blocker. Issues #70 (dynamic Murfy prompts), #71 (optional rumble)
+and #72 (3D texture filtering) are approved independent enhancements, not
+additional mandatory release gates. Preserve the original PC save system.
+Other proposals are not selected; do not start them without new approval.

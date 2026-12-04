@@ -211,7 +211,7 @@ Do not upload commercial game binaries or images.
 C++17 and CMake; the game runtime requires Windows x86. See the
 [pinned dependency build workflow](.github/workflows/build.yml) for the
 complete build, audit and tests. The standard artifact is retained for
-seven days. See [CHANGELOG](CHANGELOG.md), [user guide](docs/README.md),
+seven days. See [CHANGELOG](CHANGELOG.md), [roadmap](docs/roadmap.md), [user guide](docs/README.md),
 [architecture](docs/architecture.md), [testing](docs/testing.md),
 [controller policy](docs/sdl3-gamepad-policy.md) and
 [Video technical notes](docs/standalone-video-page.md).
