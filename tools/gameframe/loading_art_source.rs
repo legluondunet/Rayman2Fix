@@ -124,8 +124,8 @@ fn score(a: &Samples, b: &Samples) -> u32 {
 const FW: usize = 1024;
 const FH: usize = 768;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Scale { NearestOrigin, NearestCenter, LinearOrigin, LinearCenter, LinearEndpoints, LinearCenterFloor, LinearOriginFloor }
-const SCALES: [Scale;7] = [Scale::NearestOrigin,Scale::NearestCenter,Scale::LinearOrigin,Scale::LinearCenter,Scale::LinearEndpoints,Scale::LinearCenterFloor,Scale::LinearOriginFloor];
+enum Scale { NearestOrigin, NearestCenter, LinearOrigin, LinearCenter, LinearEndpoints, LinearCenterFloor, LinearOriginFloor, RetailBilinearFloor }
+const SCALES: [Scale;8] = [Scale::RetailBilinearFloor,Scale::NearestOrigin,Scale::NearestCenter,Scale::LinearOrigin,Scale::LinearCenter,Scale::LinearEndpoints,Scale::LinearCenterFloor,Scale::LinearOriginFloor];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Quant { Shift, NormalizedFloor, NormalizedRound, RoundedShift }
 const QUANTS: [Quant;4] = [Quant::Shift,Quant::NormalizedFloor,Quant::NormalizedRound,Quant::RoundedShift];
@@ -147,11 +147,32 @@ fn axis(p: usize, src: usize, dst: usize, mode: Scale) -> (usize,usize,u32) {
         Scale::LinearOrigin | Scale::LinearOriginFloor => p*src*256/dst,
         Scale::LinearCenter | Scale::LinearCenterFloor => ((2*p+1)*src*128/dst).saturating_sub(128),
         Scale::LinearEndpoints => p*(src-1)*256/(dst-1),
+        Scale::RetailBilinearFloor => unreachable!("retail uses exact rational weights"),
     }.min((src-1)*256);
     let lo = v/256;
     (lo,(lo+1).min(src-1),(v%256) as u32)
 }
 fn source_pixel(rgb:&[u8],x:usize,y:usize,flip:bool,mode:Scale)->[u8;3] {
+    // Retail calibration (three GF images, 1505/1505 nonblack samples):
+    // source coordinates x*(W-1)/FW, y*(H-1)/FH, floor only once.
+    // In particular, the divisor is the output dimension, NOT dimension-1.
+    // Exact integer weights avoid fixed-point truncation between axes.
+    if mode==Scale::RetailBilinearFloor {
+        let xx=x*(W-1); let yy=y*(H-1);
+        let x0=xx/FW; let x1=(x0+1).min(W-1);
+        let mut y0=yy/FH; let mut y1=(y0+1).min(H-1);
+        let fx=(xx%FW) as u32; let fy=(yy%FH) as u32;
+        let dx=FW as u32; let dy=FH as u32;
+        if flip { y0=H-1-y0; y1=H-1-y1; }
+        let mut out=[0;3];
+        for c in 0..3 {
+            let v=|xx,yy| u32::from(rgb[(yy*W+xx)*3+c]);
+            let top=v(x0,y0)*(dx-fx)+v(x1,y0)*fx;
+            let bot=v(x0,y1)*(dx-fx)+v(x1,y1)*fx;
+            out[c]=((top*(dy-fy)+bot*fy)/(dx*dy)) as u8;
+        }
+        return out;
+    }
     let (x0,x1,fx)=axis(x,W,FW,mode);
     let (mut y0,mut y1,fy)=axis(y,H,FH,mode);
     if flip { y0=H-1-y0; y1=H-1-y1; }
@@ -407,6 +428,22 @@ mod tests {
         let frame=[123,125,123,255].repeat(100);
         assert!(recover_pixels(&frame,&src,Quant::Shift).0.is_none());
         assert_eq!(recover_pixels(&frame,&src,Quant::NormalizedFloor).2,100);
+    }
+    #[test] fn retail_bilinear_exact_weights_and_floor() {
+        let mut rgb=vec![0;W*H*3];
+        let values=[[0,255,7],[64,128,31],[128,64,63],[255,0,127]];
+        for (i,(x,y)) in [(0,0),(1,0),(0,1),(1,1)].into_iter().enumerate() {
+            rgb[(y*W+x)*3..(y*W+x)*3+3].copy_from_slice(&values[i]);
+            let fy=H-1-y;
+            rgb[(fy*W+x)*3..(fy*W+x)*3+3].copy_from_slice(&values[i]);
+        }
+        assert_eq!(source_pixel(&rgb,1,1,false,Scale::RetailBilinearFloor),[144,81,72]);
+        assert_eq!(source_pixel(&rgb,1,1,true,Scale::RetailBilinearFloor),[144,81,72]);
+        assert!(same565(&[148,81,74],&[144,81,72],Quant::Shift));
+        assert_eq!(source_pixel(&rgb,0,0,false,Scale::RetailBilinearFloor),values[0]);
+        rgb[((H-1)*W+W-1)*3..((H-1)*W+W-1)*3+3].copy_from_slice(&[255,255,255]);
+        // Last output pixel does not sample the exact final source endpoint.
+        assert_eq!(source_pixel(&rgb,FW-1,FH-1,false,Scale::RetailBilinearFloor),[36,36,36]);
     }
     #[test] fn exact_scaler_and_blank_guard() {
         let mut rgb=vec![0;W*H*3];
