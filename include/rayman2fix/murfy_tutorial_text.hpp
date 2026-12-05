@@ -18,6 +18,8 @@ struct MurfyTutorialPlan {
 inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
     {213,"A", {{{85,0x1febc92edae4023aULL},{80,0x266a0a307569c3ecULL},{70,0xbc2d24aa45737831ULL},{78,0xf6e2f8d4b068b036ULL},{82,0x436504ef3fa4a2afULL}}}},
     {214,"T", {{{80,0x5851953a683c2495ULL},{74,0x3e2b4322b9223d16ULL},{80,0xd35e84566b8653c0ULL},{85,0xda51a22b5744b0e2ULL},{91,0x1981d45fbc06d558ULL}}}},
+    {258,"H", {{{94,0x6c43c08dcfc414bbULL},{92,0xbf4306a0eb13e65bULL},{94,0x97475b305e4e2b51ULL},{96,0xd4352b3562973012ULL},{95,0x4ddec7331182b47fULL}}}},
+    {259,"H", {{{71,0xe3f9b60f3d92a30dULL},{77,0x163c0f3f5542a9b2ULL},{73,0xf035b300cac77df9ULL},{79,0x286b1a9c876acea1ULL},{86,0x809188868d58c66eULL}}}},
     {466,"j", {{{71,0x93b57bb036869ac1ULL},{72,0x4dfad432f5841462ULL},{69,0x59413811f76b0726ULL},{68,0x6fb9a39ef90cd64fULL},{69,0x593e3def56f55f95ULL}}}},
     {467,"A", {{{39,0x63e8159b6850f99fULL},{40,0x42f313964f10d06dULL},{40,0x4570a35a040419bfULL},{40,0x87eb42439d50707aULL},{42,0x927f0e3cbd1121e3ULL}}}},
     {470,"jA", {{{72,0xb0b6d67e241d844cULL},{81,0x1d552fed0617448dULL},{73,0xe73eea5882d45a83ULL},{72,0x7e4a21a0febaa827ULL},{79,0xefd467ea57aeb097ULL}}}},
@@ -155,11 +157,32 @@ constexpr MurfyTutorialText rewrite_murfy_camera(std::string_view source,int loc
     result.valid=true;
     return result;
 }
+// Charged shot reminders include a highlighted proper name and a second
+// formatting dialect. Only the exact fire token may change; keep all
+// cinematic controls and the original closing color tag byte-for-byte.
+constexpr MurfyTutorialText rewrite_murfy_charged_shot(std::string_view source,unsigned handle) noexcept {
+    MurfyTutorialText result{};
+    if((handle!=258u && handle!=259u) || source.empty() || source.size()>=kMurfyTutorialBufferSize ||
+       source.find('\0')!=std::string_view::npos)return {};
+    const std::string_view close=handle==258u?"/o400:":"/o0:";
+    const std::string_view space="/o200:Space",spazio="/o200:Spazio";
+    const auto a=source.find(space),b=source.find(spazio);
+    if((a==std::string_view::npos)==(b==std::string_view::npos))return {};
+    const auto token=a==std::string_view::npos?spazio:space;
+    const auto at=a==std::string_view::npos?b:a;
+    const auto end=at+token.size();
+    if(source.substr(end,close.size())!=close || source.find(token,end)!=std::string_view::npos ||
+       !result.append(source.substr(0,at)) || !result.append("/o800:B") ||
+       !result.append(source.substr(end)))return {};
+    result.valid=true;
+    return result;
+}
 constexpr MurfyTutorialText adapt_murfy_tutorial(const MurfyTutorialPlan& plan,
                                                 std::string_view source,unsigned device=1) noexcept {
     const int locale=murfy_tutorial_locale(plan,source);
     if(locale<0 || (device!=1 && device!=2))return {};
     if(plan.handle==528u && plan.glyphs=="K")return rewrite_murfy_camera(source,locale,device);
+    if(plan.glyphs=="H")return rewrite_murfy_charged_shot(source,plan.handle);
     return rewrite_murfy_key_spans(source,plan.glyphs,locale);
 }
 // Immutable original and family-specific variants per locale/handle. Pointers remain valid for

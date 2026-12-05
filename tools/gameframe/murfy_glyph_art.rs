@@ -5,7 +5,7 @@ use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Glyph { Cross, Circle, LeftSource, LeftTriggerXbox, LeftTriggerPs }
+pub enum Glyph { Cross, Circle, LeftSource, LeftTriggerXbox, LeftTriggerPs, DpadUp, DpadDown }
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -140,8 +140,51 @@ fn alpha_sample(w:usize,h:usize,rgba:&[u8])->Option<(u64,String)> {
     }}
     Some((hash,mask))
 }
+// Additional read-only calibration: earlier white-only observation could
+// miss the colored arrows entirely. Record full RGBA identities as well
+// as alpha thumbnails, without authorizing any new replacement.
+fn colored_sample(w:usize,h:usize,format:u32,rgba:&[u8])->Option<(u64,u64,String)> {
+    if w!=h || !matches!(w,16|32) || !matches!(format,11|12|13) || rgba.len()!=w*h*4{return None;}
+    let mut full=0xcbf29ce484222325u64;
+    let mut alpha=full;
+    let (mut transparent,mut visible,mut green)=(0usize,0usize,0usize);
+    for p in rgba.chunks_exact(4) {
+        for &v in p {full=(full^u64::from(v)).wrapping_mul(0x100000001b3);}
+        alpha=(alpha^u64::from(p[3])).wrapping_mul(0x100000001b3);
+        if p[3]<16 {transparent+=1;}
+        else {
+            visible+=1;
+            if p[1]>=96 && p[1].saturating_sub(p[0])>=24 &&
+               p[1].saturating_sub(p[2])>=16 {green+=1;}
+        }
+    }
+    if transparent==0 || visible==0 || green*2<visible{return None;}
+    let cell=w/16;
+    let n=cell*cell*255;
+    let mut mask=String::with_capacity(256);
+    for y in 0..16 {for x in 0..16 {
+        let mut a=0usize;
+        for dy in 0..cell {for dx in 0..cell {
+            a+=usize::from(rgba[((y*cell+dy)*w+x*cell+dx)*4+3]);
+        }}
+        mask.push(b"0123456789abcdef"[(a*15+n/2)/n] as char);
+    }}
+    Some((full,alpha,mask))
+}
+fn observe_colored(w:usize,h:usize,format:u32,rgba:&[u8]) {
+    let Some((full,alpha,mask))=colored_sample(w,h,format,rgba) else {return;};
+    static SEEN:OnceLock<Mutex<HashSet<(usize,u32,u64)>>>=OnceLock::new();
+    let Ok(mut seen)=SEEN.get_or_init(||Mutex::new(HashSet::new())).lock() else {return;};
+    if seen.len()>=128 || !seen.insert((w,format,full)){return;}
+    let Ok(cwd)=std::env::current_dir() else {return;};
+    let Some(parent)=cwd.parent() else {return;};
+    if let Ok(mut f)=std::fs::OpenOptions::new().append(true).open(parent.join("Rayman2Fix.log")) {
+        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-DPAD-CALIBRATION: size={w}x{h} format={format} rgba_hash={full:016x} alpha_hash={alpha:016x} mask16={mask} read-only=1");
+    }
+}
 pub fn observe(w:usize,h:usize,format:u32,rgba:&[u8]) {
     if !enabled() {return;}
+    if real_tutorial_mode(){observe_colored(w,h,format,rgba);}
     let Some((hash,mask))=alpha_sample(w,h,rgba) else {return;};
     let candidate=identify(w,h,format,hash);
     let white_guard=if candidate.is_some() {white_alpha_hash(rgba)==Some(hash)} else {false};
@@ -192,6 +235,19 @@ fn covered(glyph:Glyph,x:f64,y:f64)->bool {
     };
     !cut
 }
+// Prepared artwork only: no original arrow is mapped to these variants yet.
+// Outline, translucent inactive arms, opaque selected arm, cutout triangle.
+fn dpad_coverage(glyph:Glyph,x:f64,y:f64)->u8 {
+    let outer=(x.abs()<=0.32 && y.abs()<=0.9)||(y.abs()<=0.32 && x.abs()<=0.9);
+    if !outer{return 0;}
+    let inner=(x.abs()<=0.24 && y.abs()<=0.82)||(y.abs()<=0.24 && x.abs()<=0.82);
+    let forward=if glyph==Glyph::DpadUp{y}else{-y};
+    if forward>0.34 && x.abs()<=0.24 && forward<=0.82 {
+        let triangle=forward>=0.48 && forward<=0.72 && x.abs()<(0.72-forward)*0.82;
+        return if triangle{0}else{255};
+    }
+    if inner{72}else{255}
+}
 pub fn render(glyph:Glyph,w:usize,h:usize)->Vec<u8> {
     // Caller validates the complete square mip chain, 32 down to 1 (tests also cover 64).
     let mut pixels=Vec::with_capacity(w*h*4);
@@ -200,9 +256,9 @@ pub fn render(glyph:Glyph,w:usize,h:usize)->Vec<u8> {
         for sy in 0..8 {for sx in 0..8 {
             let px=2.0*(x as f64+(sx as f64+0.5)/8.0)/w as f64-1.0;
             let py=2.0*(y as f64+(sy as f64+0.5)/8.0)/h as f64-1.0;
-            if covered(glyph,px,py) {count+=1;}
+            count+=if matches!(glyph,Glyph::DpadUp|Glyph::DpadDown) {u32::from(dpad_coverage(glyph,px,py))} else if covered(glyph,px,py){255}else{0};
         }}
-        pixels.extend_from_slice(&[255,255,255,((count*255+32)/64) as u8]);
+        pixels.extend_from_slice(&[255,255,255,((count+32)/64) as u8]);
     }}
     pixels
 }
@@ -227,6 +283,27 @@ mod tests {
         let mut p=render(Glyph::Cross,32,32);
         for c in p.chunks_exact_mut(4) {c[0]=0;}
         assert!(alpha_sample(32,32,&p).is_none());
+    }
+    #[test] fn prepared_dpad_art_and_color_observer() {
+        let up=render(Glyph::DpadUp,32,32);
+        let down=render(Glyph::DpadDown,32,32);
+        assert_ne!(up,down);
+        for y in 0..32 {for x in 0..32 {
+            assert_eq!(up[(y*32+x)*4+3],down[((31-y)*32+x)*4+3]);
+        }}
+        assert_eq!(up[3],0);
+        assert!(up.chunks_exact(4).all(|p|p[..3]==[255,255,255]));
+        assert!(identify(32,32,12,white_alpha_hash(&up).unwrap()).is_none());
+        assert!(selected_art(Glyph::DpadUp,2,true).is_none());
+        let mut green=up.clone();
+        for p in green.chunks_exact_mut(4){p[0]=48;p[1]=192;p[2]=80;}
+        let (full,alpha,mask)=colored_sample(32,32,12,&green).unwrap();
+        assert_ne!(full,alpha);
+        assert_eq!(mask.len(),256);
+        assert!(colored_sample(32,32,12,&up).is_none());
+        assert!(colored_sample(32,32,10,&green).is_none());
+        assert!(colored_sample(32,16,12,&green).is_none());
+        assert!(colored_sample(32,32,12,&[0;4]).is_none());
     }
     #[test] fn exact_identities_are_distinct() {
         assert_eq!(identify(32,32,12,CROSS_32),Some(Glyph::Cross));
