@@ -6152,7 +6152,7 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
     bool keyboard=false;
     // Only the game's foreground, gameplay controls; no key values logged.
     // These are a limited diagnostic set, not a production binding inventory.
-    if(scope)for(int key:{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_SPACE,VK_F1,VK_CONTROL,
+    if(scope)for(int key:{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_SPACE,VK_CONTROL,
                          int('A'),int('Q'),int('Z'),int('W')})
         if(GetAsyncKeyState(key)&0x8000){keyboard=true;break;}
     const bool active=transitions.held!=0 ||
