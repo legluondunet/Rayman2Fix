@@ -1221,7 +1221,7 @@ void murfy_tutorial_at_flip() noexcept {
         }
         const auto* desired=variant->select(pad);
         if(!desired || desired==ptr)continue;
-        if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<160u) {
+        if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<400u) {
             char line[176]{};
             std::snprintf(line,sizeof(line),
                 "RUNTIME-MURFY-TUTORIAL: handle=%u locale-profile=%d device=%u mode=%s glyphs=%s diagnostic-only=1",
