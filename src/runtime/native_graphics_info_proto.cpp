@@ -19,6 +19,9 @@
 #include "rayman2fix/graphics_menu_target.hpp"
 #include "rayman2fix/graphics_menu_glyph_layout.hpp"
 #include "rayman2fix/native_graphics_text_storage.hpp"
+#include "rayman2fix/murfy_glyph_probe.hpp"
+#include "rayman2fix/murfy_tutorial_text.hpp"
+extern "C" unsigned int __cdecl Rayman2Fix_MurfyPromptDevice() noexcept;
 #include "rayman2fix/graphics_menu_controller_trace.hpp"
 #include "rayman2fix/graphics_menu_controller_model.hpp"
 #include "rayman2fix/graphics_menu_controller_vars.hpp"
@@ -1152,7 +1155,134 @@ DWORD WINAPI worker(void*) {
 }
 } // namespace
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
+namespace {
+// Explicit developer-only session. No writes on the normal launch path.
+// The published buffer has process lifetime; never free it while native
+// dialogue code could retain a pointer. Only the exact original handle
+// is substituted, using the existing native text table/atomic swap.
+// Page 7: actual tutorial text. Only catalogued exact source handles are permitted;
+// the immutable family-specific strings per locale survive native table replacement.
+// Re-read the live slot on each pass; never write into an old table or restore
+// an original pointer that may refer to a freed native allocation.
+void murfy_tutorial_at_flip() noexcept {
+    static DWORD last=0;
+    const DWORD now=GetTickCount();
+    if(last && DWORD(now-last)<100u)return;
+    last=now;
+    if(!approved())return;
+    const auto table=text_slot_table();
+    if(!table || !menu_safe_ptr(table,murfy_tutorial_slot_count()*4u))return;
+    const unsigned device=Rayman2Fix_MurfyPromptDevice();
+    const bool pad=device==1u || device==2u;
+    static std::array<std::array<MurfyTutorialVariant,5>,kMurfyTutorialPlanCount> variants{};
+    static unsigned reports=0;
+    for(std::size_t i=0;i<kMurfyTutorialPlanCount;++i) {
+        const auto& plan=kMurfyTutorialPlans[i];
+        const auto slot=table+plan.handle*4u;
+        std::uint32_t current=0;
+        if(!read32(slot,current) || !current || !writable_slot(slot))continue;
+        const auto* ptr=reinterpret_cast<const char*>(std::uintptr_t(current));
+        MurfyTutorialVariant* variant=nullptr;
+        int locale=-1;
+        for(std::size_t j=0;j<variants[i].size();++j) {
+            if(variants[i][j].owns(ptr)) {
+                variant=&variants[i][j];locale=int(j);break;
+            }
+        }
+        // Unmodified native text is left alone in keyboard/generic mode.
+        if(!variant && !pad)continue;
+        if(!variant) {
+            char source[kMurfyTutorialBufferSize]{};
+            std::size_t length=0;
+            if(read_bytes(current,source,sizeof(source))) {
+                const auto* end=static_cast<const char*>(std::memchr(source,0,sizeof(source)));
+                if(!end)continue;
+                length=std::size_t(end-source);
+            } else {
+                // A short string may straddle a region boundary. In that case
+                // read only until the first NUL, with the same strict size cap.
+                for(;length<sizeof(source);++length) {
+                    std::uint8_t ch=0;
+                    if(!read8(std::uintptr_t(current)+length,ch))break;
+                    source[length]=static_cast<char>(ch);
+                    if(!ch)break;
+                }
+                // Failed reads must not turn a partial string into a match.
+                if(length==sizeof(source))continue;
+                std::uint8_t terminator=1;
+                if(!read8(std::uintptr_t(current)+length,terminator) || terminator)continue;
+            }
+            const std::string_view original(source,length);
+            locale=murfy_tutorial_locale(plan,original);
+            if(locale<0)continue;
+            auto& candidate=variants[i][std::size_t(locale)];
+            if(!candidate.prepare(plan,original))continue;
+            variant=&candidate;
+        }
+        const auto* desired=variant->select(device);
+        if(!desired || desired==ptr)continue;
+        if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<400u) {
+            char line[176]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-MURFY-TUTORIAL: handle=%u locale-profile=%d device=%u mode=%s glyphs=%s diagnostic-only=1",
+                plan.handle,locale,device,pad?"gamepad":"original",plan.glyphs.data());
+            if(g_logger)g_logger(line);
+        }
+    }
+}
+void murfy_glyph_probe_at_flip() noexcept {
+    static const unsigned page=[] {
+        wchar_t value[4]{};
+        if(GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)!=1 ||
+           value[0]<L'1' || value[0]>L'7')return 0u;
+        return value[0]==L'7'?7u:murfy_probe_page_number(static_cast<char>(value[0]));
+    }();
+    if(page==7u){murfy_tutorial_at_flip();return;}
+    if(!page || !g_logger)return;
+    static DWORD last=0;
+    const DWORD now=GetTickCount();
+    if(last && DWORD(now-last)<100u)return;
+    last=now;
+    if(!approved())return;
+    const auto table=text_slot_table();
+    if(!table || !menu_safe_ptr(table,(kMurfyProbeHandle+1u)*4u))return;
+    const auto slot=table+kMurfyProbeHandle*4u;
+    std::uint32_t original=0;
+    if(!read32(slot,original) || !writable_slot(slot))return;
+    static auto buffer=[] {
+        std::array<char,kMurfyProbeBufferSize> result{};
+        const auto* text=murfy_probe_text(page);
+        if(text)std::memcpy(result.data(),text,std::strlen(text)+1u);
+        return result;
+    }();
+    if(original==reinterpret_cast<std::uintptr_t>(buffer.data()) ||
+       !menu_safe_ptr(original))return;
+    // Read a bounded NUL-terminated source, without assuming adjacent
+    // allocations are readable. Refuse all unfamiliar text and editions.
+    char source[126]{};
+    unsigned length=0;
+    for(;length<sizeof(source);++length) {
+        std::uint8_t ch=0;
+        if(!read8(std::uintptr_t(original)+length,ch))return;
+        if(!ch)break;
+        source[length]=static_cast<char>(ch);
+    }
+    if(length==sizeof(source) ||
+       !murfy_probe_original(std::string_view(source,length)))return;
+    if(swap_slot(slot,original,buffer.data())) {
+        static unsigned reports=0;
+        if(reports++<12u) {
+            char line[160]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-MURFY-GLYPH-PROBE: installed handle=514 page=%u candidates=%s diagnostic-only=1",
+                page,kMurfyProbeCandidates[page-1u]);
+            g_logger(line);
+        }
+    }
+}
+} // namespace
 void native_graphics_info_stabilize_video_cursor_at_flip() noexcept {
+    murfy_glyph_probe_at_flip();
     // The localized table (and its backing text) can be replaced on
     // language changes or a new scene. A one-shot success in startup
     // MENU did not cover the Spanish Pause caption in the owner test.
