@@ -1161,7 +1161,7 @@ namespace {
 // dialogue code could retain a pointer. Only the exact original handle
 // is substituted, using the existing native text table/atomic swap.
 // Page 7: actual tutorial text. Only catalogued exact source handles are permitted;
-// the two immutable strings per locale survive native table replacement.
+// the immutable family-specific strings per locale survive native table replacement.
 // Re-read the live slot on each pass; never write into an old table or restore
 // an original pointer that may refer to a freed native allocation.
 void murfy_tutorial_at_flip() noexcept {
@@ -1219,7 +1219,7 @@ void murfy_tutorial_at_flip() noexcept {
             if(!candidate.prepare(plan,original))continue;
             variant=&candidate;
         }
-        const auto* desired=variant->select(pad);
+        const auto* desired=variant->select(device);
         if(!desired || desired==ptr)continue;
         if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<400u) {
             char line[176]{};

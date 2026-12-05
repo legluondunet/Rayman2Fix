@@ -48,7 +48,8 @@ constexpr unsigned murfy_tutorial_slot_count() noexcept {
     for(const auto& plan:kMurfyTutorialPlans)if(plan.handle>=count)count=plan.handle+1u;
     return count;
 }
-inline constexpr std::size_t kMurfyTutorialBufferSize=126;
+inline constexpr std::size_t kMurfyTutorialBufferSize=126; // original source read cap
+inline constexpr std::size_t kMurfyTutorialOutputSize=160;
 constexpr std::uint64_t murfy_tutorial_hash(std::string_view source) noexcept {
     std::uint64_t hash=14695981039346656037ULL;
     for(char c:source) {hash^=static_cast<unsigned char>(c);hash*=1099511628211ULL;}
@@ -62,7 +63,7 @@ constexpr int murfy_tutorial_locale(const MurfyTutorialPlan& plan,std::string_vi
     return -1;
 }
 struct MurfyTutorialText {
-    std::array<char,kMurfyTutorialBufferSize> bytes{};
+    std::array<char,kMurfyTutorialOutputSize> bytes{};
     std::size_t size=0;
     bool valid=false;
     constexpr std::string_view view() const noexcept {return {bytes.data(),size};}
@@ -75,10 +76,12 @@ struct MurfyTutorialText {
 // Called only after exact handle+source identity validation. Each action
 // independently checks its original key; other text bytes remain unchanged.
 constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
-                                                 std::string_view glyphs) noexcept {
+                                                 std::string_view glyphs,int locale=-1) noexcept {
     MurfyTutorialText result{};
     if(source.empty() || source.size()>=kMurfyTutorialBufferSize || glyphs.empty() ||
        source.find('\0')!=std::string_view::npos)return {};
+    constexpr std::string_view dpad_labels[5]={"D-pad ","cruceta ","croce dir. ","Steuerkreuz ","croix dir. "};
+    if(locale < -1 || locale>=5)return {};
     std::size_t cursor=0;
     if(glyphs.front()=='j') {
         constexpr std::string_view direction="/o800:p/o400:";
@@ -106,6 +109,7 @@ constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
             (action=='T'&&core=="Ctrl") || (action=='u'&&(core=="J"||core=="F1"));
         const char glyph=action=='T'?'L':action;
         if(!expected || !result.append(source.substr(cursor,open-cursor)) ||
+           ((action=='D'||action=='u') && locale>=0 && !result.append(dpad_labels[locale])) ||
            !result.append("/o800:") || !result.append(std::string_view(&glyph,1)) ||
            !result.append(key.substr(trimmed+1)))return {};
         cursor=end; // retain the original closing format tag
@@ -115,17 +119,20 @@ constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
     return result;
 }
 // The five original camera keys do not map one-to-one to our horizontal
-// rotation and target routes. Replace just the verified key list. Label the
-// native generic stick explicitly as right; keep all surrounding text.
-constexpr MurfyTutorialText rewrite_murfy_camera(std::string_view source,int locale) noexcept {
+// rotation and target routes. After checking the complete original key list,
+// replace this instructional sentence with three concise localized lines.
+constexpr MurfyTutorialText rewrite_murfy_camera(std::string_view source,int locale,unsigned device=1) noexcept {
     MurfyTutorialText result{};
     constexpr std::string_view keys[5][5]={
         {"Ctrl","Q","0","End","W"}, {"Ctrl","0","Q","End","W"},
         {"Ctrl","0","Q","fine","W"}, {"STRG","0","Q","Ende","W"},
         {"Ctrl","0","A","End","Z"}
     };
-    constexpr std::string_view labels[5]={"right stick","stick derecho","stick destro","rechter Stick","stick droit"};
-    if(locale<0 || locale>=5 || source.empty() || source.size()>=kMurfyTutorialBufferSize ||
+    constexpr std::string_view rotate[5]={"Turn the camera with", "Gira la camara con", "Ruota la telecamera con", "Drehe die Kamera mit", "Tourne la camera avec"};
+    constexpr std::string_view labels[5]={"right stick or ","stick derecho o ","stick destro o ","rechter Stick oder ","stick droit ou "};
+    constexpr std::string_view alternative[5]={" or "," o "," o "," oder "," ou "};
+    constexpr std::string_view recenter[5]={"Recenter with ","Centra con ","Centra con ","Zentriere mit ","Recentre avec "};
+    if((device!=1 && device!=2) || locale<0 || locale>=5 || source.empty() || source.size()>=kMurfyTutorialBufferSize ||
        source.find('\0')!=std::string_view::npos)return {};
     const auto first=source.find("/o200:");
     if(first==std::string_view::npos)return {};
@@ -138,38 +145,46 @@ constexpr MurfyTutorialText rewrite_murfy_camera(std::string_view source,int loc
         cursor=end+6;
     }
     if(source.find("/o200:",cursor)!=std::string_view::npos ||
-       !result.append(source.substr(0,first)) || !result.append("/o800:j/o400: (") ||
-       !result.append(labels[locale]) || !result.append("), /o800:L/o400:") ||
-       !result.append(source.substr(cursor)))return {};
+       !result.append("/o400:") || !result.append(rotate[locale]) ||
+       !result.append("/L:/o800:j/o400: ") || !result.append(labels[locale]) ||
+       !result.append(device==2?"/o200:L1/o400:":"/o200:LB/o400:") ||
+       !result.append(alternative[locale]) ||
+       !result.append(device==2?"/o200:R1/o400:":"/o200:RB/o400:") ||
+       !result.append("./L:") || !result.append(recenter[locale]) ||
+       !result.append("/o800:L/o400:.:") )return {};
     result.valid=true;
     return result;
 }
 constexpr MurfyTutorialText adapt_murfy_tutorial(const MurfyTutorialPlan& plan,
-                                                std::string_view source) noexcept {
+                                                std::string_view source,unsigned device=1) noexcept {
     const int locale=murfy_tutorial_locale(plan,source);
-    if(locale<0)return {};
-    if(plan.handle==528u && plan.glyphs=="K")return rewrite_murfy_camera(source,locale);
-    return rewrite_murfy_key_spans(source,plan.glyphs);
+    if(locale<0 || (device!=1 && device!=2))return {};
+    if(plan.handle==528u && plan.glyphs=="K")return rewrite_murfy_camera(source,locale,device);
+    return rewrite_murfy_key_spans(source,plan.glyphs,locale);
 }
-// One immutable pair per verified locale/handle. Pointers remain valid for
+// Immutable original and family-specific variants per locale/handle. Pointers remain valid for
 // the entire process even when the game reloads its localization resources.
 struct MurfyTutorialVariant {
-    MurfyTutorialText original{}, gamepad{};
+    MurfyTutorialText original{}, gamepad{}, playstation{};
     bool prepare(const MurfyTutorialPlan& plan,std::string_view source) noexcept {
         if(original.valid)return original.view()==source;
-        auto adapted=adapt_murfy_tutorial(plan,source);
-        if(!adapted.valid)return false;
+        auto adapted=adapt_murfy_tutorial(plan,source,1);
+        auto ps=adapt_murfy_tutorial(plan,source,2);
+        if(!adapted.valid || !ps.valid)return false;
         for(char c:source)original.bytes[original.size++]=c;
         gamepad=adapted;
+        playstation=ps;
         original.valid=true;
         return true;
     }
     bool owns(const char* ptr) const noexcept {
-        return original.valid && (ptr==original.bytes.data() || ptr==gamepad.bytes.data());
+        return original.valid && (ptr==original.bytes.data() || ptr==gamepad.bytes.data() || ptr==playstation.bytes.data());
     }
-    const char* select(bool pad) const noexcept {
+    const char* select(unsigned device) const noexcept {
         if(!original.valid)return nullptr;
-        return pad?gamepad.bytes.data():original.bytes.data();
+        if(device==2 && playstation.view()!=gamepad.view())return playstation.bytes.data();
+        if(device==1 || device==2)return gamepad.bytes.data();
+        return original.bytes.data();
     }
 };
 } // namespace r2fix
