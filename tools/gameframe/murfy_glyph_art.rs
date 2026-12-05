@@ -9,7 +9,7 @@ pub enum Glyph { Cross, Circle }
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE").ok().as_deref()==Some("6"))
+    *ENABLED.get_or_init(|| matches!(std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE").ok().as_deref(),Some("6"|"7")))
 }
 
 // Same process-lifetime bridge contract as the loading-pad reader.

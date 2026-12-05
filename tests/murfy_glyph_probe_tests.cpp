@@ -1,6 +1,7 @@
 #include "rayman2fix/murfy_glyph_probe.hpp"
 #include <string_view>
 #include "rayman2fix/murfy_prompt_device.hpp"
+#include "rayman2fix/murfy_tutorial_text.hpp"
 using namespace r2fix;
 static_assert(murfy_probe_hash("hello")==0xa430d84680aabd0bULL);
 static_assert(murfy_probe_original_fingerprint(514,120,0x66c730c92f0cef55ULL));
@@ -36,7 +37,30 @@ constexpr bool device_policy_test() {
     return true;
 }
 static_assert(device_policy_test());
+constexpr auto tutorial_demo=rewrite_murfy_key_spans(
+    "/o400:Example /o200:Q/o400: /o200:Spazio/o400:/L:/o200:F1 /o400:end","ABD");
+static_assert(tutorial_demo.valid);
+static_assert(tutorial_demo.view()=="/o400:Example /o800:A/o400: /o800:B/o400:/L:/o800:D /o400:end");
+static_assert(!rewrite_murfy_key_spans("/o200:Ly/o400:","A").valid);
+static_assert(!rewrite_murfy_key_spans("/o200:Q/o400:/o200:Q/o400:","A").valid);
+static_assert(!rewrite_murfy_key_spans("/o200:Q","A").valid);
+static_assert(!adapt_murfy_tutorial(kMurfyTutorialPlans[0],"/o200:Q/o400:").valid);
+static_assert(kMurfyTutorialPlanCount==6);
+bool tutorial_storage_test() {
+    constexpr std::string_view source="/o400:Example /o200:Q/o400:";
+    const MurfyTutorialPlan plan{1,"A",{{{unsigned(source.size()),murfy_tutorial_hash(source)},{0,0},{0,0},{0,0},{0,0}}}};
+    MurfyTutorialVariant pair;
+    if(pair.select(false) || pair.prepare(plan,"bad"))return false;
+    if(!pair.prepare(plan,source))return false;
+    const auto* original=pair.select(false);
+    const auto* adapted=pair.select(true);
+    if(!pair.owns(original)||!pair.owns(adapted)||original==adapted)return false;
+    if(std::string_view(original)!=source || std::string_view(adapted)!="/o400:Example /o800:A/o400:")return false;
+    if(pair.prepare(plan,"bad")||!pair.prepare(plan,source))return false;
+    return original==pair.select(false)&&adapted==pair.select(true);
+}
 int main() {
+    if(!tutorial_storage_test())return 4;
     for(unsigned page=1;page<=6;++page) {
         const std::string_view probe(murfy_probe_text(page));
         if(probe.size()>=kMurfyProbeBufferSize ||

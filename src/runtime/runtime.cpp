@@ -6143,7 +6143,7 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
     const r2fix::PadTransitions& transitions,r2fix::PadLabelFamily family) noexcept {
     static const bool enabled=[] {
         wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 && value[0]==L'6';
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 && (value[0]==L'6' || value[0]==L'7');
     }();
     if(!enabled)return;
     using D=r2fix::MurfyPromptDevice;
