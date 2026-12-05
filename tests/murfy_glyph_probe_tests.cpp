@@ -45,7 +45,14 @@ static_assert(!rewrite_murfy_key_spans("/o200:Ly/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q/o400:/o200:Q/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q","A").valid);
 static_assert(!adapt_murfy_tutorial(kMurfyTutorialPlans[0],"/o200:Q/o400:").valid);
-static_assert(kMurfyTutorialPlanCount==6);
+static_assert(kMurfyTutorialPlanCount==16);
+static_assert(murfy_tutorial_slot_count()==572u);
+static_assert(murfy_prompt_scope(true,PadContext::gameplay));
+static_assert(murfy_prompt_scope(true,PadContext::world_map));
+static_assert(!murfy_prompt_scope(false,PadContext::world_map));
+static_assert(!murfy_prompt_scope(true,PadContext::menu));
+static_assert(!murfy_prompt_scope(true,PadContext::pause_menu));
+static_assert(!murfy_prompt_scope(true,PadContext::cinematic));
 bool tutorial_storage_test() {
     constexpr std::string_view source="/o400:Example /o200:Q/o400:";
     const MurfyTutorialPlan plan{1,"A",{{{unsigned(source.size()),murfy_tutorial_hash(source)},{0,0},{0,0},{0,0},{0,0}}}};

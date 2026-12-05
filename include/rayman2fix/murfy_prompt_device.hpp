@@ -1,6 +1,10 @@
 #pragma once
 #include <cstdint>
+#include "rayman2fix/gamepad_input_policy.hpp"
 namespace r2fix {
+constexpr bool murfy_prompt_scope(bool foreground,PadContext context) noexcept {
+    return foreground && (context==PadContext::gameplay || context==PadContext::world_map);
+}
 // Diagnostic input-family selection only. Neutral/connected is not activity.
 // No control mapping or input delivery is modified.
 enum class MurfyPromptDevice : unsigned { keyboard=0, xbox=1, playstation=2, generic=3 };

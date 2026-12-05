@@ -6148,7 +6148,7 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
     if(!enabled)return;
     using D=r2fix::MurfyPromptDevice;
     static r2fix::MurfyPromptSelection selection;
-    const bool scope=sample.foreground && sample.context==r2fix::PadContext::gameplay;
+    const bool scope=r2fix::murfy_prompt_scope(sample.foreground,sample.context);
     bool keyboard=false;
     // Only the game's foreground, gameplay controls; no key values logged.
     // These are a limited diagnostic set, not a production binding inventory.
@@ -6164,7 +6164,7 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
     const auto old=g_murfy_prompt_device.exchange(current,std::memory_order_acq_rel);
     if(old!=current) {
         char line[160]{};
-        std::snprintf(line,sizeof(line),"RUNTIME-MURFY-DEVICE: from=%u to=%u scope=gameplay diagnostic-only=1",old,current);
+        std::snprintf(line,sizeof(line),"RUNTIME-MURFY-DEVICE: from=%u to=%u context=%u diagnostic-only=1",old,current,unsigned(sample.context));
         log_line(line);
     }
 }

@@ -1160,7 +1160,7 @@ namespace {
 // The published buffer has process lifetime; never free it while native
 // dialogue code could retain a pointer. Only the exact original handle
 // is substituted, using the existing native text table/atomic swap.
-// Page 7: actual tutorial text. Only six exact source handles are permitted;
+// Page 7: actual tutorial text. Only catalogued exact source handles are permitted;
 // the two immutable strings per locale survive native table replacement.
 // Re-read the live slot on each pass; never write into an old table or restore
 // an original pointer that may refer to a freed native allocation.
@@ -1171,7 +1171,7 @@ void murfy_tutorial_at_flip() noexcept {
     last=now;
     if(!approved())return;
     const auto table=text_slot_table();
-    if(!table || !menu_safe_ptr(table,528u*4u))return;
+    if(!table || !menu_safe_ptr(table,murfy_tutorial_slot_count()*4u))return;
     const unsigned device=Rayman2Fix_MurfyPromptDevice();
     const bool pad=device==1u || device==2u;
     static std::array<std::array<MurfyTutorialVariant,5>,kMurfyTutorialPlanCount> variants{};
