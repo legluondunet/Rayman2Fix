@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace r2fix {
-// Sixteen semantically reviewed tutorial handles. No game text is embedded.
+// Seventeen semantically reviewed tutorial handles. No game text is embedded.
 // Each row contains exact owner-source fingerprints in EN, ES, IT, DE, FR order.
 struct MurfyTextIdentity { unsigned length; std::uint64_t hash; };
 struct MurfyTutorialPlan {
@@ -25,6 +25,7 @@ inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
     {523,"AA", {{{108,0x30e9bdf51a6b0771ULL},{107,0xbe7b6eff9382571dULL},{102,0xd7c3dc2a89004c72ULL},{115,0x864fdf087f36c321ULL},{105,0xa698c7b6bc26a361ULL}}}},
     {525,"AA", {{{97,0x0a10b0624a555ec8ULL},{90,0x6f671199804581d0ULL},{96,0xc63cd5c781bae12dULL},{103,0x6f190d6167a45c45ULL},{104,0x5f3f308097736051ULL}}}},
     {527,"A", {{{81,0x1b540277653bb890ULL},{84,0xd62464207b1c1783ULL},{81,0x05b076a9a98f64aaULL},{85,0xcf084cd4a36272f6ULL},{88,0x8356bff36cef06eeULL}}}},
+    {530,"LA", {{{103,0xeb2265b24d844504ULL},{114,0x535c8fffd73aef43ULL},{114,0x6bdca80dbca23766ULL},{94,0xd50861b75b8885acULL},{118,0x6a7b9c1d007c1680ULL}}}},
     {554,"A", {{{63,0x9321409272f09138ULL},{56,0xc3cbf5cb9621b39cULL},{65,0x52d5201755936d7fULL},{68,0x6f7c26b173c6a0d5ULL},{60,0x12c27943af1bd672ULL}}}},
     {555,"B", {{{68,0x45d32d559b3bc5bfULL},{61,0xf9d0cc6a08f9ec12ULL},{70,0x657b2bc68757e3e6ULL},{70,0xa874b07934bbd305ULL},{62,0xd9a3b4ca15810397ULL}}}},
     {565,"A", {{{64,0x2c8a68a32de613a9ULL},{54,0x67e2a017caca6c68ULL},{56,0xb94aeaaddfaae2d8ULL},{64,0xa4ef58b5729b228eULL},{60,0x12c27943af1bd672ULL}}}},
@@ -70,6 +71,17 @@ constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
         return true;
     };
     std::size_t cursor=0;
+    // The verified swim source contains one direction glyph before
+    // the two key spans. Use the already validated stick glyph instead.
+    if(glyphs=="LA") {
+        constexpr std::string_view direction="/o800:p/o400:";
+        const auto at=source.find(direction);
+        const auto key=source.find("/o200:");
+        if(at==std::string_view::npos || key==std::string_view::npos || at>=key ||
+           source.find(direction,at+1)!=std::string_view::npos ||
+           !append(source.substr(0,at)) || !append("/o800:j/o400:"))return {};
+        cursor=at+direction.size();
+    }
     for(char glyph:glyphs) {
         const auto open=source.find("/o200:",cursor);
         if(open==std::string_view::npos)return {};
@@ -81,7 +93,8 @@ constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
         if(trimmed==std::string_view::npos)return {};
         const auto core=key.substr(0,trimmed+1);
         const bool expected=(glyph=='A'&&(core=="A"||core=="Q")) ||
-            (glyph=='B'&&(core=="Space"||core=="Spazio")) || (glyph=='D'&&core=="F1");
+            (glyph=='B'&&(core=="Space"||core=="Spazio")) || (glyph=='D'&&core=="F1") ||
+            (glyph=='L'&&(core=="W"||core=="Z"||core=="Y"));
         if(!expected || !append(source.substr(cursor,open-cursor)) ||
            !append("/o800:") || !append(std::string_view(&glyph,1)) ||
            !append(key.substr(trimmed+1)))return {};

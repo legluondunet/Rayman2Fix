@@ -5,7 +5,7 @@ use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Glyph { Cross, Circle }
+pub enum Glyph { Cross, Circle, LeftSource, LeftTriggerXbox, LeftTriggerPs }
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -15,8 +15,8 @@ pub fn enabled() -> bool {
 // Same process-lifetime bridge contract as the loading-pad reader.
 // Only query when the diagnostic is enabled and a known glyph is bound.
 #[cfg(windows)]
-pub fn playstation_active()->bool {
-    if !enabled(){return false;}
+pub fn active_device()->u32 {
+    if !enabled(){return 0;}
     use std::ffi::c_void;
     #[link(name="kernel32")]
     unsafe extern "system" {
@@ -25,30 +25,45 @@ pub fn playstation_active()->bool {
     }
     type Read=unsafe extern "C" fn()->u32;
     static READER:OnceLock<Read>=OnceLock::new();
-    if let Some(read)=READER.get(){return unsafe{read()}==2;}
+    if let Some(read)=READER.get(){return unsafe{read()};}
     unsafe {
         let name=[102u16,105,120,46,100,108,108,0];
         let module=GetModuleHandleW(name.as_ptr());
-        if module.is_null(){return false;}
+        if module.is_null(){return 0;}
         let mut proc=GetProcAddress(module,b"Rayman2Fix_MurfyPromptDevice\0".as_ptr());
         if proc.is_null(){proc=GetProcAddress(module,b"_Rayman2Fix_MurfyPromptDevice\0".as_ptr());}
-        if proc.is_null(){return false;}
+        if proc.is_null(){return 0;}
         let read:Read=std::mem::transmute(proc);
         let _=READER.set(read);
-        read()==2
+        read()
     }
 }
 #[cfg(not(windows))]
-pub fn playstation_active()->bool {false}
+pub fn active_device()->u32 {0}
 
-pub fn trace_upload(glyph:Glyph,playstation:bool) {
+fn real_tutorial_mode()->bool {
+    static ENABLED:OnceLock<bool>=OnceLock::new();
+    *ENABLED.get_or_init(||std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE").ok().as_deref()==Some("7"))
+}
+fn selected_art(source:Glyph,device:u32,tutorial:bool)->Option<Glyph> {
+    match (source,device,tutorial) {
+        (Glyph::Cross|Glyph::Circle,2,_)=>Some(source),
+        (Glyph::LeftSource,1,true)=>Some(Glyph::LeftTriggerXbox),
+        (Glyph::LeftSource,2,true)=>Some(Glyph::LeftTriggerPs),
+        _=>None,
+    }
+}
+pub fn art_for_device(source:Glyph,device:u32)->Option<Glyph> {
+    selected_art(source,device,real_tutorial_mode())
+}
+pub fn trace_upload(glyph:Glyph,device:u32,art:Option<Glyph>) {
     use std::sync::atomic::{AtomicU32,Ordering};
     static COUNT:AtomicU32=AtomicU32::new(0);
     if COUNT.fetch_add(1,Ordering::Relaxed)>=96{return;}
     let Ok(cwd)=std::env::current_dir() else{return;};
     let Some(parent)=cwd.parent() else{return;};
     if let Ok(mut f)=std::fs::OpenOptions::new().append(true).open(parent.join("Rayman2Fix.log")) {
-        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-GLYPH-UPLOAD: glyph={glyph:?} playstation={playstation} diagnostic-only=1");
+        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-GLYPH-UPLOAD: glyph={glyph:?} device={device} selected={art:?} diagnostic-only=1");
     }
 }
 // Exact decoded alpha-plane identities from the owner's page-6 calibration
@@ -63,6 +78,7 @@ fn identify(w:usize,h:usize,format:u32,hash:u64)->Option<Glyph> {
     match (w,h,format,hash) {
         (32,32,12,CROSS_32)=>Some(Glyph::Cross),
         (32,32,12,CIRCLE_32)=>Some(Glyph::Circle),
+        (32,32,12,0x45bce4ddaae6f475)=>Some(Glyph::LeftSource),
         _=>None,
     }
 }
@@ -143,7 +159,27 @@ pub fn observe(w:usize,h:usize,format:u32,rgba:&[u8]) {
 
 // Original white circular badge with transparent symbol cutout,
 // antialiased by subpixel coverage. Symmetric under vertical flip.
+// Original two-letter mask; positive texture y is displayed at the top.
+fn trigger_covered(glyph:Glyph,x:f64,y:f64)->bool {
+    let qx=(x.abs()-0.72).max(0.0);
+    let qy=(y.abs()-0.43).max(0.0);
+    if qx*qx+qy*qy>0.15*0.15{return false;}
+    const L:[u8;7]=[16,16,16,16,16,16,31];
+    const T:[u8;7]=[31,4,4,4,4,4,4];
+    const TWO:[u8;7]=[31,1,1,31,16,16,31];
+    let col=((x+0.66)/0.12).floor() as i32;
+    let row=((0.42-y)/0.12).floor() as i32;
+    if !(0..7).contains(&row) || !(0..11).contains(&col) || col==5{return true;}
+    let (pattern,bit)=if col<5{(L,4-col)}else{
+        (if glyph==Glyph::LeftTriggerXbox{T}else{TWO},10-col)
+    };
+    (pattern[row as usize] & (1u8<<bit))==0
+}
 fn covered(glyph:Glyph,x:f64,y:f64)->bool {
+    if matches!(glyph,Glyph::LeftTriggerXbox|Glyph::LeftTriggerPs) {
+        return trigger_covered(glyph,x,y);
+    }
+    if glyph==Glyph::LeftSource{return false;}
     let r2=x*x+y*y;
     if r2>0.88*0.88 {return false;}
     let cut=match glyph {
@@ -152,6 +188,7 @@ fn covered(glyph:Glyph,x:f64,y:f64)->bool {
             (a-b).abs()<0.145 && a.max(b)<0.48
         }
         Glyph::Circle => r2>=0.29*0.29 && r2<=0.52*0.52,
+        _=>false,
     };
     !cut
 }
@@ -198,9 +235,28 @@ mod tests {
         assert_eq!(identify(32,64,12,CROSS_32),None);
         assert_eq!(identify(32,32,13,CIRCLE_32),None);
         assert_eq!(identify(32,32,12,0),None);
-        assert_eq!(identify(32,32,12,0x45bce4ddaae6f475),None); // L
+        assert_eq!(identify(32,32,12,0x45bce4ddaae6f475),Some(Glyph::LeftSource));
         assert_eq!(identify(32,32,12,0xfbf8b1652eaa5ba0),None); // stick
         assert_eq!(identify(32,32,12,0xeca7977ed205a42f),None); // obsolete archive hash
+    }
+    #[test] fn trigger_family_selection_and_art() {
+        for device in [0,1,2,3] {
+            assert_eq!(selected_art(Glyph::LeftSource,device,false),None);
+        }
+        assert_eq!(selected_art(Glyph::LeftSource,0,true),None);
+        assert_eq!(selected_art(Glyph::LeftSource,3,true),None);
+        assert_eq!(selected_art(Glyph::LeftSource,1,true),Some(Glyph::LeftTriggerXbox));
+        assert_eq!(selected_art(Glyph::LeftSource,2,true),Some(Glyph::LeftTriggerPs));
+        assert_eq!(selected_art(Glyph::Cross,1,true),None);
+        assert_eq!(selected_art(Glyph::Cross,2,true),Some(Glyph::Cross));
+        for size in [32,16,8,4,2,1] {
+            let a=render(Glyph::LeftTriggerXbox,size,size);
+            let b=render(Glyph::LeftTriggerPs,size,size);
+            assert_eq!(a.len(),size*size*4);assert_eq!(b.len(),a.len());
+            assert!(a.chunks_exact(4).all(|c|c[..3]==[255,255,255]));
+            assert!(b.chunks_exact(4).all(|c|c[..3]==[255,255,255]));
+            if size==32 {assert_ne!(a,b);assert_eq!(a[3],0);assert_eq!(b[3],0);}
+        }
     }
     #[test] fn masks_white_symmetric_and_distinct() {
         for size in [64,32,16,8,4,2,1] {
