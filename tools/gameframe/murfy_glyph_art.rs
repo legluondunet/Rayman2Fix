@@ -66,6 +66,78 @@ pub fn trace_upload(glyph:Glyph,device:u32,art:Option<Glyph>) {
         let _=writeln!(f,"RUNTIME-GLIDE: MURFY-GLYPH-UPLOAD: glyph={glyph:?} device={device} selected={art:?} diagnostic-only=1");
     }
 }
+
+// Producer tag is queried ONLY on the game/API thread. It must travel
+// with its triangle, never be polled on the asynchronous GL thread.
+#[cfg(windows)]
+pub fn native_glyph_draw()->bool {
+    if !real_tutorial_mode(){return false;}
+    use std::ffi::c_void;
+    #[link(name="kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name:*const u16)->*mut c_void;
+        fn GetProcAddress(module:*mut c_void,name:*const u8)->*mut c_void;
+    }
+    type Read=unsafe extern "C" fn()->u32;
+    static READER:OnceLock<Read>=OnceLock::new();
+    if let Some(read)=READER.get(){return unsafe{read()}==1;}
+    unsafe {
+        let name=[102u16,105,120,46,100,108,108,0];
+        let module=GetModuleHandleW(name.as_ptr());
+        if module.is_null(){return false;}
+        let mut proc=GetProcAddress(module,b"Rayman2Fix_MurfyGlyphDraw\0".as_ptr());
+        if proc.is_null(){proc=GetProcAddress(module,b"_Rayman2Fix_MurfyGlyphDraw\0".as_ptr());}
+        if proc.is_null(){return false;}
+        let read:Read=std::mem::transmute(proc);
+        let _=READER.set(read);
+        read()==1
+    }
+}
+#[cfg(not(windows))]
+pub fn native_glyph_draw()->bool {false}
+
+fn fnv_bytes(bytes:&[u8])->u64 {
+    bytes.iter().fold(0xcbf29ce484222325u64,|h,&v|(h^u64::from(v)).wrapping_mul(0x100000001b3))
+}
+// Small, bounded observation of actual glyph draws, including colored and
+// white textures. No alpha/colour threshold may establish a replacement.
+pub fn claim_draw(w:usize,h:usize,format:u32,raw:&[u8],constant:u32,rgb:[u8;3])->bool {
+    if !real_tutorial_mode() || w!=h || !matches!(w,16|32|64) ||
+       !matches!(format,2|8|9|10|11|12|13) {return false;}
+    // Deduplicate colour coarsely; log exact sample colour below. Ignore
+    // changing alpha in the key. Raw texture identity must still match.
+    let color=(u32::from(rgb[0]>>5)<<6)|(u32::from(rgb[1]>>5)<<3)|u32::from(rgb[2]>>5);
+    let constant=(constant&0x00e0e0e0)>>5;
+    static SEEN:OnceLock<Mutex<HashSet<(usize,u32,u64,u32,u32)>>>=OnceLock::new();
+    let Ok(mut seen)=SEEN.get_or_init(||Mutex::new(HashSet::new())).lock() else{return false;};
+    if seen.len()>=256{return false;}
+    seen.insert((w,format,fnv_bytes(raw),constant,color))
+}
+fn draw_mask(w:usize,h:usize,rgba:&[u8])->Option<(u64,u64,String)> {
+    if w!=h || !matches!(w,16|32|64) || rgba.len()!=w*h*4{return None;}
+    let cell=w/16;
+    let n=cell*cell*255;
+    let mut alpha=0xcbf29ce484222325u64;
+    let mut mask=String::with_capacity(256);
+    for p in rgba.chunks_exact(4){alpha=(alpha^u64::from(p[3])).wrapping_mul(0x100000001b3);}
+    for y in 0..16 {for x in 0..16 {
+        let mut sum=0usize;
+        for dy in 0..cell {for dx in 0..cell {
+            sum+=usize::from(rgba[((y*cell+dy)*w+x*cell+dx)*4+3]);
+        }}
+        mask.push(b"0123456789abcdef"[(sum*15+n/2)/n] as char);
+    }}
+    Some((fnv_bytes(rgba),alpha,mask))
+}
+pub fn trace_native_draw(w:usize,h:usize,format:u32,rgba:&[u8],constant:u32,rgb:[u8;3],xy:[f32;2],cc:[u32;5]) {
+    let Some((full,alpha,mask))=draw_mask(w,h,rgba) else{return;};
+    let Ok(cwd)=std::env::current_dir() else{return;};
+    let Some(parent)=cwd.parent() else{return;};
+    if let Ok(mut f)=std::fs::OpenOptions::new().append(true).open(parent.join("Rayman2Fix.log")) {
+        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-NATIVE-DRAW: size={w}x{h} format={format} rgba_hash={full:016x} alpha_hash={alpha:016x} constant={constant:08x} rgb={:02x}{:02x}{:02x} xy={:.1},{:.1} cc={cc:?} mask16={mask} read-only=1",rgb[0],rgb[1],rgb[2],xy[0],xy[1]);
+    }
+}
+
 // Exact decoded alpha-plane identities from the owner's page-6 calibration
 // log (build 42406cbf, lines 499 and 501). The vertically flipped 16x16
 // coverage previews show the circled B and A respectively. No source pixels
@@ -304,6 +376,21 @@ mod tests {
         assert!(colored_sample(32,32,10,&green).is_none());
         assert!(colored_sample(32,16,12,&green).is_none());
         assert!(colored_sample(32,32,12,&[0;4]).is_none());
+    }
+    #[test] fn native_draw_masks_are_color_independent_and_exact() {
+        let a=render(Glyph::Cross,32,32);
+        let mut b=a.clone();
+        for p in b.chunks_exact_mut(4){p[0]=48;p[1]=192;p[2]=80;}
+        let (full_a,alpha_a,mask_a)=draw_mask(32,32,&a).unwrap();
+        let (full_b,alpha_b,mask_b)=draw_mask(32,32,&b).unwrap();
+        assert_ne!(full_a,full_b);
+        assert_eq!(alpha_a,alpha_b);
+        assert_eq!(mask_a,mask_b);
+        assert_eq!(mask_a.len(),256);
+        assert!(draw_mask(32,16,&a).is_none());
+        assert!(draw_mask(8,8,&[0;256]).is_none());
+        assert!(draw_mask(32,32,&[0;4]).is_none());
+        assert_eq!(fnv_bytes(b""),0xcbf29ce484222325);
     }
     #[test] fn exact_identities_are_distinct() {
         assert_eq!(identify(32,32,12,CROSS_32),Some(Glyph::Cross));

@@ -403,6 +403,8 @@ Bottom2DStats g_native_bottom_2d[4];
 // driver vertices, without changing the existing thread-local
 // double-correction bypass. Native 2D callbacks are synchronous.
 thread_local unsigned g_current_native_route=3;
+// Diagnostic tag is captured on the calling thread, before Glide queues a triangle.
+thread_local bool g_murfy_native_glyph_draw=false;
 #if defined(RAYMAN2FIX_GRAPHICS_INFO_PROTO) && RAYMAN2FIX_GRAPHICS_INFO_PROTO
 // The original native glyph percent-call and the colored driver call are
 // synchronous on the same render thread. Do not infer target glyphs from
@@ -7489,6 +7491,25 @@ void __cdecl native_2d_percent_sprite(void* viewport,
     const auto producer=classify_native_2d_producer(
             _ReturnAddress());
     const unsigned route=static_cast<unsigned>(producer);
+    struct MurfyDrawScope {
+        bool previous;
+        explicit MurfyDrawScope(bool value) noexcept:previous(g_murfy_native_glyph_draw) {
+            g_murfy_native_glyph_draw=value;
+        }
+        ~MurfyDrawScope(){g_murfy_native_glyph_draw=previous;}
+    };
+    static const bool murfy_draw_probe=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 && value[0]==L'7';
+    }();
+    bool murfy_draw=false;
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if(murfy_draw_probe && producer==Native2DProducer::Glyph) {
+        const auto device=g_murfy_prompt_device.load(std::memory_order_acquire);
+        murfy_draw=device==1u || device==2u;
+    }
+#endif
+    const MurfyDrawScope murfy_scope(murfy_draw);
     g_native_2d_producers[route].fetch_add(
         1,std::memory_order_relaxed);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
@@ -10172,6 +10193,9 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadD
 }
 
 // Read-only bridge; runtime stays loaded for the entire game process.
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyGlyphDraw() noexcept {
+    return g_murfy_native_glyph_draw?1u:0u;
+}
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyPromptDevice() noexcept {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
     if(!game_window_is_foreground())return 0;
