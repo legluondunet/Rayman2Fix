@@ -21,8 +21,8 @@ class LoadingImageFixTests(unittest.TestCase):
         (base/"render/mod.rs").write_text(
             "        let same = g.lfb_size == (img.w, img.h);\n"
             "        g.lfb_size = (img.w, img.h);\n"
-            "img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, img.rgba.as_ptr().cast());\n"
-            "img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, img.rgba.as_ptr().cast());\n"
+            "                (gl.TexSubImage2D)(TEXTURE_2D, 0, 0, 0, img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, img.rgba.as_ptr().cast());\n"
+            "                (gl.TexImage2D)(TEXTURE_2D, 0, RGBA8 as i32, img.w as i32, img.h as i32, 0, RGBA, UNSIGNED_BYTE, img.rgba.as_ptr().cast());\n"
             "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };\n"
             "            let (x, y) = (img.x as f32, img.y as f32);\n"
             '            (gl.Uniform4f)(p.loc("uRect"), x, y, x + img.w as f32, y + img.h as f32);\n'
@@ -51,6 +51,8 @@ class LoadingImageFixTests(unittest.TestCase):
             self.assertIn("g.lfb_size = upload_size;",renderer)
             self.assertIn("let same = g.lfb_size == upload_size;",renderer)
             self.assertEqual(renderer.count("upload_size.0 as i32, upload_size.1 as i32"),2)
+            self.assertIn("(gl.TexSubImage2D)(TEXTURE_2D, 0, 0, 0, upload_size.0 as i32, upload_size.1 as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",renderer)
+            self.assertIn("(gl.TexImage2D)(TEXTURE_2D, 0, RGBA8 as i32, upload_size.0 as i32, upload_size.1 as i32, 0, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",renderer)
             self.assertEqual(renderer.count("upload.as_ptr().cast());"),2)
             self.assertIn("if img.four_three_loading",renderer)
             self.assertIn("Clear)(COLOR_BUFFER_BIT)",renderer)

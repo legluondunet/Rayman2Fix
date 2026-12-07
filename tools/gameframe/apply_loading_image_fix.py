@@ -323,8 +323,12 @@ def install(root: pathlib.Path) -> None:
                       "img.rgba.as_ptr().cast());",
                       "upload.as_ptr().cast());", 2)
     d = replace_exact(d,"g.lfb_size = (img.w, img.h);","g.lfb_size = upload_size;")
+    # TexSubImage2D and TexImage2D have different signatures: the latter
+    # has the required border argument between the dimensions and format.
     d = replace_exact(d,"img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",
-                      "upload_size.0 as i32, upload_size.1 as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",2)
+                      "upload_size.0 as i32, upload_size.1 as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());")
+    d = replace_exact(d,"img.w as i32, img.h as i32, 0, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",
+                      "upload_size.0 as i32, upload_size.1 as i32, 0, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());")
     d = replace_exact(d,
                       "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };",
                       "let filter = if img.four_three_loading || crate::config::get().lfb_linear { LINEAR } else { NEAREST };")
