@@ -25,6 +25,7 @@ std::pair<std::uint32_t,std::uint32_t> render_resolution_for_display(
 
 // 4:3 output is centered inside the physical canvas by GameFrame.
 std::string configured_aspect_ratio(const std::filesystem::path& rayman2fix_ini);
+std::string configured_loading_image_filter(const std::filesystem::path& rayman2fix_ini);
 bool configured_aspect_ratio_is_4_3(const std::filesystem::path& rayman2fix_ini);
 std::pair<std::uint32_t, std::uint32_t> configured_render_resolution(
     const std::filesystem::path& rayman2fix_ini);

@@ -208,17 +208,18 @@ jobs:
           $initial = (Get-Content $ini | Where-Object {
             $_.Trim() -and !$_.Trim().StartsWith(';')
           })
-          if ($initial.Count -ne 12 -or $initial[0] -ne '[Debug]' -or
+          if ($initial.Count -ne 13 -or $initial[0] -ne '[Debug]' -or
               $initial[1] -ne 'Log=1' -or $initial[2] -ne '[Graphics]' -or
               $initial[3] -ne 'FPSLimit=60' -or
               $initial[4] -ne 'VSync=1' -or
               $initial[5] -ne 'AspectRatio=Auto' -or
-              $initial[6] -ne '[Features]' -or
-              $initial[7] -ne 'SkipCinematics=1' -or
-              $initial[8] -ne 'RemoveDialogueBackgrounds=1' -or
-              $initial[9] -ne 'RemoveCinematicBars=1' -or
-              $initial[10] -ne 'MusicInPauseMenu=1' -or
-              $initial[11] -ne 'LoadingTransitionDuration=1500') {
+              $initial[6] -ne 'LoadingImageFilter=Bicubic' -or
+              $initial[7] -ne '[Features]' -or
+              $initial[8] -ne 'SkipCinematics=1' -or
+              $initial[9] -ne 'RemoveDialogueBackgrounds=1' -or
+              $initial[10] -ne 'RemoveCinematicBars=1' -or
+              $initial[11] -ne 'MusicInPauseMenu=1' -or
+              $initial[12] -ne 'LoadingTransitionDuration=1500') {
             throw "Bootstrap INI must retain graphics and feature defaults including VSync and 1500 ms loading"
           }
           # Win32 CRLF and UTF-8 BOM parsing plus both-log opt-out.
@@ -748,7 +749,7 @@ jobs:
           test -f build/Rayman2Fix_installer.log
           test ! -e build/Rayman2Fix.log
           grep -q 'SYS-INFO: END' build/Rayman2Fix_installer.log
-          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nVSync=1\nAspectRatio=Auto\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nLoadingTransitionDuration=1500')" || exit 1
+          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nVSync=1\nAspectRatio=Auto\nLoadingImageFilter=Bicubic\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nLoadingTransitionDuration=1500')" || exit 1
           printf 'old game log\n' > build/Rayman2Fix.log
           cp build/Rayman2Fix.log build/expected_runtime.log
           cp build/Rayman2Fix_installer.log build/expected_installer.log

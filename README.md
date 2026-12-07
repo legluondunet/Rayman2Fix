@@ -120,6 +120,7 @@ Log=1
 FPSLimit=60
 VSync=1
 AspectRatio=Auto
+LoadingImageFilter=Bicubic
 
 [Features]
 SkipCinematics=1
@@ -138,6 +139,7 @@ LoadingTransitionDuration=1500
 | RemoveDialogueBackgrounds | Hide native dialogue rectangles |
 | RemoveCinematicBars | Expand recognized cinematic viewports, not 4:3 sidebars |
 | MusicInPauseMenu | Keep native level music during ESC pause |
+| LoadingImageFilter | Original = previous bilinear behavior; Bicubic (default) or Lanczos3 = direct output-size interpolation of authenticated original loading art, with native progress/unknown pixels preserved via the previous linear sampling path. Unsupported frames fall back automatically. |
 | LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 1500 targets 1.5 seconds across native progress updates; actual loading time may differ. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
 | Log | 1 for diagnostics; 0 leaves existing logs untouched |
 

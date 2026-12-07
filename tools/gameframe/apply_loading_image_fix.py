@@ -313,14 +313,18 @@ def install(root: pathlib.Path) -> None:
                       "        four_three_loading: loading_art, pipeline: !l.bypass })")
     d = replace_exact(d,
                       "        let same = g.lfb_size == (img.w, img.h);",
-                      "        let (restored, source_report) = if img.four_three_loading && !g.frame.front {\n"
-                      "            crate::loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline)\n"
-                      "        } else { (None, String::new()) };\n"
+                      "        let (restored, source_report, upload_size) = if img.four_three_loading && !g.frame.front {\n"
+                      "            let output = if u64::from(g.frame.w)*3 == u64::from(g.frame.h)*4 { (g.frame.ow,g.frame.oh) } else { (0,0) };\n"
+                      "            crate::loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline, output.0, output.1)\n"
+                      "        } else { (None, String::new(), (img.w,img.h)) };\n"
                       "        let upload = restored.as_deref().unwrap_or(&img.rgba);\n"
-                      "        let same = g.lfb_size == (img.w, img.h);")
+                      "        let same = g.lfb_size == upload_size;")
     d = replace_exact(d,
                       "img.rgba.as_ptr().cast());",
                       "upload.as_ptr().cast());", 2)
+    d = replace_exact(d,"g.lfb_size = (img.w, img.h);","g.lfb_size = upload_size;")
+    d = replace_exact(d,"img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",
+                      "upload_size.0 as i32, upload_size.1 as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",2)
     d = replace_exact(d,
                       "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };",
                       "let filter = if img.four_three_loading || crate::config::get().lfb_linear { LINEAR } else { NEAREST };")

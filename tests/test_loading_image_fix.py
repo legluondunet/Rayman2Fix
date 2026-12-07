@@ -20,8 +20,9 @@ class LoadingImageFixTests(unittest.TestCase):
             "    Some(LfbImage { x: x0 as u32, y: y0 as u32, w: (x1 - x0) as u32, h: (y1 - y0) as u32, rgba: rgba_out, pipeline: !l.bypass })\n")
         (base/"render/mod.rs").write_text(
             "        let same = g.lfb_size == (img.w, img.h);\n"
-            "img.rgba.as_ptr().cast());\n"
-            "img.rgba.as_ptr().cast());\n"
+            "        g.lfb_size = (img.w, img.h);\n"
+            "img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, img.rgba.as_ptr().cast());\n"
+            "img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, img.rgba.as_ptr().cast());\n"
             "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };\n"
             "            let (x, y) = (img.x as f32, img.y as f32);\n"
             '            (gl.Uniform4f)(p.loc("uRect"), x, y, x + img.w as f32, y + img.h as f32);\n'
@@ -46,7 +47,10 @@ class LoadingImageFixTests(unittest.TestCase):
             self.assertIn("!l.bypass",lfb)
             renderer=(base/"render/mod.rs").read_text()
             self.assertIn("loading_image_fix::rect",renderer)
-            self.assertIn("loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline)",renderer)
+            self.assertIn("loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline, output.0, output.1)",renderer)
+            self.assertIn("g.lfb_size = upload_size;",renderer)
+            self.assertIn("let same = g.lfb_size == upload_size;",renderer)
+            self.assertEqual(renderer.count("upload_size.0 as i32, upload_size.1 as i32"),2)
             self.assertEqual(renderer.count("upload.as_ptr().cast());"),2)
             self.assertIn("if img.four_three_loading",renderer)
             self.assertIn("Clear)(COLOR_BUFFER_BIT)",renderer)

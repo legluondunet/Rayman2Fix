@@ -391,6 +391,8 @@ void Startup::initialize(bool provision_files) {
                "VSync=1\n"
                "; Auto = monitor aspect ratio; 4:3 = centered classic picture\n"
                "AspectRatio=Auto\n"
+               "; Loading illustrations: Original, Bicubic or Lanczos3\n"
+               "LoadingImageFilter=Bicubic\n"
                "\n"
                "[Features]\n"
                "; 1 = Space/Enter/Esc skip for jail_20 and guarded F248 for learn_10\n"
@@ -529,6 +531,7 @@ void Startup::initialize(bool provision_files) {
         (fps.empty() ? "60 (default)" : fps));
     const bool have_ini=fs::exists(ini_path_);
     log(std::string("CONFIG: Graphics.VSync=")+(!have_ini || configured_vsync(ini_path_)?"1":"0"));
+    log("CONFIG: Graphics.LoadingImageFilter="+(have_ini ? configured_loading_image_filter(ini_path_) : std::string("Bicubic")));
     log(std::string("CONFIG: Graphics.AspectRatio=") +
         (have_ini ? configured_aspect_ratio(ini_path_) : "Auto"));
     log(std::string("CONFIG: Features.SkipCinematics=") +

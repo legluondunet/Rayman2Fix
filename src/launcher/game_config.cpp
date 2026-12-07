@@ -211,6 +211,13 @@ std::string configured_aspect_ratio(const fs::path& ini) {
     if(value=="4:3")return "4:3";
     throw std::runtime_error("invalid [Graphics] AspectRatio; use Auto or 4:3");
 }
+std::string configured_loading_image_filter(const fs::path& ini) {
+    const auto value=upper(trim(read_graphics_setting(ini,"LoadingImageFilter","Bicubic")));
+    if(value=="ORIGINAL")return "Original";
+    if(value=="BICUBIC")return "Bicubic";
+    if(value=="LANCZOS3")return "Lanczos3";
+    throw std::runtime_error("invalid [Graphics] LoadingImageFilter; use Original, Bicubic or Lanczos3");
+}
 bool configured_aspect_ratio_is_4_3(const fs::path& ini) {
     return configured_aspect_ratio(ini)=="4:3";
 }
@@ -283,7 +290,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
     std::string current;
     bool graphics=false,features=false,aspect=false,force=false,skip=false,vsync=false;
     bool dialogue=false,cinematic=false,legacy=false,music=false,old_early_theme=false,old_skip_learn10=false;
-    bool obsolete_resolution=false,obsolete_skip_comments=false,loading_duration=false;
+    bool obsolete_resolution=false,obsolete_skip_comments=false,loading_duration=false,loading_filter=false;
     for(const auto& text:raw) {
         std::string next;
         if(section(text,next)) {
@@ -307,6 +314,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         if(current=="GRAPHICS" && key=="RESOLUTION")obsolete_resolution=true;
         if(current=="GRAPHICS" && key=="ASPECTRATIO")aspect=true;
         if(current=="GRAPHICS" && key=="VSYNC")vsync=true;
+        if(current=="GRAPHICS" && key=="LOADINGIMAGEFILTER")loading_filter=true;
         if(current=="FEATURES" && key=="SKIPCINEMATICS")skip=true;
         if(current=="FEATURES" && key=="SKIPLEARN10")old_skip_learn10=true;
         if(current=="FEATURES" && key=="REMOVEDIALOGUEBACKGROUNDS")dialogue=true;
@@ -330,18 +338,24 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
     const std::string migrated_aspect=(!aspect && force &&
         read_ini_flag(ini,"Graphics","Force4x3")) ? "4:3" : "Auto";
     if(loading_duration)(void)configured_loading_transition_duration(ini);
-    if(aspect && vsync && !force && skip && dialogue && cinematic && music && loading_duration &&
+    if(loading_filter)(void)configured_loading_image_filter(ini);
+    if(aspect && vsync && loading_filter && !force && skip && dialogue && cinematic && music && loading_duration &&
        !old_early_theme && !old_skip_learn10 && !legacy &&
        !obsolete_resolution && !obsolete_skip_comments)return;
     std::vector<std::string> output;
     std::string active;
     bool added_aspect=false,added_skip=false,added_dialogue=false,added_cinematic=false,added_music=false;
-    bool added_loading_duration=false,added_vsync=false;
+    bool added_loading_duration=false,added_vsync=false,added_loading_filter=false;
     const auto inject=[&]() {
         if(active=="GRAPHICS" && !vsync && !added_vsync) {
             output.emplace_back("; 1 = synchronize presentation to monitor refresh; 0 = off");
             output.emplace_back("VSync=1");
             added_vsync=true;
+        }
+        if(active=="GRAPHICS" && !loading_filter && !added_loading_filter) {
+            output.emplace_back("; Loading illustrations: Original, Bicubic or Lanczos3");
+            output.emplace_back("LoadingImageFilter=Bicubic");
+            added_loading_filter=true;
         }
         if(active=="GRAPHICS" && !aspect && !force && !added_aspect) {
             output.emplace_back("; Auto = monitor aspect ratio; 4:3 = centered classic picture");
@@ -436,6 +450,8 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         output.emplace_back("VSync=1");
         output.emplace_back("; Auto = monitor aspect ratio; 4:3 = centered classic picture");
         output.emplace_back("AspectRatio=Auto");
+        output.emplace_back("; Loading illustrations: Original, Bicubic or Lanczos3");
+        output.emplace_back("LoadingImageFilter=Bicubic");
     }
     if(!features) {
         if(!output.empty() && !output.back().empty())
