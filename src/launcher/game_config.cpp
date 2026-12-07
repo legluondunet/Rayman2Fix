@@ -212,7 +212,7 @@ std::string configured_aspect_ratio(const fs::path& ini) {
     throw std::runtime_error("invalid [Graphics] AspectRatio; use Auto or 4:3");
 }
 std::string configured_loading_image_filter(const fs::path& ini) {
-    const auto value=upper(trim(read_graphics_setting(ini,"LoadingImageFilter","Bicubic")));
+    const auto value=upper(trim(read_graphics_setting(ini,"LoadingImageFilter","Lanczos3")));
     if(value=="ORIGINAL")return "Original";
     if(value=="BICUBIC")return "Bicubic";
     if(value=="LANCZOS3")return "Lanczos3";
@@ -354,7 +354,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         }
         if(active=="GRAPHICS" && !loading_filter && !added_loading_filter) {
             output.emplace_back("; Loading illustrations: Original, Bicubic or Lanczos3");
-            output.emplace_back("LoadingImageFilter=Bicubic");
+            output.emplace_back("LoadingImageFilter=Lanczos3");
             added_loading_filter=true;
         }
         if(active=="GRAPHICS" && !aspect && !force && !added_aspect) {
@@ -451,7 +451,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         output.emplace_back("; Auto = monitor aspect ratio; 4:3 = centered classic picture");
         output.emplace_back("AspectRatio=Auto");
         output.emplace_back("; Loading illustrations: Original, Bicubic or Lanczos3");
-        output.emplace_back("LoadingImageFilter=Bicubic");
+        output.emplace_back("LoadingImageFilter=Lanczos3");
     }
     if(!features) {
         if(!output.empty() && !output.back().empty())

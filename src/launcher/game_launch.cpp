@@ -396,7 +396,7 @@ int launch_verified_game(Startup& startup, bool verify) {
     display.vsync = unchecked_without_ini || configured_vsync(startup.ini_path());
     display.loading_transition_duration = unchecked_without_ini ? kDefaultLoadingTransitionDuration :
         configured_loading_transition_duration(startup.ini_path());
-    display.loading_image_filter = unchecked_without_ini ? "Bicubic" : configured_loading_image_filter(startup.ini_path());
+    display.loading_image_filter = unchecked_without_ini ? "Lanczos3" : configured_loading_image_filter(startup.ini_path());
     display.skip_executable_precheck = !verify;
     display.log_enabled = startup.logging_enabled();
     if (verify) ensure_rayman2_dpi_manifest(root);

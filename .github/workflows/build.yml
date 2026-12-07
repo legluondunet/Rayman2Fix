@@ -213,7 +213,7 @@ jobs:
               $initial[3] -ne 'FPSLimit=60' -or
               $initial[4] -ne 'VSync=1' -or
               $initial[5] -ne 'AspectRatio=Auto' -or
-              $initial[6] -ne 'LoadingImageFilter=Bicubic' -or
+              $initial[6] -ne 'LoadingImageFilter=Lanczos3' -or
               $initial[7] -ne '[Features]' -or
               $initial[8] -ne 'SkipCinematics=1' -or
               $initial[9] -ne 'RemoveDialogueBackgrounds=1' -or
@@ -749,7 +749,7 @@ jobs:
           test -f build/Rayman2Fix_installer.log
           test ! -e build/Rayman2Fix.log
           grep -q 'SYS-INFO: END' build/Rayman2Fix_installer.log
-          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nVSync=1\nAspectRatio=Auto\nLoadingImageFilter=Bicubic\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nLoadingTransitionDuration=1500')" || exit 1
+          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nVSync=1\nAspectRatio=Auto\nLoadingImageFilter=Lanczos3\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nLoadingTransitionDuration=1500')" || exit 1
           printf 'old game log\n' > build/Rayman2Fix.log
           cp build/Rayman2Fix.log build/expected_runtime.log
           cp build/Rayman2Fix_installer.log build/expected_installer.log
