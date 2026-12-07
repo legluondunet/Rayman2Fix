@@ -216,6 +216,11 @@ struct Scaled { index:usize,flip:bool,mode:Scale,rgb:Vec<u8> }
 thread_local! {
     static SCALED: std::cell::RefCell<Option<Scaled>> = const { std::cell::RefCell::new(None) };
 }
+// Only opaque authenticated pixels may be replaced by filtered artwork.
+// Preserve all other RGBA values through the old linear composition.
+fn background_pixel(p:&[u8],q:&[u8],quant:Quant)->bool {
+    p[3]==255 && safe_recover(p,q,quant)
+}
 fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant)->(Option<Vec<u8>>,usize,usize) {
     if frame.len()/4 != src.len()/3 || frame.len()%4!=0 || src.len()%3!=0 {
         return (None,0,0);
@@ -223,7 +228,7 @@ fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant)->(Option<Vec<u8>>,usize,usi
     let mut out=frame.to_vec();
     let (mut matched,mut changed)=(0,0);
     for ((p,q),dst) in frame.chunks_exact(4).zip(src.chunks_exact(3)).zip(out.chunks_exact_mut(4)) {
-        if p[3]!=255 || !safe_recover(p,q,quant) {continue;}
+        if !background_pixel(p,q,quant) {continue;}
         matched+=1;
         if p[..3]!=q[..3] { dst[..3].copy_from_slice(q); changed+=1; }
     }
@@ -419,30 +424,40 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
     let route=if out.is_some() {"rgb24"} else {"native"};
     let report=format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}");
     let filter=image_filter();
-    if filter!=ImageFilter::Original && mode==Scale::RetailBilinearFloor {
-        if let (Some(native),Some((dw,dh)))=(out.as_ref(),output_size(ow,oh)) {
-            // Refuse transparent frames. They may use other native semantics.
-            if rgba.chunks_exact(4).all(|p|p[3]==255) {
-                let mask=SCALED.with(|cell| {
-                    let cache=cell.borrow();
-                    cache.as_ref().map(|c|rgba.chunks_exact(4).zip(c.rgb.chunks_exact(3))
-                        .map(|(p,q)|safe_recover(p,q,quant)).collect::<Vec<_>>())
+    let fallback=if filter==ImageFilter::Original {"disabled"}
+    else if mode!=Scale::RetailBilinearFloor {"unverified-scaler"}
+    else if out.is_none() {"recovery-guard"}
+    else if output_size(ow,oh).is_none() {"unsupported-output"}
+    else {
+        let native=out.as_ref().unwrap();
+        let (dw,dh)=output_size(ow,oh).unwrap();
+        // Alpha is part of the native overlay, not a global eligibility
+        // condition. The existing recovery already excludes nonopaque pixels.
+        let mask=SCALED.with(|cell| {
+            let cache=cell.borrow();
+            cache.as_ref().filter(|c|c.index==i && c.flip==flip && c.mode==mode)
+                .map(|c|rgba.chunks_exact(4).zip(c.rgb.chunks_exact(3))
+                    .map(|(p,q)|background_pixel(p,q,quant)).collect::<Vec<_>>())
+        });
+        if let Some(mask)=mask {
+            // Keep the existing whole-frame recovery threshold and verify
+            // that the compositing mask agrees with that exact count.
+            if mask.len()==FW*FH && mask.iter().filter(|&&v|v).count()==matched {
+                let mut filtered=FILTERED.with(|cell| {
+                    let mut cache=cell.borrow_mut();
+                    if !cache.as_ref().is_some_and(|c|c.index==i && c.flip==flip && c.w==dw && c.h==dh && c.filter==filter) {
+                        *cache=Some(Filtered{index:i,flip,w:dw,h:dh,filter,rgba:resample(&art[i].rgb,flip,dw,dh,filter)});
+                    }
+                    cache.as_ref().unwrap().rgba.clone()
                 });
-                if let Some(mask)=mask {
-                    let mut filtered=FILTERED.with(|cell| {
-                        let mut cache=cell.borrow_mut();
-                        if !cache.as_ref().is_some_and(|c|c.index==i && c.flip==flip && c.w==dw && c.h==dh && c.filter==filter) {
-                            *cache=Some(Filtered{index:i,flip,w:dw,h:dh,filter,rgba:resample(&art[i].rgb,flip,dw,dh,filter)});
-                        }
-                        cache.as_ref().unwrap().rgba.clone()
-                    });
-                    let count=retain_native_overlay(&mut filtered,native,&mask,FW,FH,dw,dh);
-                    return (Some(filtered),format!("{report} filter={filter:?} target={dw}x{dh} native_overlay_pixels={count}"),(dw as u32,dh as u32));
-                }
+                let count=retain_native_overlay(&mut filtered,native,&mask,FW,FH,dw,dh);
+                let nonopaque=rgba.chunks_exact(4).filter(|p|p[3]!=255).count();
+                return (Some(filtered),format!("{report} filter={filter:?} target={dw}x{dh} native_overlay_pixels={count} native_nonopaque={nonopaque}"),(dw as u32,dh as u32));
             }
         }
-    }
-    (out,format!("{report} filter=Original requested={filter:?}"),(w,h))
+        "mask-guard"
+    };
+    (out,format!("{report} filter=Original requested={filter:?} filter_reason={fallback} output={ow}x{oh}"),(w,h))
 }
 // Diagnostic-only calibration. Eight small, disjoint, high-information
 // patches preserve every subpixel phase of the 5:8 scale. Only the probe
@@ -593,6 +608,21 @@ mod tests {
                 assert!(ts.iter().all(|t|t.0<640));
             }
         }
+    }
+    #[test] fn transparent_and_partial_alpha_pixels_keep_native_rgba() {
+        let q=[64u8,128,192];
+        assert!(background_pixel(&[64,128,192,255],&q,Quant::Shift));
+        assert!(!background_pixel(&[64,128,192,0],&q,Quant::Shift));
+        assert!(!background_pixel(&[64,128,192,127],&q,Quant::Shift));
+        assert!(!background_pixel(&[255,128,192,255],&q,Quant::Shift));
+        let src=[64,128,192,0,64,128,192,255,64,128,192,127,64,128,192,255];
+        let mask=src.chunks_exact(4).map(|p|background_pixel(p,&q,Quant::Shift)).collect::<Vec<_>>();
+        let mut out=[99u8,99,99,255].repeat(16);
+        assert_eq!(retain_native_overlay(&mut out,&src,&mask,2,2,4,4),12);
+        assert_eq!(&out[..4],&[64,128,192,0]);
+        assert_eq!(&out[4..8],&[64,128,192,64]);
+        assert_eq!(&out[48..52],&[64,128,192,127]);
+        assert_eq!(&out[60..64],&[99,99,99,255]);
     }
     #[test] fn overlay_uses_original_linear_footprint() {
         let mut out=[99u8,99,99,255].repeat(16);
