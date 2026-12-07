@@ -57,6 +57,7 @@ jobs:
           python tools/gameframe/apply_fps_limit.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame FPS patch failed' }
           python tools/gameframe/apply_render_probe.py third_party/game-frame
+          python tools/gameframe/apply_texture_sampling_probe.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame color-path diagnostic patch failed' }
           python tools/gameframe/apply_loading_image_fix.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame loading image correction failed' }
