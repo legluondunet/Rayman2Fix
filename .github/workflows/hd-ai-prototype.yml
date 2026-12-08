@@ -1,0 +1,57 @@
+name: HD AI prototype - portable engine
+on:
+  push:
+    branches: [research/offline-hd-ai]
+    paths: ['.github/workflows/hd-ai-prototype.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch fixed upstream release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip'
+          $name = 'realesrgan-ncnn-vulkan-20220424-windows.zip'
+          $headers = @{ 'User-Agent' = 'Rayman2Fix-HD-prototype' }
+          $release = Invoke-RestMethod -Headers $headers -Uri 'https://api.github.com/repos/xinntao/Real-ESRGAN/releases/tags/v0.2.5.0'
+          $asset = @($release.assets | Where-Object { $_.name -eq $name })
+          if ($asset.Count -ne 1 -or $asset[0].browser_download_url -ne $url) { throw 'Unexpected upstream release metadata' }
+          Invoke-WebRequest -Uri $url -OutFile upstream.zip
+          if ((Get-Item upstream.zip).Length -ne $asset[0].size) { throw 'Upstream archive size mismatch' }
+          $hash = (Get-FileHash upstream.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($asset[0].digest) {
+            if ($asset[0].digest -ne "sha256:$hash") { throw 'Upstream digest mismatch' }
+            $verification = 'GitHub release asset digest verified'
+          } else {
+            $verification = 'No upstream digest supplied; observed hash only, not independently authenticated'
+          }
+          Expand-Archive -Path upstream.zip -DestinationPath unpack
+          $exe = @(Get-ChildItem unpack -Recurse -File -Filter 'realesrgan-ncnn-vulkan.exe')
+          if ($exe.Count -ne 1) { throw 'Unexpected engine layout' }
+          $root = $exe[0].Directory.FullName
+          New-Item -ItemType Directory -Path package/engine -Force | Out-Null
+          Copy-Item -Path (Join-Path $root '*') -Destination package/engine -Recurse
+          foreach ($model in @('realesrgan-x4plus-anime','realesrgan-x4plus')) {
+            foreach ($extension in @('param','bin')) {
+              $path = "package/engine/models/$model.$extension"
+              if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item $path).Length -eq 0) { throw "Missing model file: $path" }
+            }
+          }
+          @("Source: $url", "SHA256: $hash", "Verification: $verification", 'Experimental upstream archive only; no game artwork included.', 'Vulkan support and inference quality require validation on a real machine.') | Set-Content package/UPSTREAM.txt -Encoding utf8
+          Get-ChildItem package/engine -Recurse -File | ForEach-Object {
+            $relative = $_.FullName.Substring((Resolve-Path package).Path.Length + 1)
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
+          } | Set-Content package/SHA256SUMS.txt -Encoding utf8
+      - name: Upload single experimental package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rayman2Fix-HD-AI-engine-Windows
+          path: package/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
