@@ -358,13 +358,13 @@ fn retain_native_overlay(out:&mut [u8],native:&[u8],mask:&[bool],sw:usize,sh:usi
     count
 }
 
-pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>>,String,(u32,u32)) {
+pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>>,String,(u32,u32),Option<bool>) {
     if (w,h)!=(FW as u32,FH as u32) || rgba.len()!=FW*FH*4 {
-        return (None,"status=invalid-frame".into(),(w,h));
+        return (None,"status=invalid-frame".into(),(w,h),None);
     }
     static ARCHIVE: OnceLock<Option<Vec<Art>>> = OnceLock::new();
     let Some(art)=ARCHIVE.get_or_init(read_archive).as_ref() else {
-        return (None,"status=archive-unavailable-or-unsupported".into(),(w,h));
+        return (None,"status=archive-unavailable-or-unsupported".into(),(w,h),None);
     };
     let frame=samples(rgba,FW,FH,4,false);
     let mut coarse=Vec::with_capacity(art.len()*2);
@@ -394,7 +394,7 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
     let coarse_status=if first.0<=1200 && runner.saturating_sub(first.0)>=400 {"candidate"} else {"ambiguous"};
     let base=format!("status={} name={} orientation={} score_x100={} runner_x100={} archive_images={}",coarse_status,art[first.1].name,if first.2{"flipped"}else{"normal"},first.0,runner,art.len());
     let Some(&(rate,i,flip,mode,seen,quant))=dense.first() else {
-        return (None,format!("{base} restore=native reason=no-dense-candidate"),(w,h));
+        return (None,format!("{base} restore=native reason=no-dense-candidate"),(w,h),None);
     };
     let second=dense.get(1).map(|r|r.0).unwrap_or(0);
     let detail=format!("{base} dense_name={} dense_flip={} scaler={:?} quant={:?} exact_permille={} runner_permille={} informative_samples={}",art[i].name,flip,mode,quant,rate,second,seen);
@@ -410,7 +410,7 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
                 pairs.push(format!("{x},{y}:{:02x}{:02x}{:02x}/{:02x}{:02x}{:02x}",p[0],p[1],p[2],q[0],q[1],q[2]));
             }
         }}
-        return (None,format!("{detail} restore=native reason=guard samples={}",pairs.join(";")),(w,h));
+        return (None,format!("{detail} restore=native reason=guard samples={}",pairs.join(";")),(w,h),None);
     }
     let (out,matched,changed)=SCALED.with(|cell| {
         let mut cache=cell.borrow_mut();
@@ -421,6 +421,7 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
         }
         recover_pixels(rgba,&cache.as_ref().unwrap().rgb,quant)
     });
+    let startup_logo=out.as_ref().map(|_|art[i].name.eq_ignore_ascii_case("UbiSoft.gf"));
     let route=if out.is_some() {"rgb24"} else {"native"};
     let report=format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}");
     let filter=image_filter();
@@ -452,12 +453,12 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
                 });
                 let count=retain_native_overlay(&mut filtered,native,&mask,FW,FH,dw,dh);
                 let nonopaque=rgba.chunks_exact(4).filter(|p|p[3]!=255).count();
-                return (Some(filtered),format!("{report} filter={filter:?} target={dw}x{dh} native_overlay_pixels={count} native_nonopaque={nonopaque}"),(dw as u32,dh as u32));
+                return (Some(filtered),format!("{report} filter={filter:?} target={dw}x{dh} native_overlay_pixels={count} native_nonopaque={nonopaque}"),(dw as u32,dh as u32),startup_logo);
             }
         }
         "mask-guard"
     };
-    (out,format!("{report} filter=Original requested={filter:?} filter_reason={fallback} output={ow}x{oh}"),(w,h))
+    (out,format!("{report} filter=Original requested={filter:?} filter_reason={fallback} output={ow}x{oh}"),(w,h),startup_logo)
 }
 // Diagnostic-only calibration. Eight small, disjoint, high-information
 // patches preserve every subpixel phase of the 5:8 scale. Only the probe
