@@ -22,7 +22,7 @@
 - The legacy passive resolution diagnostic runs only in explicit research builds. Normal Video functionality is independent of logging.
 
 ### Fixed
-- Loading artwork: linear filtering and guarded RGB24 restoration from the installed original archive, preserving native fallback and centered 4:3 composition. Five distinct images observed across the validated Wine sessions; the maintainer confirmed the visual improvement and progress bar.
+- Loading artwork: guarded RGB24 restoration from the installed original archive and direct output-size Lanczos3 filtering (default), with Original and Bicubic alternatives. Native progress overlays and unsupported-frame fallback are preserved. The first recognized Ubisoft startup image is held for the configured duration (1500 ms by default). Owner visually validated loading artwork, progress bars and startup hold on 8 December 2026 (workflow 2211); keyboard/gamepad interruption was not separately confirmed in that session. PR #74 merged; standard build 2212 passed CI.
 - Repeated Jail_20 intro skips after restarting from the Pause menu, with a guarded single-bit reset and native level transition; preserve Learn_10 F248 restoration and the original no-movies flag.
 - Move verbose intro research diagnostics behind the existing research-build switch without making normal director identification depend on logging.
 - Late website caption replacement, obsolete Pause Video widgets and residual brightness gauge in the tested menu paths.
