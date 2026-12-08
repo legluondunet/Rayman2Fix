@@ -374,6 +374,11 @@ constexpr BYTE kCinematicViewportCalcExpected[6]={
 };
 
 thread_local unsigned g_native_2d_call_depth=0;
+thread_local unsigned g_texture_sprite_depth=0;
+struct TextureSpriteScope {
+    TextureSpriteScope() noexcept { ++g_texture_sprite_depth; }
+    ~TextureSpriteScope() { --g_texture_sprite_depth; }
+};
 std::atomic<unsigned> g_native_2d_calls{0};
 std::atomic<unsigned> g_native_2d_passthrough_plain{0};
 std::atomic<unsigned> g_native_2d_passthrough_uv{0};
@@ -9498,6 +9503,7 @@ void __cdecl hud_plain_sprite(r2fix::HudVertex* quad, float z, void* globals) {
     const auto original = reinterpret_cast<PlainSpriteFn>(
         g_plain_sprite_original.load(std::memory_order_acquire));
     if (!original) return;
+    const TextureSpriteScope texture_scope{};
     report_first(g_plain_seen, "RUNTIME-HUD: plain sprite callback reached");
     if (g_native_2d_call_depth!=0) {
         probe_native_2d_driver(quad,"plain");
@@ -9524,6 +9530,7 @@ void __cdecl hud_uv_sprite(r2fix::HudVertex* quad, float* uv,
     const auto original = reinterpret_cast<UvSpriteFn>(
         g_uv_sprite_original.load(std::memory_order_acquire));
     if (!original) return;
+    const TextureSpriteScope texture_scope{};
     report_first(g_uv_seen, "RUNTIME-HUD: UV sprite callback reached");
     if (g_native_2d_call_depth!=0) {
         probe_native_2d_driver(quad,"uv");
@@ -9607,6 +9614,7 @@ void __cdecl hud_color_sprite(r2fix::HudVertex* quad, void* colors,
     const auto original = reinterpret_cast<ColorSpriteFn>(
         g_color_sprite_original.load(std::memory_order_acquire));
     if (!original) return;
+    const TextureSpriteScope texture_scope{};
     report_first(g_color_seen, "RUNTIME-HUD: colored sprite callback reached");
 #if defined(RAYMAN2FIX_GRAPHICS_INFO_PROTO) && RAYMAN2FIX_GRAPHICS_INFO_PROTO
     // The owner's screenshot/log proved native focus tint came from
@@ -10133,6 +10141,23 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadD
     const auto pad=from_id(id);
     // SDL_GAMEPAD_BUTTON_SOUTH=0 (PlayStation Cross / Xbox A).
     return pad && connected(pad) && button(pad,0) ? 1u : 0u;
+#else
+    return 0;
+#endif
+}
+
+// Producer-thread exclusion gates. Camera role is only a hint, not proof
+// of material ownership. Never access the native context from the GL thread.
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_TextureWorldCandidate() noexcept {
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if(g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||
+       g_game_camera_thread_id.load(std::memory_order_acquire)!=GetCurrentThreadId())
+        return 0;
+    return g_sdl_input_context==r2fix::PadContext::gameplay &&
+        g_sdl_input_scene!=0 &&
+        DWORD(GetTickCount()-g_sdl_input_tick)<=100u &&
+        g_last_adjusted_camera_role==r2fix::RenderCameraRole::World &&
+        g_native_2d_call_depth==0 && g_texture_sprite_depth==0 ? 1u : 0u;
 #else
     return 0;
 #endif
