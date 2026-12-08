@@ -216,6 +216,11 @@ struct Scaled { index:usize,flip:bool,mode:Scale,rgb:Vec<u8> }
 thread_local! {
     static SCALED: std::cell::RefCell<Option<Scaled>> = const { std::cell::RefCell::new(None) };
 }
+// Only opaque authenticated pixels may be replaced by filtered artwork.
+// Preserve all other RGBA values through the old linear composition.
+fn background_pixel(p:&[u8],q:&[u8],quant:Quant)->bool {
+    p[3]==255 && safe_recover(p,q,quant)
+}
 fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant)->(Option<Vec<u8>>,usize,usize) {
     if frame.len()/4 != src.len()/3 || frame.len()%4!=0 || src.len()%3!=0 {
         return (None,0,0);
@@ -223,7 +228,7 @@ fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant)->(Option<Vec<u8>>,usize,usi
     let mut out=frame.to_vec();
     let (mut matched,mut changed)=(0,0);
     for ((p,q),dst) in frame.chunks_exact(4).zip(src.chunks_exact(3)).zip(out.chunks_exact_mut(4)) {
-        if p[3]!=255 || !safe_recover(p,q,quant) {continue;}
+        if !background_pixel(p,q,quant) {continue;}
         matched+=1;
         if p[..3]!=q[..3] { dst[..3].copy_from_slice(q); changed+=1; }
     }
@@ -232,13 +237,134 @@ fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant)->(Option<Vec<u8>>,usize,usi
     if matched*100 < (frame.len()/4)*85 || changed==0 {return (None,matched,0);}
     (Some(out),matched,changed)
 }
-pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
+// Optional output-resolution resampling of the authenticated original art.
+// One cached background; the native frame remains authoritative for every
+// unmatched pixel and its complete bilinear sampling footprint.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum ImageFilter { Original, Bicubic, Lanczos3 }
+fn parse_filter(value:&str)->ImageFilter {
+    match value {
+        "Bicubic"=>ImageFilter::Bicubic,
+        "Lanczos3"=>ImageFilter::Lanczos3,
+        _=>ImageFilter::Original,
+    }
+}
+fn image_filter()->ImageFilter {
+    static FILTER:OnceLock<ImageFilter>=OnceLock::new();
+    *FILTER.get_or_init(||parse_filter(&std::env::var("RAYMAN2FIX_LOADING_IMAGE_FILTER").unwrap_or_default()))
+}
+// Restrict the experimental path to normal 4:3 (or wider) output and
+// upward scaling. Bound memory and CPU cost; unsupported modes fall back.
+fn output_size(ow:u32,oh:u32)->Option<(usize,usize)> {
+    let (w,h)=(usize::try_from(ow).ok()?,usize::try_from(oh).ok()?);
+    if w>8192 || h>4096 || h<FH || w.checked_mul(3)?<h.checked_mul(4)? {return None;}
+    let dw=h*4/3;
+    if dw<FW || dw>4096 || dw.checked_mul(h)?>8_388_608{return None;}
+    Some((dw,h))
+}
+fn kernel(filter:ImageFilter,x:f32)->f32 {
+    let x=x.abs();
+    match filter {
+        ImageFilter::Bicubic=> {
+            if x<1.0 {1.5*x*x*x-2.5*x*x+1.0}
+            else if x<2.0 {-0.5*x*x*x+2.5*x*x-4.0*x+2.0}
+            else {0.0}
+        }
+        ImageFilter::Lanczos3=> {
+            if x<1e-6 {1.0} else if x<3.0 {
+                let p=std::f32::consts::PI*x;
+                p.sin()*(p/3.0).sin()/(p*p/3.0)
+            } else {0.0}
+        }
+        _=>0.0,
+    }
+}
+fn taps(src:usize,dst:usize,filter:ImageFilter)->Vec<[(usize,f32);6]> {
+    (0..dst).map(|p|{
+        // Match native pixel-center geometry when composing the original
+        // overlay at output size, including the retail endpoint convention.
+        let pos=((p as f32+0.5)*src as f32/dst as f32-0.5).clamp(0.0,(src-1) as f32);
+        let base=pos.floor() as isize;
+        let mut a=[(0,0.0);6];
+        let mut sum=0.0;
+        for (i,t) in a.iter_mut().enumerate() {
+            let at=base+i as isize-2;
+            let v=kernel(filter,pos-at as f32);
+            *t=(at.clamp(0,src as isize-1) as usize,v);
+            sum+=v;
+        }
+        if sum.abs()>1e-6 {for t in &mut a {t.1/=sum;}}
+        a
+    }).collect()
+}
+fn resample(rgb:&[u8],flip:bool,dw:usize,dh:usize,filter:ImageFilter)->Vec<u8> {
+    let xs=taps(W,dw,filter);
+    let ys=taps(H,dh,filter);
+    let mut horizontal=vec![[0.0f32;3];dw*H];
+    for y in 0..H {
+        let sy=if flip{H-1-y}else{y};
+        for (x,ts) in xs.iter().enumerate() {
+            let dst=&mut horizontal[y*dw+x];
+            for &(sx,weight) in ts {
+                let p=&rgb[(sy*W+sx)*3..][..3];
+                for c in 0..3{dst[c]+=f32::from(p[c])*weight;}
+            }
+        }
+    }
+    let mut out=vec![255u8;dw*dh*4];
+    for (y,ts) in ys.iter().enumerate() {
+        for x in 0..dw {
+            let mut v=[0.0f32;3];
+            for &(sy,weight) in ts {
+                let p=horizontal[sy*dw+x];
+                for c in 0..3{v[c]+=p[c]*weight;}
+            }
+            let at=(y*dw+x)*4;
+            for c in 0..3 {out[at+c]=v[c].round().clamp(0.0,255.0) as u8;}
+        }
+    }
+    out
+}
+struct Filtered {index:usize,flip:bool,w:usize,h:usize,filter:ImageFilter,rgba:Vec<u8>}
+thread_local! {
+    static FILTERED:std::cell::RefCell<Option<Filtered>>=const{std::cell::RefCell::new(None)};
+}
+fn linear_taps(src:usize,dst:usize)->Vec<(usize,usize,f32)> {
+    (0..dst).map(|p|{
+        let v=((p as f32+0.5)*src as f32/dst as f32-0.5).clamp(0.0,(src-1) as f32);
+        let a=v.floor() as usize;
+        (a,(a+1).min(src-1),v-a as f32)
+    }).collect()
+}
+// Copy the old linear native composition wherever even one of the four
+// input pixels is not an authenticated background pixel. In particular,
+// never run a negative-lobe filter over progress bar or unknown graphics.
+fn retain_native_overlay(out:&mut [u8],native:&[u8],mask:&[bool],sw:usize,sh:usize,dw:usize,dh:usize)->usize {
+    let xs=linear_taps(sw,dw); let ys=linear_taps(sh,dh);
+    let mut count=0;
+    for (y,&(y0,y1,fy)) in ys.iter().enumerate() {
+        for (x,&(x0,x1,fx)) in xs.iter().enumerate() {
+            let ids=[y0*sw+x0,y0*sw+x1,y1*sw+x0,y1*sw+x1];
+            if ids.iter().all(|&i|mask[i]) {continue;}
+            let weights=[(1.0-fx)*(1.0-fy),fx*(1.0-fy),(1.0-fx)*fy,fx*fy];
+            let dst=&mut out[(y*dw+x)*4..][..4];
+            for c in 0..4 {
+                dst[c]=(0..4).map(|k|f32::from(native[ids[k]*4+c])*weights[k])
+                    .sum::<f32>().round().clamp(0.0,255.0) as u8;
+            }
+            count+=1;
+        }
+    }
+    count
+}
+
+pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>>,String,(u32,u32),Option<bool>) {
     if (w,h)!=(FW as u32,FH as u32) || rgba.len()!=FW*FH*4 {
-        return (None,"status=invalid-frame".into());
+        return (None,"status=invalid-frame".into(),(w,h),None);
     }
     static ARCHIVE: OnceLock<Option<Vec<Art>>> = OnceLock::new();
     let Some(art)=ARCHIVE.get_or_init(read_archive).as_ref() else {
-        return (None,"status=archive-unavailable-or-unsupported".into());
+        return (None,"status=archive-unavailable-or-unsupported".into(),(w,h),None);
     };
     let frame=samples(rgba,FW,FH,4,false);
     let mut coarse=Vec::with_capacity(art.len()*2);
@@ -268,7 +394,7 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
     let coarse_status=if first.0<=1200 && runner.saturating_sub(first.0)>=400 {"candidate"} else {"ambiguous"};
     let base=format!("status={} name={} orientation={} score_x100={} runner_x100={} archive_images={}",coarse_status,art[first.1].name,if first.2{"flipped"}else{"normal"},first.0,runner,art.len());
     let Some(&(rate,i,flip,mode,seen,quant))=dense.first() else {
-        return (None,format!("{base} restore=native reason=no-dense-candidate"));
+        return (None,format!("{base} restore=native reason=no-dense-candidate"),(w,h),None);
     };
     let second=dense.get(1).map(|r|r.0).unwrap_or(0);
     let detail=format!("{base} dense_name={} dense_flip={} scaler={:?} quant={:?} exact_permille={} runner_permille={} informative_samples={}",art[i].name,flip,mode,quant,rate,second,seen);
@@ -284,7 +410,7 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
                 pairs.push(format!("{x},{y}:{:02x}{:02x}{:02x}/{:02x}{:02x}{:02x}",p[0],p[1],p[2],q[0],q[1],q[2]));
             }
         }}
-        return (None,format!("{detail} restore=native reason=guard samples={}",pairs.join(";")));
+        return (None,format!("{detail} restore=native reason=guard samples={}",pairs.join(";")),(w,h),None);
     }
     let (out,matched,changed)=SCALED.with(|cell| {
         let mut cache=cell.borrow_mut();
@@ -295,8 +421,44 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool)->(Option<Vec<u8>>,String) {
         }
         recover_pixels(rgba,&cache.as_ref().unwrap().rgb,quant)
     });
+    let startup_logo=out.as_ref().map(|_|art[i].name.eq_ignore_ascii_case("UbiSoft.gf"));
     let route=if out.is_some() {"rgb24"} else {"native"};
-    (out,format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}"))
+    let report=format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}");
+    let filter=image_filter();
+    let fallback=if filter==ImageFilter::Original {"disabled"}
+    else if mode!=Scale::RetailBilinearFloor {"unverified-scaler"}
+    else if out.is_none() {"recovery-guard"}
+    else if output_size(ow,oh).is_none() {"unsupported-output"}
+    else {
+        let native=out.as_ref().unwrap();
+        let (dw,dh)=output_size(ow,oh).unwrap();
+        // Alpha is part of the native overlay, not a global eligibility
+        // condition. The existing recovery already excludes nonopaque pixels.
+        let mask=SCALED.with(|cell| {
+            let cache=cell.borrow();
+            cache.as_ref().filter(|c|c.index==i && c.flip==flip && c.mode==mode)
+                .map(|c|rgba.chunks_exact(4).zip(c.rgb.chunks_exact(3))
+                    .map(|(p,q)|background_pixel(p,q,quant)).collect::<Vec<_>>())
+        });
+        if let Some(mask)=mask {
+            // Keep the existing whole-frame recovery threshold and verify
+            // that the compositing mask agrees with that exact count.
+            if mask.len()==FW*FH && mask.iter().filter(|&&v|v).count()==matched {
+                let mut filtered=FILTERED.with(|cell| {
+                    let mut cache=cell.borrow_mut();
+                    if !cache.as_ref().is_some_and(|c|c.index==i && c.flip==flip && c.w==dw && c.h==dh && c.filter==filter) {
+                        *cache=Some(Filtered{index:i,flip,w:dw,h:dh,filter,rgba:resample(&art[i].rgb,flip,dw,dh,filter)});
+                    }
+                    cache.as_ref().unwrap().rgba.clone()
+                });
+                let count=retain_native_overlay(&mut filtered,native,&mask,FW,FH,dw,dh);
+                let nonopaque=rgba.chunks_exact(4).filter(|p|p[3]!=255).count();
+                return (Some(filtered),format!("{report} filter={filter:?} target={dw}x{dh} native_overlay_pixels={count} native_nonopaque={nonopaque}"),(dw as u32,dh as u32),startup_logo);
+            }
+        }
+        "mask-guard"
+    };
+    (out,format!("{report} filter=Original requested={filter:?} filter_reason={fallback} output={ow}x{oh}"),(w,h),startup_logo)
 }
 // Diagnostic-only calibration. Eight small, disjoint, high-information
 // patches preserve every subpixel phase of the 5:8 scale. Only the probe
@@ -428,6 +590,51 @@ mod tests {
         let frame=[123,125,123,255].repeat(100);
         assert!(recover_pixels(&frame,&src,Quant::Shift).0.is_none());
         assert_eq!(recover_pixels(&frame,&src,Quant::NormalizedFloor).2,100);
+    }
+    #[test] fn filter_bounds_and_constant_color() {
+        assert_eq!(parse_filter("Bicubic"),ImageFilter::Bicubic);
+        assert_eq!(parse_filter("Lanczos3"),ImageFilter::Lanczos3);
+        assert_eq!(parse_filter("invalid"),ImageFilter::Original);
+        assert_eq!(output_size(1920,1080),Some((1440,1080)));
+        assert_eq!(output_size(3840,2160),Some((2880,2160)));
+        assert_eq!(output_size(1024,768),Some((1024,768)));
+        assert_eq!(output_size(900,900),None);
+        assert_eq!(output_size(7680,4320),None);
+        let rgb=[17u8,100,231].repeat(W*H);
+        for filter in [ImageFilter::Bicubic,ImageFilter::Lanczos3] {
+            let a=resample(&rgb,true,19,17,filter);
+            assert!(a.chunks_exact(4).all(|p|p==[17,100,231,255]));
+            for ts in taps(640,1440,filter) {
+                assert!((ts.iter().map(|t|t.1).sum::<f32>()-1.0).abs()<0.00001);
+                assert!(ts.iter().all(|t|t.0<640));
+            }
+        }
+    }
+    #[test] fn transparent_and_partial_alpha_pixels_keep_native_rgba() {
+        let q=[64u8,128,192];
+        assert!(background_pixel(&[64,128,192,255],&q,Quant::Shift));
+        assert!(!background_pixel(&[64,128,192,0],&q,Quant::Shift));
+        assert!(!background_pixel(&[64,128,192,127],&q,Quant::Shift));
+        assert!(!background_pixel(&[255,128,192,255],&q,Quant::Shift));
+        let src=[64,128,192,0,64,128,192,255,64,128,192,127,64,128,192,255];
+        let mask=src.chunks_exact(4).map(|p|background_pixel(p,&q,Quant::Shift)).collect::<Vec<_>>();
+        let mut out=[99u8,99,99,255].repeat(16);
+        assert_eq!(retain_native_overlay(&mut out,&src,&mask,2,2,4,4),12);
+        assert_eq!(&out[..4],&[64,128,192,0]);
+        assert_eq!(&out[4..8],&[64,128,192,64]);
+        assert_eq!(&out[48..52],&[64,128,192,127]);
+        assert_eq!(&out[60..64],&[99,99,99,255]);
+    }
+    #[test] fn overlay_uses_original_linear_footprint() {
+        let mut out=[99u8,99,99,255].repeat(16);
+        let mut src=[0u8,0,0,255].repeat(4);
+        src[0]=200;
+        let mask=[false,true,true,true];
+        let count=retain_native_overlay(&mut out,&src,&mask,2,2,4,4);
+        assert_eq!(count,9);
+        assert_eq!(&out[..4],&[200,0,0,255]);
+        assert_eq!(&out[(1*4+1)*4..][..4],&[113,0,0,255]);
+        assert_eq!(&out[(3*4+3)*4..][..4],&[99,99,99,255]);
     }
     #[test] fn retail_bilinear_exact_weights_and_floor() {
         let mut rgb=vec![0;W*H*3];
