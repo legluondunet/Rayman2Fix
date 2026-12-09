@@ -133,7 +133,7 @@ void write_receipt(const fs::path& staged, const DiscInfo& info) {
 
 bool bootstrap_fix_file(const std::string& name) {
     return name=="FIX.DLL" || name=="FIX.DLL.BAK" ||
-           name=="GLIDE2X.DLL" || name=="GLIDE2X.DLL.BAK"
+           name=="GLIDE2X.DLL"
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
            || name=="SDL3.DLL"
 #endif
@@ -290,15 +290,7 @@ void copy_bootstrap_files(const fs::path& original, const fs::path& staged) {
     if (sha256_file(sdl_dest) != sdl_sha)
         throw std::runtime_error("staged game-local SDL3.dll verification failed");
 #endif
-    // Keep any previous user DLL preserved by the single .bak rotation.
-    const auto old_backup=original/"glide2x.dll.bak";
-    if (fs::exists(old_backup) || fs::is_symlink(old_backup)) {
-        if (!exists_file(old_backup) ||
-            fs::exists(staged/"glide2x.dll.bak") ||
-            fs::is_symlink(staged/"glide2x.dll.bak"))
-            throw std::runtime_error("unsafe GameFrame backup during game staging");
-        fs::copy_file(old_backup,staged/"glide2x.dll.bak");
-    }
+
 #endif
 }
 
