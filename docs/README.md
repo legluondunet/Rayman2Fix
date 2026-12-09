@@ -40,7 +40,6 @@ game/
     fix.dll
     glide2x.dll             (GameFrame Glide 2, vérifié par SHA-256)
     SDL3.dll                (SDL3 x86, vérifiée par SHA-256)
-    glide2x.dll.bak         (ancienne DLL différente, si remplacement)
     rayman2.exe.manifest
     ubi.ini
     data/
@@ -73,8 +72,13 @@ state/
   fichier : seul un message `RUNTIME-GLIDE: INTRO-LOGO-HD: tile=...`
   dans le journal du jeu confirme le remplacement effectif d'une texture.
 - `game/glide2x.dll` : GameFrame intégré au lanceur, installé et vérifié
-  à côté de l’exécutable du jeu. Une DLL différente est conservée en
-  `game/glide2x.dll.bak` avant remplacement ; aucun ajout au `PATH` n’est requis.
+  à côté de l’exécutable du jeu. Les trois DLL embarquées (`fix.dll`,
+  `glide2x.dll`, `SDL3.dll`) sont remplacées sans sauvegarde permanente.
+  Le nouveau fichier est préparé avant remplacement ; en cas d'échec,
+  l'ancien reste en place. Les anciens fichiers `glide2x.dll.bak` et
+  `glide2x.dll.bak.NUMERO` sont supprimés après vérification de la DLL active.
+  Les fichiers personnels et `rayman2.exe.bak` ne sont pas concernés.
+  Aucun ajout au `PATH` n’est requis.
 - **`docs/` : documentation, licence GNU GPLv3 du projet, notice Apache 2.0
   de GameFrame et `build-info.txt`.** Le lanceur extrait automatiquement
   `docs/LICENSE` et `docs/GameFrame-LICENSE-APACHE.txt` séparément.
