@@ -1,4 +1,5 @@
 #include "rayman2fix/auto_flow.hpp"
+#include "rayman2fix/installation_space.hpp"
 #include "rayman2fix/game_config.hpp"
 #include "rayman2fix/gameframe.hpp"
 #include "rayman2fix/sha256.hpp"
@@ -174,7 +175,8 @@ int main() {
         // A stopped extraction/publication must not mutate either an
         // existing installation or the temporary transaction directories.
         for (const char* name : {"game.installing", "game.installing.staging",
-                                 "state.installing", "game.bootstrap-backup"}) {
+                                 "state.installing", "game.bootstrap-backup",
+                                 "gog.installing"}) {
             for (bool existing : {false,true}) {
                 const auto dir=root/(std::string("interrupted-game-")+name+
                                      (existing?"-existing":"-fresh"));
@@ -214,6 +216,35 @@ int main() {
                           "must not create a fresh installation over staging");
                 }
             }
+        }
+        // Deterministic disk-space policy tests: no need to fill a real disk.
+        {
+            constexpr std::uintmax_t mib = 1024ull * 1024;
+            const auto cd = r2fix::installation_space_required(100*mib,1,3*mib);
+            const auto gog = r2fix::installation_space_required(100*mib,2);
+            check(cd==135*mib,"CD space includes bootstrap and staging margin");
+            check(gog==232*mib,"GOG space includes both payload copies");
+            r2fix::require_installation_space("CD extraction",cd,cd);
+            r2fix::require_installation_space("GOG extraction",gog,gog+1);
+            for (const auto required : {cd,gog}) {
+                bool refused=false;
+                try {
+                    r2fix::require_installation_space("test",required,required-1);
+                } catch(const std::runtime_error& e) {
+                    const std::string message=e.what();
+                    refused=message.find("Insufficient disk space")!=std::string::npos &&
+                            message.find("required_bytes="+std::to_string(required))!=std::string::npos &&
+                            message.find("available_bytes="+std::to_string(required-1))!=std::string::npos;
+                }
+                check(refused,"shortfall reports exact required and available bytes");
+            }
+            constexpr auto unknown=(std::numeric_limits<std::uintmax_t>::max)();
+            bool unknown_refused=false, overflow_refused=false;
+            try { r2fix::require_installation_space("test",cd,unknown); }
+            catch(const std::runtime_error&) { unknown_refused=true; }
+            try { (void)r2fix::installation_space_required(unknown,2); }
+            catch(const std::runtime_error&) { overflow_refused=true; }
+            check(unknown_refused && overflow_refused,"unknown capacity and estimate overflow refused");
         }
         // First install enables diagnostics and retains both session logs;
         // only successful verified game completion consumes this marker.
