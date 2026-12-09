@@ -147,6 +147,33 @@ Le chargement du runtime `game/fix.dll` utilise l'injection validée ; la
 bibliothèque GameFrame est chargée depuis `game/glide2x.dll`.
 Aucune DLL de substitution `winmm.dll` n'est distribuée par Rayman2Fix.
 
+## En cas d'erreur d'installation
+
+- **Espace disque insuffisant** : libérer au moins l'espace indiqué par
+  la console (les valeurs `required_bytes` et `available_bytes` sont
+  exprimées en octets), puis relancer. Pour GOG, l'extraction et sa copie
+  de préparation coexistent temporairement sur le disque.
+- **DLL impossible à remplacer** : fermer le jeu et les autres instances
+  de Rayman2Fix, vérifier les droits d'écriture du dossier et relancer.
+  Ne pas télécharger de DLL séparément.
+- **Installation interrompue** : conserver les dossiers `game/`, `state/`,
+  les sauvegardes personnelles et les répertoires temporaires signalés.
+  Faire une copie du dossier complet avant toute récupération. Pour une
+  installation neuve, utiliser un autre dossier vide et les supports originaux.
+- **Mise à jour de l'INI interrompue** : mettre à l'abri l'INI et les fichiers
+  `.rayman2fix-new` / `.rayman2fix-previous` présents. Restaurer la version
+  voulue sous le nom `Rayman2Fix.ini`, puis déplacer les fichiers temporaires
+  hors du dossier d'installation.
+- **Vérification en échec** : conserver les données existantes et relever
+  le message exact. Ne pas supprimer `state/` ni les sauvegardes de jeu.
+  L'installateur refuse de réextraire automatiquement par-dessus les fichiers
+  personnels.
+
+Les erreurs sont affichées dans la console même avec `Log=0`. Pour
+un diagnostic supplémentaire, activer `[Debug] Log=1` et transmettre
+les journaux disponibles et le message exact ; une erreur très précoce
+peut se produire avant l'ouverture du journal d'installation.
+
 ## Manettes
 
 La bibliothèque SDL3 3.4.20 x86 est installée automatiquement. Aucune
