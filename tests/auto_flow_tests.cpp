@@ -17,6 +17,15 @@
 #include <string>
 #include <vector>
 #include <utility>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -216,6 +225,42 @@ int main() {
                           "must not create a fresh installation over staging");
                 }
             }
+        }
+        // Every interrupted dependency path must be detected before
+        // provisioning any other component or resetting the installer log.
+        for (const char* name : {"game/fix.dll.installing",
+                                 "game/glide2x.dll.installing",
+                                 "game/glide2x.dll.bak.previous",
+                                 "game/SDL3.dll.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.bak.previous",
+                                 "docs/SDL3-LICENSE.txt.installing",
+                                 "docs/innoextract-notices.txt.installing"}) {
+            const auto dir=root/("interrupted-dependency-"+std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+            const auto staged=dir/name;
+            fs::create_directories(staged.parent_path());
+            fs::create_directories(dir/"game");
+            write(staged,"UNFINISHED");
+            write(dir/"game"/"fix.dll","PREVIOUS-RUNTIME");
+            write(dir/"Rayman2Fix.ini","[Debug]\nLog=0\n");
+            write(dir/"Rayman2Fix_installer.log","PREVIOUS-LOG");
+            bool refused=false;
+            try {
+                r2fix::Startup interrupted(dir/"Rayman2Fix.exe");
+                interrupted.initialize();
+            } catch(const std::runtime_error& e) {
+                const std::string message=e.what();
+                refused=message.find("Interrupted dependency update")!=std::string::npos &&
+                        message.find(name)!=std::string::npos;
+            }
+            check(refused && contents(staged)=="UNFINISHED" &&
+                  contents(dir/"game"/"fix.dll")=="PREVIOUS-RUNTIME" &&
+                  contents(dir/"Rayman2Fix.ini")=="[Debug]\nLog=0\n" &&
+                  contents(dir/"Rayman2Fix_installer.log")=="PREVIOUS-LOG" &&
+                  !fs::exists(dir/"mods"),
+                  "interrupted dependency transaction preserves prior files");
+            fs::remove_all(dir);
         }
         // Deterministic disk-space policy tests: no need to fill a real disk.
         {
@@ -450,6 +495,36 @@ int main() {
         check(contents(repair_log).find("status=replaced runtime-active=0") != std::string::npos,
               "replacement is logged without claiming runtime activation");
         user_files_preserved();
+        // Windows file sharing: keep the old bytes readable but deny
+        // replacement/deletion until this test releases its handle.
+        for (const char* name : {"fix.dll","glide2x.dll","SDL3.dll"}) {
+            const auto dll=repair_root/"game"/name;
+            const auto embedded=contents(dll);
+            const auto backup=repair_root/"game"/"glide2x.dll.bak";
+            const bool glide=std::string(name)=="glide2x.dll";
+            if(glide) write(backup,"PREVIOUS-GLIDE-BACKUP");
+            write(dll,"OLD-DLL");
+            HANDLE locked=CreateFileW(dll.c_str(),GENERIC_READ,FILE_SHARE_READ,
+                                      nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+            check(locked!=INVALID_HANDLE_VALUE,"open DLL with delete sharing denied");
+            bool refused=false;
+            try { provision(); }
+            catch(const std::exception&) { refused=true; }
+            catch(...) { CloseHandle(locked); throw; }
+            CloseHandle(locked);
+            check(refused && contents(dll)=="OLD-DLL",
+                  "locked dependency replacement preserves the previous DLL");
+            auto stage=dll; stage+=".installing";
+            check(!fs::exists(stage),"failed replacement cleans its own staging file");
+            if(glide) {
+                check(contents(backup)=="PREVIOUS-GLIDE-BACKUP" &&
+                      !fs::exists(repair_root/"game"/"glide2x.dll.bak.previous"),
+                      "locked renderer restores its earlier backup");
+            }
+            provision();
+            check(contents(dll)==embedded,"replacement succeeds after releasing handle");
+            user_files_preserved();
+        }
         fs::remove_all(repair_root);
 #endif
         const auto installed_guide=contents(root / "docs" / "README.md");
