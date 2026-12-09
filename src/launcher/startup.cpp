@@ -350,6 +350,21 @@ void Startup::initialize(bool provision_files) {
                 "Back up these files, restore the desired configuration as "
                 "Rayman2Fix.ini, then move the staging files out of the installation folder.");
     }
+    // The extraction/publication transaction spans game/ and state/.
+    // If a previous process stopped mid-transaction, preserve every
+    // candidate before creating directories or deploying runtime files.
+    if (provision_files) {
+        for (const char* name : {"game.installing", "game.installing.staging",
+                                 "state.installing", "game.bootstrap-backup"}) {
+            const auto path = root_ / name;
+            if (fs::exists(path) || fs::is_symlink(path))
+                throw std::runtime_error(
+                    std::string("Interrupted game installation: found ") + name +
+                    ". Keep game/, state/, and all installation staging or backup "
+                    "files. Back up the entire installation folder before recovery. "
+                    "For a new installation, use a separate empty folder.");
+        }
+    }
     std::string runtime_deployment_status = "not-packaged";
     std::size_t runtime_backups_removed = 0;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
