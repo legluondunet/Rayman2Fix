@@ -366,6 +366,25 @@ void Startup::initialize(bool provision_files) {
                     "For a new installation, use a separate empty folder.");
         }
     }
+    // Do not start a second dependency transaction over a previously
+    // interrupted one, even if the currently installed DLL already matches.
+    if (provision_files) {
+        for (const char* name : {"game/fix.dll.installing",
+                                 "game/glide2x.dll.installing",
+                                 "game/glide2x.dll.bak.previous",
+                                 "game/SDL3.dll.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.bak.previous",
+                                 "docs/SDL3-LICENSE.txt.installing",
+                                 "docs/innoextract-notices.txt.installing"}) {
+            const auto path = root_ / name;
+            if (fs::exists(path) || fs::is_symlink(path))
+                throw std::runtime_error(
+                    std::string("Interrupted dependency update: found ") + name +
+                    ". Close Rayman 2 and other launcher instances. Back up the "
+                    "installation, including staged files and backups, before recovery.");
+        }
+    }
     std::string runtime_deployment_status = "not-packaged";
     std::size_t runtime_backups_removed = 0;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
