@@ -355,7 +355,8 @@ void Startup::initialize(bool provision_files) {
     // candidate before creating directories or deploying runtime files.
     if (provision_files) {
         for (const char* name : {"game.installing", "game.installing.staging",
-                                 "state.installing", "game.bootstrap-backup"}) {
+                                 "state.installing", "game.bootstrap-backup",
+                                 "gog.installing"}) {
             const auto path = root_ / name;
             if (fs::exists(path) || fs::is_symlink(path))
                 throw std::runtime_error(
