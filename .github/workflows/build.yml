@@ -439,36 +439,34 @@ jobs:
             throw 'Unknown old nested DLL must not be removed or overwritten'
           }
           Remove-Item package-smoke/third_party -Recurse -Force
-          # Existing, unknown Glide DLL must be backed up, not lost, while
-          # the pinned GameFrame DLL is reinstalled from the same EXE.
-          [IO.File]::WriteAllText(
-            (Resolve-Path 'package-smoke/game/glide2x.dll'),
-            'unknown-legacy-glide', [Text.Encoding]::ASCII)
-          & ./package-smoke/Rayman2Fix.exe
-          if ($LASTEXITCODE -ne 2) { throw 'Existing Glide upgrade failed unexpectedly' }
-          $backup = 'package-smoke/game/glide2x.dll.bak'
-          if (!(Test-Path $backup) -or
-              (Get-Content -Raw $backup) -ne 'unknown-legacy-glide') {
-            throw 'Unknown old Glide DLL must be preserved under .bak'
-          }
-          $replacement = (Get-FileHash package-smoke/game/glide2x.dll -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($replacement -cne $glide) {
-            throw 'GameFrame Glide replacement did not match the bundled SHA256'
-          }
-          # Repeated replacement rotates one managed backup (no migration).
+          # Replace the renderer from the embedded resource without keeping
+          # obsolete DLLs. Verify both a replacement and a subsequent no-op.
           $glideDest = 'package-smoke/game/glide2x.dll'
-          [IO.File]::WriteAllText(
-            (Resolve-Path $glideDest), 'second-unknown-glide', [Text.Encoding]::ASCII)
+          $backup = "$glideDest.bak"
+          [IO.File]::WriteAllText((Resolve-Path $glideDest), 'unknown-legacy-glide', [Text.Encoding]::ASCII)
           & ./package-smoke/Rayman2Fix.exe
-          if ($LASTEXITCODE -ne 2 -or
-              (Get-Content -Raw $backup) -ne 'second-unknown-glide' -or
+          if ($LASTEXITCODE -ne 2 -or (Test-Path $backup) -or
               (Get-FileHash $glideDest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $glide) {
-            throw 'GameFrame replacement must rotate one backup'
+            throw 'GameFrame replacement must match bundled SHA256 without backup'
           }
+          # Old managed backups are discarded; unrelated files stay intact.
+          [IO.File]::WriteAllText((Resolve-Path $glideDest), 'second-unknown-glide', [Text.Encoding]::ASCII)
+          Set-Content -Path $backup -Value 'obsolete'
+          Set-Content -Path "$backup.1" -Value 'obsolete-numbered'
+          Set-Content -Path "$backup.personal" -Value 'user-file'
           & ./package-smoke/Rayman2Fix.exe
-          if ($LASTEXITCODE -ne 2 -or
-              (Get-Content -Raw $backup) -ne 'second-unknown-glide') {
-            throw 'Verified GameFrame must preserve its previous backup'
+          if ($LASTEXITCODE -ne 2 -or (Test-Path $backup) -or
+              (Test-Path "$backup.1") -or
+              (Get-Content "$backup.personal" -Raw).Trim() -ne 'user-file' -or
+              (Get-FileHash $glideDest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $glide) {
+            throw 'GameFrame replacement must remove only managed obsolete backups'
+          }
+          $lastWrite = (Get-Item $glideDest).LastWriteTimeUtc
+          & ./package-smoke/Rayman2Fix.exe
+          if ($LASTEXITCODE -ne 2 -or (Test-Path $backup) -or
+              (Get-Item $glideDest).LastWriteTimeUtc -ne $lastWrite -or
+              (Get-FileHash $glideDest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $glide) {
+            throw 'Verified GameFrame must remain unchanged without backup'
           }
           Remove-Item package-smoke -Recurse -Force
           if (Get-ChildItem -Path package -Recurse -File -Include Rayman2Fix.ini,Rayman2Fix.log,Rayman2Fix_installer.log,fix.dll,glide2x.dll,SDL3.dll) {
