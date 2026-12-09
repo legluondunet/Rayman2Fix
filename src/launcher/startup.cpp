@@ -333,6 +333,23 @@ RuntimeDeployment ensure_embedded_runtime(const fs::path& directory) {
 #endif
 
 void Startup::initialize(bool provision_files) {
+    // An interrupted settings transaction can leave the user's only original
+    // INI in the previous file. Never bootstrap fresh defaults in that state.
+    // Preserve all transaction files for manual recovery; do not guess which
+    // version the user wants or delete a potentially useful backup.
+    if (provision_files) {
+        auto pending = ini_path_;
+        pending += ".rayman2fix-new";
+        auto previous = ini_path_;
+        previous += ".rayman2fix-previous";
+        if (fs::exists(pending) || fs::is_symlink(pending) ||
+            fs::exists(previous) || fs::is_symlink(previous))
+            throw std::runtime_error(
+                "Interrupted Rayman2Fix.ini update: preserve Rayman2Fix.ini and "
+                "both .rayman2fix-new/.rayman2fix-previous files if present. "
+                "Back up these files, restore the desired configuration as "
+                "Rayman2Fix.ini, then move the staging files out of the installation folder.");
+    }
     std::string runtime_deployment_status = "not-packaged";
     std::size_t runtime_backups_removed = 0;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
