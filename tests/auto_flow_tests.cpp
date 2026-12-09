@@ -1,4 +1,5 @@
 #include "rayman2fix/auto_flow.hpp"
+#include "rayman2fix/installation_space.hpp"
 #include "rayman2fix/game_config.hpp"
 #include "rayman2fix/gameframe.hpp"
 #include "rayman2fix/sha256.hpp"
@@ -16,6 +17,15 @@
 #include <string>
 #include <vector>
 #include <utility>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -136,6 +146,150 @@ int main() {
                   !fs::exists(oldroot/"Rayman2Fix.ini"),
                   "old installations are rejected without migration or mutation");
             fs::remove_all(oldroot);
+        }
+        // Interrupted settings edits must not recreate defaults or discard
+        // either candidate. Exercise all nonempty combinations of the two
+        // transaction files, with and without a published INI.
+        for (unsigned mask=1; mask<=3; ++mask) {
+            for (bool has_ini : {false,true}) {
+                const auto dir=root/("interrupted-ini-"+std::to_string(mask)+
+                                     (has_ini?"-published":"-missing"));
+                fs::create_directories(dir);
+                const auto ini=dir/"Rayman2Fix.ini";
+                const auto pending=dir/"Rayman2Fix.ini.rayman2fix-new";
+                const auto previous=dir/"Rayman2Fix.ini.rayman2fix-previous";
+                const std::string original="[Debug]\r\nLog=0\r\n[Personal]\r\nKeep=original\r\n";
+                const std::string staged="[Debug]\r\nLog=0\r\n[Personal]\r\nKeep=staged\r\n";
+                if(has_ini) write(ini,original);
+                if(mask&1) write(pending,staged);
+                if(mask&2) write(previous,original);
+                bool refused=false;
+                try {
+                    r2fix::Startup interrupted(dir/"Rayman2Fix.exe");
+                    interrupted.initialize();
+                } catch(const std::runtime_error& e) {
+                    refused=std::string(e.what()).find("Interrupted Rayman2Fix.ini update")!=std::string::npos;
+                }
+                check(refused,"interrupted INI update must report recovery guidance");
+                check(fs::exists(ini)==has_ini,"must not recreate missing INI");
+                if(has_ini) check(contents(ini)==original,"published INI preserved");
+                check(fs::exists(pending)==bool(mask&1),"pending INI presence preserved");
+                check(fs::exists(previous)==bool(mask&2),"previous INI presence preserved");
+                if(mask&1) check(contents(pending)==staged,"pending INI bytes preserved");
+                if(mask&2) check(contents(previous)==original,"previous INI bytes preserved");
+                check(!fs::exists(dir/"game") && !fs::exists(dir/"Rayman2Fix_installer.log"),
+                      "must refuse before bootstrap deployment and logging");
+            }
+        }
+        // A stopped extraction/publication must not mutate either an
+        // existing installation or the temporary transaction directories.
+        for (const char* name : {"game.installing", "game.installing.staging",
+                                 "state.installing", "game.bootstrap-backup",
+                                 "gog.installing"}) {
+            for (bool existing : {false,true}) {
+                const auto dir=root/(std::string("interrupted-game-")+name+
+                                     (existing?"-existing":"-fresh"));
+                const auto staging=dir/name;
+                fs::create_directories(staging);
+                write(staging/"keep.dat","STAGED-DATA");
+                if(existing) {
+                    fs::create_directories(dir/"game");
+                    fs::create_directories(dir/"state");
+                    write(dir/"game"/"personal.sav","SAVE");
+                    write(dir/"state"/"keep.dat","STATE");
+                    write(dir/"Rayman2Fix.ini","[Debug]\nLog=0\n");
+                    write(dir/"Rayman2Fix_installer.log","PREVIOUS-LOG");
+                }
+                bool refused=false;
+                try {
+                    r2fix::Startup interrupted(dir/"Rayman2Fix.exe");
+                    interrupted.initialize();
+                } catch(const std::runtime_error& e) {
+                    const std::string message=e.what();
+                    refused=message.find("Interrupted game installation")!=std::string::npos &&
+                            message.find(name)!=std::string::npos;
+                }
+                check(refused,"interrupted extraction must report recovery guidance");
+                check(contents(staging/"keep.dat")=="STAGED-DATA","preserve staging bytes");
+                check(!fs::exists(dir/"docs") && !fs::exists(dir/"mods"),
+                      "must refuse before creating bootstrap directories");
+                if(existing) {
+                    check(contents(dir/"game"/"personal.sav")=="SAVE","preserve personal save");
+                    check(contents(dir/"state"/"keep.dat")=="STATE","preserve state");
+                    check(contents(dir/"Rayman2Fix.ini")=="[Debug]\nLog=0\n","preserve user settings");
+                    check(contents(dir/"Rayman2Fix_installer.log")=="PREVIOUS-LOG","preserve log");
+                } else {
+                    check(!fs::exists(dir/"game") && !fs::exists(dir/"state") &&
+                          !fs::exists(dir/"Rayman2Fix.ini") &&
+                          !fs::exists(dir/"Rayman2Fix_installer.log"),
+                          "must not create a fresh installation over staging");
+                }
+            }
+        }
+        // Every interrupted dependency path must be detected before
+        // provisioning any other component or resetting the installer log.
+        for (const char* name : {"game/fix.dll.installing",
+                                 "game/glide2x.dll.installing",
+                                 "game/glide2x.dll.bak.previous",
+                                 "game/SDL3.dll.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.bak.previous",
+                                 "docs/SDL3-LICENSE.txt.installing",
+                                 "docs/innoextract-notices.txt.installing"}) {
+            const auto dir=root/("interrupted-dependency-"+std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+            const auto staged=dir/name;
+            fs::create_directories(staged.parent_path());
+            fs::create_directories(dir/"game");
+            write(staged,"UNFINISHED");
+            write(dir/"game"/"fix.dll","PREVIOUS-RUNTIME");
+            write(dir/"Rayman2Fix.ini","[Debug]\nLog=0\n");
+            write(dir/"Rayman2Fix_installer.log","PREVIOUS-LOG");
+            bool refused=false;
+            try {
+                r2fix::Startup interrupted(dir/"Rayman2Fix.exe");
+                interrupted.initialize();
+            } catch(const std::runtime_error& e) {
+                const std::string message=e.what();
+                refused=message.find("Interrupted dependency update")!=std::string::npos &&
+                        message.find(name)!=std::string::npos;
+            }
+            check(refused && contents(staged)=="UNFINISHED" &&
+                  contents(dir/"game"/"fix.dll")=="PREVIOUS-RUNTIME" &&
+                  contents(dir/"Rayman2Fix.ini")=="[Debug]\nLog=0\n" &&
+                  contents(dir/"Rayman2Fix_installer.log")=="PREVIOUS-LOG" &&
+                  !fs::exists(dir/"mods"),
+                  "interrupted dependency transaction preserves prior files");
+            fs::remove_all(dir);
+        }
+        // Deterministic disk-space policy tests: no need to fill a real disk.
+        {
+            constexpr std::uintmax_t mib = 1024ull * 1024;
+            const auto cd = r2fix::installation_space_required(100*mib,1,3*mib);
+            const auto gog = r2fix::installation_space_required(100*mib,2);
+            check(cd==135*mib,"CD space includes bootstrap and staging margin");
+            check(gog==232*mib,"GOG space includes both payload copies");
+            r2fix::require_installation_space("CD extraction",cd,cd);
+            r2fix::require_installation_space("GOG extraction",gog,gog+1);
+            for (const auto required : {cd,gog}) {
+                bool refused=false;
+                try {
+                    r2fix::require_installation_space("test",required,required-1);
+                } catch(const std::runtime_error& e) {
+                    const std::string message=e.what();
+                    refused=message.find("Insufficient disk space")!=std::string::npos &&
+                            message.find("required_bytes="+std::to_string(required))!=std::string::npos &&
+                            message.find("available_bytes="+std::to_string(required-1))!=std::string::npos;
+                }
+                check(refused,"shortfall reports exact required and available bytes");
+            }
+            constexpr auto unknown=(std::numeric_limits<std::uintmax_t>::max)();
+            bool unknown_refused=false, overflow_refused=false;
+            try { r2fix::require_installation_space("test",cd,unknown); }
+            catch(const std::runtime_error&) { unknown_refused=true; }
+            try { (void)r2fix::installation_space_required(unknown,2); }
+            catch(const std::runtime_error&) { overflow_refused=true; }
+            check(unknown_refused && overflow_refused,"unknown capacity and estimate overflow refused");
         }
         // First install enables diagnostics and retains both session logs;
         // only successful verified game completion consumes this marker.
@@ -307,12 +461,30 @@ int main() {
             invocation.initialize();
         };
         provision();
+        // Synthetic user files, deliberately not assumptions about Rayman 2's
+        // real save filenames. Exercise preservation during normal provisioning
+        // and replacement of a damaged bundled dependency.
+        const auto profile=repair_root/"game"/"test-player-profile";
+        fs::create_directory(profile);
+        const std::string save_bytes("SAVE\0DATA\x01\xff",11);
+        write(profile/"slot.test",save_bytes);
+        write(repair_root/"mods"/"textures"/"custom.rgba","USER-TEXTURE");
+        write(repair_root/"docs"/"README.md","USER-EDITED-GUIDE");
+        const auto save_time=fs::last_write_time(profile/"slot.test");
+        const auto user_files_preserved=[&] {
+            check(contents(profile/"slot.test")==save_bytes &&
+                  fs::last_write_time(profile/"slot.test")==save_time &&
+                  contents(repair_root/"mods"/"textures"/"custom.rgba")=="USER-TEXTURE" &&
+                  contents(repair_root/"docs"/"README.md")=="USER-EDITED-GUIDE",
+                  "dependency provisioning preserves unrelated user files and save timestamp");
+        };
         const auto unchanged_time = fs::last_write_time(repair_sdl);
         provision();
         check(contents(repair_sdl) == sdl_bytes && contents(repair_notice) == notice_bytes &&
               fs::last_write_time(repair_sdl) == unchanged_time &&
               contents(repair_log).find("status=unchanged runtime-active=0") != std::string::npos,
               "identical SDL3 payload remains unchanged");
+        user_files_preserved();
         write(repair_sdl, "CORRUPTED-SDL3");
         write(repair_notice, "CORRUPTED-NOTICE");
         provision();
@@ -322,6 +494,48 @@ int main() {
               "corrupt SDL3 and notice restored without permanent backups");
         check(contents(repair_log).find("status=replaced runtime-active=0") != std::string::npos,
               "replacement is logged without claiming runtime activation");
+        user_files_preserved();
+        // Windows file sharing: keep the old bytes readable but deny
+        // replacement/deletion until this test releases its handle.
+        for (const char* name : {"fix.dll","glide2x.dll","SDL3.dll"}) {
+            const auto dll=repair_root/"game"/name;
+            const auto embedded=contents(dll);
+            const auto backup=repair_root/"game"/"glide2x.dll.bak";
+            const bool glide=std::string(name)=="glide2x.dll";
+            if(glide) {
+                write(backup,"PREVIOUS-GLIDE-BACKUP");
+                write(repair_root/"game"/"glide2x.dll.bak.1","OLD-NUMBERED");
+                write(repair_root/"game"/"glide2x.dll.bak.personal","USER-FILE");
+            }
+            write(dll,"OLD-DLL");
+            HANDLE locked=CreateFileW(dll.c_str(),GENERIC_READ,FILE_SHARE_READ,
+                                      nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+            check(locked!=INVALID_HANDLE_VALUE,"open DLL with delete sharing denied");
+            bool refused=false;
+            try { provision(); }
+            catch(const std::exception&) { refused=true; }
+            catch(...) { CloseHandle(locked); throw; }
+            CloseHandle(locked);
+            check(refused && contents(dll)=="OLD-DLL",
+                  "locked dependency replacement preserves the previous DLL");
+            auto stage=dll; stage+=".installing";
+            check(!fs::exists(stage),"failed replacement cleans its own staging file");
+            if(glide) {
+                check(contents(backup)=="PREVIOUS-GLIDE-BACKUP" &&
+                      !fs::exists(repair_root/"game"/"glide2x.dll.bak.previous"),
+                      "failed renderer replacement retains earlier backup");
+            }
+            provision();
+            check(contents(dll)==embedded,"replacement succeeds after releasing handle");
+            auto obsolete=dll; obsolete+=".bak";
+            check(!fs::exists(obsolete),"successful dependency replacement leaves no backup");
+            if(glide) {
+                check(!fs::exists(repair_root/"game"/"glide2x.dll.bak.1") &&
+                      contents(repair_root/"game"/"glide2x.dll.bak.personal")=="USER-FILE",
+                      "verified renderer removes only recognized legacy backups");
+            }
+            user_files_preserved();
+        }
         fs::remove_all(repair_root);
 #endif
         const auto installed_guide=contents(root / "docs" / "README.md");
@@ -595,11 +809,6 @@ int main() {
         check(!fs::exists(root / "game" / "rayman2.exe"),
               "missing media must not mark game installed");
 
-#ifdef _WIN32
-        // An unknown renderer backed up during bootstrap must survive the
-        // atomic CD/game publication instead of being lost with game.bootstrap-backup.
-        write(root/"game"/"glide2x.dll.bak","PRESERVE-OLD-GLIDE");
-#endif
         const auto bytes = test_disc();
         {
             std::ofstream out(root / "Rayman2.iso", std::ios::binary);
@@ -633,8 +842,8 @@ int main() {
         check(contents(root / "state" / ".rayman2fix-cd-files.tsv").find("SDL3.dll") == std::string::npos,
               "SDL3 must not be recorded as original CD content");
 #endif
-        check(contents(game/"glide2x.dll.bak")=="PRESERVE-OLD-GLIDE",
-              "atomic CD installation preserves the user's Glide backup");
+        check(!fs::exists(game/"glide2x.dll.bak"),
+              "atomic CD installation leaves no renderer backup");
 #endif
         check(!fs::exists(game / "DiscContent"), "no intermediate DiscContent layout");
         check(contents(game / "rayman2.exe") == "GAME", "retail exe copied unchanged");
@@ -698,6 +907,26 @@ int main() {
         check(r2fix::verify_installation(app) == 0,
               "installed game resources verify from local receipt");
 
+        // User-created data after installation is not an immutable CD asset.
+        const auto installed_profile=game/"test-player-profile";
+        fs::create_directory(installed_profile);
+        const std::string installed_save_bytes("SAVE\0DATA\x01\xff",11);
+        write(installed_profile/"slot.test",installed_save_bytes);
+        write(game/"user-note.txt","USER-NOTE");
+        const auto installed_save_time=fs::last_write_time(installed_profile/"slot.test");
+        const auto verify_personal_files=[&] {
+            check(contents(installed_profile/"slot.test")==installed_save_bytes &&
+                  fs::last_write_time(installed_profile/"slot.test")==installed_save_time &&
+                  contents(game/"user-note.txt")=="USER-NOTE" &&
+                  contents(root/"mods"/"textures"/"logo.rgba")=="NEW-HD-LOGO" &&
+                  contents(root/"mods"/"textures"/"custom.rgba")=="USER-IMAGE",
+                  "verification and update preserve unrelated personal files");
+        };
+        check(r2fix::verify_installation(app)==0,
+              "user-created files do not invalidate installed assets");
+        check(r2fix::run_automatic(app,true)==0,
+              "existing installation can be verified without launching");
+        verify_personal_files();
         // A fresh install must not synthesize obsolete files or repair them.
         check(fs::is_regular_file(root / "state" / ".rayman2fix-cd-files.tsv"),
               "new receipt is independent of the game directory");
@@ -755,6 +984,7 @@ int main() {
               "tampered installation is not repaired or launched silently");
         check(contents(game / "data" / "game.dat") == "OTHER",
               "existing modified file preserved");
+        verify_personal_files();
 
         std::error_code ignored;
         fs::remove_all(root, ignored);

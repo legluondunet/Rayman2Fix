@@ -40,7 +40,6 @@ game/
     fix.dll
     glide2x.dll             (GameFrame Glide 2, vérifié par SHA-256)
     SDL3.dll                (SDL3 x86, vérifiée par SHA-256)
-    glide2x.dll.bak         (ancienne DLL différente, si remplacement)
     rayman2.exe.manifest
     ubi.ini
     data/
@@ -73,8 +72,13 @@ state/
   fichier : seul un message `RUNTIME-GLIDE: INTRO-LOGO-HD: tile=...`
   dans le journal du jeu confirme le remplacement effectif d'une texture.
 - `game/glide2x.dll` : GameFrame intégré au lanceur, installé et vérifié
-  à côté de l’exécutable du jeu. Une DLL différente est conservée en
-  `game/glide2x.dll.bak` avant remplacement ; aucun ajout au `PATH` n’est requis.
+  à côté de l’exécutable du jeu. Les trois DLL embarquées (`fix.dll`,
+  `glide2x.dll`, `SDL3.dll`) sont remplacées sans sauvegarde permanente.
+  Le nouveau fichier est préparé avant remplacement ; en cas d'échec,
+  l'ancien reste en place. Les anciens fichiers `glide2x.dll.bak` et
+  `glide2x.dll.bak.NUMERO` sont supprimés après vérification de la DLL active.
+  Les fichiers personnels et `rayman2.exe.bak` ne sont pas concernés.
+  Aucun ajout au `PATH` n’est requis.
 - **`docs/` : documentation, licence GNU GPLv3 du projet, notice Apache 2.0
   de GameFrame et `build-info.txt`.** Le lanceur extrait automatiquement
   `docs/LICENSE` et `docs/GameFrame-LICENSE-APACHE.txt` séparément.
@@ -142,6 +146,33 @@ existants sans écraser les réglages de l'utilisateur.
 Le chargement du runtime `game/fix.dll` utilise l'injection validée ; la
 bibliothèque GameFrame est chargée depuis `game/glide2x.dll`.
 Aucune DLL de substitution `winmm.dll` n'est distribuée par Rayman2Fix.
+
+## En cas d'erreur d'installation
+
+- **Espace disque insuffisant** : libérer au moins l'espace indiqué par
+  la console (les valeurs `required_bytes` et `available_bytes` sont
+  exprimées en octets), puis relancer. Pour GOG, l'extraction et sa copie
+  de préparation coexistent temporairement sur le disque.
+- **DLL impossible à remplacer** : fermer le jeu et les autres instances
+  de Rayman2Fix, vérifier les droits d'écriture du dossier et relancer.
+  Ne pas télécharger de DLL séparément.
+- **Installation interrompue** : conserver les dossiers `game/`, `state/`,
+  les sauvegardes personnelles et les répertoires temporaires signalés.
+  Faire une copie du dossier complet avant toute récupération. Pour une
+  installation neuve, utiliser un autre dossier vide et les supports originaux.
+- **Mise à jour de l'INI interrompue** : mettre à l'abri l'INI et les fichiers
+  `.rayman2fix-new` / `.rayman2fix-previous` présents. Restaurer la version
+  voulue sous le nom `Rayman2Fix.ini`, puis déplacer les fichiers temporaires
+  hors du dossier d'installation.
+- **Vérification en échec** : conserver les données existantes et relever
+  le message exact. Ne pas supprimer `state/` ni les sauvegardes de jeu.
+  L'installateur refuse de réextraire automatiquement par-dessus les fichiers
+  personnels.
+
+Les erreurs sont affichées dans la console même avec `Log=0`. Pour
+un diagnostic supplémentaire, activer `[Debug] Log=1` et transmettre
+les journaux disponibles et le message exact ; une erreur très précoce
+peut se produire avant l'ouverture du journal d'installation.
 
 ## Manettes
 
