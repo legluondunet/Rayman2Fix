@@ -455,12 +455,18 @@ jobs:
           Set-Content -Path "$backup.1" -Value 'obsolete-numbered'
           Set-Content -Path "$backup.personal" -Value 'user-file'
           & ./package-smoke/Rayman2Fix.exe
-          if ($LASTEXITCODE -ne 2 -or (Test-Path $backup) -or
+          # An unrelated file is intentionally retained. Since this is an
+          # uninstalled bootstrap, the workspace guard must refuse extraction
+          # (exit 1), rather than treat the file as disposable installation data.
+          if ($LASTEXITCODE -ne 1 -or (Test-Path $backup) -or
               (Test-Path "$backup.1") -or
               (Get-Content "$backup.personal" -Raw).Trim() -ne 'user-file' -or
               (Get-FileHash $glideDest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $glide) {
-            throw 'GameFrame replacement must remove only managed obsolete backups'
+            throw 'GameFrame replacement must remove only managed obsolete backups and refuse a nonempty bootstrap'
           }
+          # Move only the synthetic test fixture out of game/ before testing
+          # the normal no-media/no-op path (exit 2).
+          Move-Item -LiteralPath "$backup.personal" -Destination 'package-smoke/mods/test-user-file'
           $lastWrite = (Get-Item $glideDest).LastWriteTimeUtc
           & ./package-smoke/Rayman2Fix.exe
           if ($LASTEXITCODE -ne 2 -or (Test-Path $backup) -or
