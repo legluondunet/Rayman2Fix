@@ -502,7 +502,11 @@ int main() {
             const auto embedded=contents(dll);
             const auto backup=repair_root/"game"/"glide2x.dll.bak";
             const bool glide=std::string(name)=="glide2x.dll";
-            if(glide) write(backup,"PREVIOUS-GLIDE-BACKUP");
+            if(glide) {
+                write(backup,"PREVIOUS-GLIDE-BACKUP");
+                write(repair_root/"game"/"glide2x.dll.bak.1","OLD-NUMBERED");
+                write(repair_root/"game"/"glide2x.dll.bak.personal","USER-FILE");
+            }
             write(dll,"OLD-DLL");
             HANDLE locked=CreateFileW(dll.c_str(),GENERIC_READ,FILE_SHARE_READ,
                                       nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -519,10 +523,17 @@ int main() {
             if(glide) {
                 check(contents(backup)=="PREVIOUS-GLIDE-BACKUP" &&
                       !fs::exists(repair_root/"game"/"glide2x.dll.bak.previous"),
-                      "locked renderer restores its earlier backup");
+                      "failed renderer replacement retains earlier backup");
             }
             provision();
             check(contents(dll)==embedded,"replacement succeeds after releasing handle");
+            auto obsolete=dll; obsolete+=".bak";
+            check(!fs::exists(obsolete),"successful dependency replacement leaves no backup");
+            if(glide) {
+                check(!fs::exists(repair_root/"game"/"glide2x.dll.bak.1") &&
+                      contents(repair_root/"game"/"glide2x.dll.bak.personal")=="USER-FILE",
+                      "verified renderer removes only recognized legacy backups");
+            }
             user_files_preserved();
         }
         fs::remove_all(repair_root);
@@ -798,11 +809,6 @@ int main() {
         check(!fs::exists(root / "game" / "rayman2.exe"),
               "missing media must not mark game installed");
 
-#ifdef _WIN32
-        // An unknown renderer backed up during bootstrap must survive the
-        // atomic CD/game publication instead of being lost with game.bootstrap-backup.
-        write(root/"game"/"glide2x.dll.bak","PRESERVE-OLD-GLIDE");
-#endif
         const auto bytes = test_disc();
         {
             std::ofstream out(root / "Rayman2.iso", std::ios::binary);
@@ -836,8 +842,8 @@ int main() {
         check(contents(root / "state" / ".rayman2fix-cd-files.tsv").find("SDL3.dll") == std::string::npos,
               "SDL3 must not be recorded as original CD content");
 #endif
-        check(contents(game/"glide2x.dll.bak")=="PRESERVE-OLD-GLIDE",
-              "atomic CD installation preserves the user's Glide backup");
+        check(!fs::exists(game/"glide2x.dll.bak"),
+              "atomic CD installation leaves no renderer backup");
 #endif
         check(!fs::exists(game / "DiscContent"), "no intermediate DiscContent layout");
         check(contents(game / "rayman2.exe") == "GAME", "retail exe copied unchanged");
