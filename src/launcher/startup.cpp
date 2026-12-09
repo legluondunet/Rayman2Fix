@@ -235,8 +235,11 @@ const char* deploy_dependency_resource(unsigned id, const fs::path& dest) {
     // Do not change permissions on an unknown local file. Failure preserves it.
     if (!MoveFileExW(stage.c_str(), dest.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD error = GetLastError();
         DeleteFileW(stage.c_str());
-        throw std::runtime_error("cannot publish dependency resource");
+        throw std::runtime_error("Cannot replace " + dest.filename().u8string() +
+            " (Win32=" + std::to_string(error) +
+            "). Close Rayman 2 and other launcher instances, check folder permissions and retry.");
     }
     return existing ? "replaced" : "installed";
 }
@@ -324,7 +327,7 @@ RuntimeDeployment ensure_embedded_runtime(const fs::path& directory) {
         std::error_code ignored;
         fs::remove(temporary, ignored);
         throw std::runtime_error("cannot replace game/fix.dll with bundled runtime (Win32=" +
-                                 std::to_string(error) + ")");
+                                 std::to_string(error) + "). Close Rayman 2 and other launcher instances, check folder permissions and retry.");
     }
     const auto removed = discard_legacy_runtime_backups(directory);
     return {has_existing ? "replaced" : "installed", removed};
