@@ -154,6 +154,72 @@ void write_and_replace(const fs::path& dest, const Resource& payload,
     }
     prune_numbered_backups(dest);
 }
+// The renderer is launcher-owned, like fix.dll and SDL3.dll. Only
+// discard obsolete, exact-name regular backups after verifying the live DLL.
+void discard_renderer_backups(const fs::path& dest) {
+    const auto base = dest.filename().u8string()+".bak";
+    std::vector<fs::path> backups;
+    for (const auto& entry : fs::directory_iterator(dest.parent_path())) {
+        const auto name=entry.path().filename().u8string();
+        bool match=name==base;
+        if(!match && name.rfind(base+".",0)==0) {
+            const auto suffix=name.substr(base.size()+1);
+            match=!suffix.empty() && std::all_of(suffix.begin(),suffix.end(),
+                [](unsigned char ch){return ch>='0' && ch<='9';});
+        }
+        if(!match) continue;
+        const DWORD attrs=GetFileAttributesW(entry.path().c_str());
+        if(attrs==INVALID_FILE_ATTRIBUTES ||
+           (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+            throw std::runtime_error("unexpected obsolete GameFrame backup path; preserve it");
+        backups.push_back(entry.path());
+    }
+    for(const auto& path:backups) {
+        fs::permissions(path,fs::perms::owner_write,fs::perm_options::add);
+        fs::remove(path);
+    }
+}
+
+void replace_renderer(const fs::path& dest, const Resource& payload,
+                      const std::string& expected_hash) {
+    const DWORD attrs=GetFileAttributesW(dest.c_str());
+    const bool exists=attrs!=INVALID_FILE_ATTRIBUTES;
+    if(fs::is_symlink(dest) ||
+       (exists && (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))))
+        throw std::runtime_error("unsafe GameFrame destination");
+    auto pending=dest; pending+=".installing";
+    auto previous=dest; previous+=".bak.previous";
+    if(fs::exists(pending) || fs::is_symlink(pending) ||
+       fs::exists(previous) || fs::is_symlink(previous))
+        throw std::runtime_error("interrupted GameFrame update; preserve staging files");
+    if(!(exists && fs::file_size(dest)==payload.size &&
+         sha256_file(dest)==expected_hash)) {
+        HANDLE out=CreateFileW(pending.c_str(),GENERIC_WRITE,0,nullptr,
+                               CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(out==INVALID_HANDLE_VALUE)
+            throw std::runtime_error("cannot stage GameFrame library");
+        DWORD written=0;
+        const bool ok=WriteFile(out,payload.data,payload.size,&written,nullptr) &&
+                      written==payload.size && FlushFileBuffers(out);
+        CloseHandle(out);
+        try {
+            if(!ok || sha256_file(pending)!=expected_hash)
+                throw std::runtime_error("staged GameFrame verification failed");
+            if(!MoveFileExW(pending.c_str(),dest.c_str(),
+                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                throw std::runtime_error("cannot replace game/glide2x.dll (Win32="+
+                                         std::to_string(GetLastError())+
+                                         "); close Rayman 2 and retry");
+        } catch(...) {
+            std::error_code ignored;
+            fs::remove(pending,ignored);
+            throw;
+        }
+    }
+    if(sha256_file(dest)!=expected_hash)
+        throw std::runtime_error("GameFrame post-install SHA256 verification failed");
+    discard_renderer_backups(dest);
+}
 #endif
 }
 
@@ -179,7 +245,7 @@ void ensure_gameframe_glide(const fs::path& game_dir) {
     const auto license = get_resource(1104);
     // A bundled license accompanies the Apache 2.0 GameFrame binary, while
     // the release ZIP still contains only the Rayman2Fix.exe launcher.
-    write_and_replace(game_dir / "glide2x.dll", glide, expected);
+    replace_renderer(game_dir / "glide2x.dll", glide, expected);
     // Keep legal notices with the other installed documentation, not DLLs.
     // The renderer is installed beside rayman2.exe under <root>/game/.
     const fs::path docs=layout::docs(game_dir.parent_path());
