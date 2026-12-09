@@ -416,12 +416,30 @@ int main() {
             invocation.initialize();
         };
         provision();
+        // Synthetic user files, deliberately not assumptions about Rayman 2's
+        // real save filenames. Exercise preservation during normal provisioning
+        // and replacement of a damaged bundled dependency.
+        const auto profile=repair_root/"game"/"test-player-profile";
+        fs::create_directory(profile);
+        const std::string save_bytes("SAVE\0DATA\x01\xff",11);
+        write(profile/"slot.test",save_bytes);
+        write(repair_root/"mods"/"textures"/"custom.rgba","USER-TEXTURE");
+        write(repair_root/"docs"/"README.md","USER-EDITED-GUIDE");
+        const auto save_time=fs::last_write_time(profile/"slot.test");
+        const auto user_files_preserved=[&] {
+            check(contents(profile/"slot.test")==save_bytes &&
+                  fs::last_write_time(profile/"slot.test")==save_time &&
+                  contents(repair_root/"mods"/"textures"/"custom.rgba")=="USER-TEXTURE" &&
+                  contents(repair_root/"docs"/"README.md")=="USER-EDITED-GUIDE",
+                  "dependency provisioning preserves unrelated user files and save timestamp");
+        };
         const auto unchanged_time = fs::last_write_time(repair_sdl);
         provision();
         check(contents(repair_sdl) == sdl_bytes && contents(repair_notice) == notice_bytes &&
               fs::last_write_time(repair_sdl) == unchanged_time &&
               contents(repair_log).find("status=unchanged runtime-active=0") != std::string::npos,
               "identical SDL3 payload remains unchanged");
+        user_files_preserved();
         write(repair_sdl, "CORRUPTED-SDL3");
         write(repair_notice, "CORRUPTED-NOTICE");
         provision();
@@ -431,6 +449,7 @@ int main() {
               "corrupt SDL3 and notice restored without permanent backups");
         check(contents(repair_log).find("status=replaced runtime-active=0") != std::string::npos,
               "replacement is logged without claiming runtime activation");
+        user_files_preserved();
         fs::remove_all(repair_root);
 #endif
         const auto installed_guide=contents(root / "docs" / "README.md");
@@ -807,6 +826,26 @@ int main() {
         check(r2fix::verify_installation(app) == 0,
               "installed game resources verify from local receipt");
 
+        // User-created data after installation is not an immutable CD asset.
+        const auto profile=game/"test-player-profile";
+        fs::create_directory(profile);
+        const std::string save_bytes("SAVE\0DATA\x01\xff",11);
+        write(profile/"slot.test",save_bytes);
+        write(game/"user-note.txt","USER-NOTE");
+        const auto save_time=fs::last_write_time(profile/"slot.test");
+        const auto verify_personal_files=[&] {
+            check(contents(profile/"slot.test")==save_bytes &&
+                  fs::last_write_time(profile/"slot.test")==save_time &&
+                  contents(game/"user-note.txt")=="USER-NOTE" &&
+                  contents(root/"mods"/"textures"/"logo.rgba")=="NEW-HD-LOGO" &&
+                  contents(root/"mods"/"textures"/"custom.rgba")=="USER-IMAGE",
+                  "verification and update preserve unrelated personal files");
+        };
+        check(r2fix::verify_installation(app)==0,
+              "user-created files do not invalidate installed assets");
+        check(r2fix::run_automatic(app,true)==0,
+              "existing installation can be verified without launching");
+        verify_personal_files();
         // A fresh install must not synthesize obsolete files or repair them.
         check(fs::is_regular_file(root / "state" / ".rayman2fix-cd-files.tsv"),
               "new receipt is independent of the game directory");
@@ -864,6 +903,7 @@ int main() {
               "tampered installation is not repaired or launched silently");
         check(contents(game / "data" / "game.dat") == "OTHER",
               "existing modified file preserved");
+        verify_personal_files();
 
         std::error_code ignored;
         fs::remove_all(root, ignored);
