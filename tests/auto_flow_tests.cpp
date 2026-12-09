@@ -171,6 +171,50 @@ int main() {
                       "must refuse before bootstrap deployment and logging");
             }
         }
+        // A stopped extraction/publication must not mutate either an
+        // existing installation or the temporary transaction directories.
+        for (const char* name : {"game.installing", "game.installing.staging",
+                                 "state.installing", "game.bootstrap-backup"}) {
+            for (bool existing : {false,true}) {
+                const auto dir=root/(std::string("interrupted-game-")+name+
+                                     (existing?"-existing":"-fresh"));
+                const auto staging=dir/name;
+                fs::create_directories(staging);
+                write(staging/"keep.dat","STAGED-DATA");
+                if(existing) {
+                    fs::create_directories(dir/"game");
+                    fs::create_directories(dir/"state");
+                    write(dir/"game"/"personal.sav","SAVE");
+                    write(dir/"state"/"keep.dat","STATE");
+                    write(dir/"Rayman2Fix.ini","[Debug]\nLog=0\n");
+                    write(dir/"Rayman2Fix_installer.log","PREVIOUS-LOG");
+                }
+                bool refused=false;
+                try {
+                    r2fix::Startup interrupted(dir/"Rayman2Fix.exe");
+                    interrupted.initialize();
+                } catch(const std::runtime_error& e) {
+                    const std::string message=e.what();
+                    refused=message.find("Interrupted game installation")!=std::string::npos &&
+                            message.find(name)!=std::string::npos;
+                }
+                check(refused,"interrupted extraction must report recovery guidance");
+                check(contents(staging/"keep.dat")=="STAGED-DATA","preserve staging bytes");
+                check(!fs::exists(dir/"docs") && !fs::exists(dir/"mods"),
+                      "must refuse before creating bootstrap directories");
+                if(existing) {
+                    check(contents(dir/"game"/"personal.sav")=="SAVE","preserve personal save");
+                    check(contents(dir/"state"/"keep.dat")=="STATE","preserve state");
+                    check(contents(dir/"Rayman2Fix.ini")=="[Debug]\nLog=0\n","preserve user settings");
+                    check(contents(dir/"Rayman2Fix_installer.log")=="PREVIOUS-LOG","preserve log");
+                } else {
+                    check(!fs::exists(dir/"game") && !fs::exists(dir/"state") &&
+                          !fs::exists(dir/"Rayman2Fix.ini") &&
+                          !fs::exists(dir/"Rayman2Fix_installer.log"),
+                          "must not create a fresh installation over staging");
+                }
+            }
+        }
         // First install enables diagnostics and retains both session logs;
         // only successful verified game completion consumes this marker.
         {
