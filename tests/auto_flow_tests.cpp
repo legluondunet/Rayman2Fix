@@ -137,6 +137,40 @@ int main() {
                   "old installations are rejected without migration or mutation");
             fs::remove_all(oldroot);
         }
+        // Interrupted settings edits must not recreate defaults or discard
+        // either candidate. Exercise all nonempty combinations of the two
+        // transaction files, with and without a published INI.
+        for (unsigned mask=1; mask<=3; ++mask) {
+            for (bool has_ini : {false,true}) {
+                const auto dir=root/("interrupted-ini-"+std::to_string(mask)+
+                                     (has_ini?"-published":"-missing"));
+                fs::create_directories(dir);
+                const auto ini=dir/"Rayman2Fix.ini";
+                const auto pending=dir/"Rayman2Fix.ini.rayman2fix-new";
+                const auto previous=dir/"Rayman2Fix.ini.rayman2fix-previous";
+                const std::string original="[Debug]\r\nLog=0\r\n[Personal]\r\nKeep=original\r\n";
+                const std::string staged="[Debug]\r\nLog=0\r\n[Personal]\r\nKeep=staged\r\n";
+                if(has_ini) write(ini,original);
+                if(mask&1) write(pending,staged);
+                if(mask&2) write(previous,original);
+                bool refused=false;
+                try {
+                    r2fix::Startup interrupted(dir/"Rayman2Fix.exe");
+                    interrupted.initialize();
+                } catch(const std::runtime_error& e) {
+                    refused=std::string(e.what()).find("Interrupted Rayman2Fix.ini update")!=std::string::npos;
+                }
+                check(refused,"interrupted INI update must report recovery guidance");
+                check(fs::exists(ini)==has_ini,"must not recreate missing INI");
+                if(has_ini) check(contents(ini)==original,"published INI preserved");
+                check(fs::exists(pending)==bool(mask&1),"pending INI presence preserved");
+                check(fs::exists(previous)==bool(mask&2),"previous INI presence preserved");
+                if(mask&1) check(contents(pending)==staged,"pending INI bytes preserved");
+                if(mask&2) check(contents(previous)==original,"previous INI bytes preserved");
+                check(!fs::exists(dir/"game") && !fs::exists(dir/"Rayman2Fix_installer.log"),
+                      "must refuse before bootstrap deployment and logging");
+            }
+        }
         // First install enables diagnostics and retains both session logs;
         // only successful verified game completion consumes this marker.
         {
