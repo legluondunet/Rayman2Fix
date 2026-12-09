@@ -827,15 +827,15 @@ int main() {
               "installed game resources verify from local receipt");
 
         // User-created data after installation is not an immutable CD asset.
-        const auto profile=game/"test-player-profile";
-        fs::create_directory(profile);
-        const std::string save_bytes("SAVE\0DATA\x01\xff",11);
-        write(profile/"slot.test",save_bytes);
+        const auto installed_profile=game/"test-player-profile";
+        fs::create_directory(installed_profile);
+        const std::string installed_save_bytes("SAVE\0DATA\x01\xff",11);
+        write(installed_profile/"slot.test",installed_save_bytes);
         write(game/"user-note.txt","USER-NOTE");
-        const auto save_time=fs::last_write_time(profile/"slot.test");
+        const auto installed_save_time=fs::last_write_time(installed_profile/"slot.test");
         const auto verify_personal_files=[&] {
-            check(contents(profile/"slot.test")==save_bytes &&
-                  fs::last_write_time(profile/"slot.test")==save_time &&
+            check(contents(installed_profile/"slot.test")==installed_save_bytes &&
+                  fs::last_write_time(installed_profile/"slot.test")==installed_save_time &&
                   contents(game/"user-note.txt")=="USER-NOTE" &&
                   contents(root/"mods"/"textures"/"logo.rgba")=="NEW-HD-LOGO" &&
                   contents(root/"mods"/"textures"/"custom.rgba")=="USER-IMAGE",
