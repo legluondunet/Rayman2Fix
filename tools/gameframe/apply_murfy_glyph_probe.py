@@ -63,25 +63,32 @@ def install(root):
     dr=draw.read_text(encoding="utf-8")
     rr=render.read_text(encoding="utf-8")
     st=state.read_text(encoding="utf-8")
-    c=once(c,"    Triangle([Vertex; 3]),","    Triangle([Vertex; 3]),\n    MurfyTriangle([Vertex; 3]),")
+    c=once(c,"    Triangle([Vertex; 3]),","    Triangle([Vertex; 3]),\n    MurfyTriangle([Vertex; 3], bool),")
     dr=once(dr,"    push(Cmd::Triangle(t.map(|v| prepare(v, s))));",
             """    let vertices=t.map(|v| prepare(v, s));
-    if crate::murfy_glyph_art::native_glyph_draw() {
-        push(Cmd::MurfyTriangle(vertices));
+    // Some original driver draws may be deferred past the native glyph
+    // producer scope. Sample small screen-space triangles separately
+    // while the controller tutorial probe is active. This is observation
+    // only, not a texture replacement criterion.
+    let native=crate::murfy_glyph_art::native_glyph_draw();
+    let candidate=!native && crate::murfy_glyph_art::screen_candidate(
+        vertices.map(|v|[v.x,v.y]),super::sst::screen().0 as f32,super::sst::screen().1 as f32);
+    if native || candidate {
+        push(Cmd::MurfyTriangle(vertices,native));
     } else {
         push(Cmd::Triangle(vertices));
     }""")
     rr=once(rr,"Cmd::Triangle(_) | Cmd::Line(_) | Cmd::Point(_) => 0,",
-            "Cmd::Triangle(_) | Cmd::MurfyTriangle(_) | Cmd::Line(_) | Cmd::Point(_) => 0,")
+            "Cmd::Triangle(_) | Cmd::MurfyTriangle(..) | Cmd::Line(_) | Cmd::Point(_) => 0,")
     rr=once(rr,"if !matches!(c, Triangle(_) | Line(_) | Point(_)) {",
-            "if !matches!(c, Triangle(_) | MurfyTriangle(_) | Line(_) | Point(_)) {")
+            "if !matches!(c, Triangle(_) | MurfyTriangle(..) | Line(_) | Point(_)) {")
     rr=once(rr,"            Triangle(v) => unsafe { self.vertices(TRIANGLES, &v) },",
-            """            MurfyTriangle(v) => {
+            """            MurfyTriangle(v,native) => {
                 if s2.uses_texture() {
                     if let Some(src)=s2.source {
                         let q=v[0];
                         let rgb=[q.r as u8,q.g as u8,q.b as u8];
-                        self.textures.trace_murfy_draw(src,s2.constant,rgb,[q.x,q.y],s2.cc);
+                        self.textures.trace_murfy_draw(src,s2.constant,rgb,[q.x,q.y],s2.cc,native);
                     }
                 }
                 unsafe { self.vertices(TRIANGLES, &v) };
@@ -92,7 +99,7 @@ def install(root):
            """    // Observe the exact source at command replay, before drawing. Decode
     // only bounded unique samples from the original TMU bytes; never
     // inspect or mutate the replacement GL texture.
-    pub fn trace_murfy_draw(&self,src:Source,constant:u32,rgb:[u8;3],xy:[f32;2],cc:[u32;5]) {
+    pub fn trace_murfy_draw(&self,src:Source,constant:u32,rgb:[u8;3],xy:[f32;2],cc:[u32;5],native:bool) {
         let i=src.info;
         let Some(format)=Format::from_u32(i.format) else{return;};
         let Some((w,h))=size(i.large_lod,i.aspect) else{return;};
@@ -101,10 +108,10 @@ def install(root):
         let Some(n)=layout::host_level_bytes(i.large_lod,i.aspect,format) else{return;};
         let Some(end)=at.checked_add(n) else{return;};
         let Some(raw)=self.memory.get(at..end) else{return;};
-        if !crate::murfy_glyph_art::claim_draw(w,h,i.format,raw,constant,rgb){return;}
+        if !crate::murfy_glyph_art::claim_draw(w,h,i.format,raw,constant,rgb,native){return;}
         let tables=Tables { palette:Some(&self.palette), ncc:self.ncc[src.ncc as usize & 1].as_ref().map(|t|t as &dyn texel::Yiq) };
         if let Ok(img)=decode(format.texel(),w,h,raw,tables) {
-            crate::murfy_glyph_art::trace_native_draw(w,h,i.format,&img.pixels,constant,rgb,xy,cc);
+            crate::murfy_glyph_art::trace_native_draw(w,h,i.format,&img.pixels,constant,rgb,xy,cc,native);
         }
     }
 
