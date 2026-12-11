@@ -6922,6 +6922,21 @@ void poll_sdl3_native() noexcept {
         log_line(msg);
     }
     const auto transitions = gate.update(sample);
+    // Explicit, one-shot hardware probe only. This is NOT a gameplay
+    // effect: a jump command is merely the operator's test trigger.
+    static const bool rumble_probe=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)==1 && value[0]==L'1';
+    }();
+    static bool rumble_tested=false;
+    if(rumble_probe && !rumble_tested && foreground && sample.connected &&
+       context==r2fix::PadContext::gameplay && transitions.eligible &&
+       (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump))) {
+        rumble_tested=true;
+        const bool ok=pads.rumble(16384u,24576u,150u);
+        log_line(ok?"RUNTIME-SDL3-RUMBLE: probe=accepted duration_ms=150 diagnostic-only=1":
+                    "RUNTIME-SDL3-RUMBLE: probe=unavailable diagnostic-only=1");
+    }
     if(g_log)g_targeted_pad_trace.observe(sample,transitions,
         [&](r2fix::PadAction action,const r2fix::PadTraceState& state,bool exhausted) {
             char line[220]{};
