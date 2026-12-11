@@ -6175,7 +6175,6 @@ std::uint32_t g_sdl_input_scene = 0;
 std::uint32_t g_sdl_input_actions = 0;
 r2fix::PadMovement g_sdl_input_movement{};
 DWORD g_sdl_input_tick = 0;
-thread_local bool g_sdl_native_joystick_owned=false;
 thread_local r2fix::TargetedPadTrace g_targeted_pad_trace;
 const char* targeted_pad_name(r2fix::PadAction action) noexcept {
     using r2fix::PadAction;
@@ -6742,36 +6741,82 @@ float __cdecl ipt_gameplay_y(void* entry) { return ipt_gameplay_axis(entry,true)
 // calculates directional bits (497050) and history (4970C0).
 // Neutralize that normalized output only; keep COM acquisition, status,
 // keyboard GetDeviceState(256), and the native direction/history logic.
+// The approved original engine can store mutable state in existing RWX
+// regions under Wine (also observed by the intro replay audit). Accept
+// already writable RW/RWX pages only; never change page permissions.
+constexpr bool native_joystick_writable_page(DWORD protection) noexcept {
+    const auto access=protection&0xffu;
+    return !(protection&(PAGE_GUARD|PAGE_NOACCESS)) &&
+           (access==PAGE_READWRITE || access==PAGE_EXECUTE_READWRITE);
+}
+static_assert(native_joystick_writable_page(PAGE_READWRITE));
+static_assert(native_joystick_writable_page(PAGE_EXECUTE_READWRITE));
+static_assert(!native_joystick_writable_page(PAGE_READWRITE|PAGE_GUARD));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_READWRITE|PAGE_GUARD));
+static_assert(!native_joystick_writable_page(PAGE_NOACCESS));
+static_assert(!native_joystick_writable_page(PAGE_READONLY));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_READ));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE));
+static_assert(!native_joystick_writable_page(PAGE_WRITECOPY));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_WRITECOPY));
 using NativeJoystickPoll=unsigned short (__cdecl*)(void*);
-unsigned short __cdecl sdl_owned_joystick_poll(void* device) noexcept {
+unsigned short __cdecl exclusive_sdl3_joystick_poll(void* device) noexcept {
     const auto original=reinterpret_cast<NativeJoystickPoll>(intro_game_base()+0x96DE0u);
     const auto result=original(device);
-    if(result!=1u || !g_sdl_native_joystick_owned ||
-       g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||
-       DWORD(GetTickCount()-g_sdl_input_tick)>100u ||
-       !game_window_is_foreground() ||
-       g_sdl_input_context==r2fix::PadContext::inactive ||
-       g_sdl_input_context==r2fix::PadContext::cinematic) return result;
+    // Disable native joystick output regardless of SDL3 connection,
+    // foreground, initialization or semantic context. SDL3 alone owns
+    // controller commands; its existing delivery/focus gate is separate.
+    static std::atomic<bool> entered{false}, failed_poll{false},
+        unreadable{false}, unwritable{false}, reported{false};
+    if(!entered.exchange(true))
+        log_line("RUNTIME-SDL3: native-joystick-poll=entered policy=exclusive-sdl3");
+    if(result!=1u) {
+        if(!failed_poll.exchange(true)) {
+            char msg[128]{};
+            std::snprintf(msg,sizeof(msg),"RUNTIME-SDL3: native-joystick-poll=non-success result=%u",unsigned(result));
+            log_line(msg);
+        }
+        return result;
+    }
     std::uint32_t state=0;
     std::uint32_t words[9]{};
     const auto ptr=reinterpret_cast<std::uintptr_t>(device);
     if(!ipt_read(ptr+8u,&state,4) || !state ||
-       !ipt_read(state,words,sizeof(words)))return result;
-    if(!r2fix::neutralize_native_joystick(true,true,true,true,words,9))return result;
+       !ipt_read(state,words,sizeof(words))) {
+        if(!unreadable.exchange(true))
+            log_line("RUNTIME-SDL3: native-joystick-neutralization=refused reason=unreadable-state");
+        return result;
+    }
+    if(!r2fix::neutralize_native_joystick(true,words,9))return result;
     // Write only the two verified ranges, never flags/direction bits.
     // Direction/history are recomputed by the original caller.
     MEMORY_BASIC_INFORMATION page{};
-    if(VirtualQuery(reinterpret_cast<void*>(state),&page,sizeof(page))!=sizeof(page) ||
-       page.State!=MEM_COMMIT || (page.Protect&(PAGE_GUARD|PAGE_NOACCESS)) ||
-       (page.Protect&0xffu)!=PAGE_READWRITE ||
-       std::uintptr_t(state)<reinterpret_cast<std::uintptr_t>(page.BaseAddress) ||
-       page.RegionSize<sizeof(words) ||
-       std::uintptr_t(state)-reinterpret_cast<std::uintptr_t>(page.BaseAddress)>page.RegionSize-sizeof(words))
+    const bool queried=VirtualQuery(reinterpret_cast<void*>(state),&page,sizeof(page))==sizeof(page);
+    const auto base=reinterpret_cast<std::uintptr_t>(page.BaseAddress);
+    const bool bounded=queried && std::uintptr_t(state)>=base &&
+        page.RegionSize>=sizeof(words) &&
+        std::uintptr_t(state)-base<=page.RegionSize-sizeof(words);
+    if(!queried || page.State!=MEM_COMMIT ||
+       !native_joystick_writable_page(page.Protect) || !bounded) {
+        if(!unwritable.exchange(true)) {
+            char msg[224]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3: native-joystick-neutralization=refused reason=unwritable-state queried=%u committed=%u protect=0x%lX bounds=%u",
+                unsigned(queried),unsigned(page.State==MEM_COMMIT),
+                static_cast<unsigned long>(page.Protect),unsigned(bounded));
+            log_line(msg);
+        }
         return result;
+    }
     std::memcpy(reinterpret_cast<void*>(state+4u),words+1,4u);
     std::memcpy(reinterpret_cast<void*>(state+12u),words+3,24u);
-    static bool reported=false;
-    if(!reported){reported=true;log_line("RUNTIME-SDL3: native-joystick-neutralized=1 source=retail-DirectInput-poll96DE0 keyboard=preserved");}
+    if(!reported.exchange(true)) {
+        char msg[200]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3: native-joystick-neutralized=1 source=retail-DirectInput-poll96DE0 policy=exclusive-sdl3 keyboard=preserved protect=0x%lX",
+            static_cast<unsigned long>(page.Protect));
+        log_line(msg);
+    }
     return result;
 }
 void install_ipt_gameplay_hooks() {
@@ -6789,7 +6834,7 @@ void install_ipt_gameplay_hooks() {
         {0x2E7ADu,{0xE8,0x0E,0x03,0x00,0x00},reinterpret_cast<std::uintptr_t>(&ipt_gameplay_predicate)},
         {0x6E755u,{0xE8,0x76,0x01,0xFC,0xFF},reinterpret_cast<std::uintptr_t>(&ipt_gameplay_x)},
         {0x6E774u,{0xE8,0x57,0x01,0xFC,0xFF},reinterpret_cast<std::uintptr_t>(&ipt_gameplay_y)},
-        {0x96ACAu,{0xE8,0x11,0x03,0x00,0x00},reinterpret_cast<std::uintptr_t>(&sdl_owned_joystick_poll)}
+        {0x96ACAu,{0xE8,0x11,0x03,0x00,0x00},reinterpret_cast<std::uintptr_t>(&exclusive_sdl3_joystick_poll)}
     };
     // Verify all sites before changing any, then acquire all protections.
     for(const auto& s:sites)if(std::memcmp(base+s.rva,s.expected,5)!=0) {
@@ -6995,7 +7040,6 @@ void poll_sdl3_native() noexcept {
     observe_native_ipt_readonly(context);
     g_sdl_loading_device.store(sample.connected ? sample.device_id : 0u,
                                std::memory_order_release);
-    g_sdl_native_joystick_owned=sample.connected && sample.device_id!=0 && foreground;
     g_sdl_input_context = context;
     g_sdl_input_scene = scene;
     g_sdl_input_actions = transitions.held;

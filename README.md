@@ -120,6 +120,7 @@ Log=1
 FPSLimit=60
 VSync=1
 AspectRatio=Auto
+LoadingImageFilter=Lanczos3
 
 [Features]
 SkipCinematics=1
@@ -138,7 +139,8 @@ LoadingTransitionDuration=1500
 | RemoveDialogueBackgrounds | Hide native dialogue rectangles |
 | RemoveCinematicBars | Expand recognized cinematic viewports, not 4:3 sidebars |
 | MusicInPauseMenu | Keep native level music during ESC pause |
-| LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 1500 targets 1.5 seconds across native progress updates; actual loading time may differ. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
+| LoadingImageFilter | Original = previous bilinear behavior; Bicubic or Lanczos3 (default) = direct output-size interpolation of authenticated original loading art, with native progress/unknown pixels preserved via the previous linear sampling path. Unsupported frames fall back automatically. |
+| LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 1500 targets 1.5 seconds across native progress updates; actual loading time may differ. The authenticated first Ubisoft startup image is held for this duration after its first successful presentation, once per launch. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
 | Log | 1 for diagnostics; 0 leaves existing logs untouched |
 
 Set a feature to 0 to disable it. On the first successful verified game

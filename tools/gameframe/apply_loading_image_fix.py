@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 
 // Experimental per-loading-frame cadence, not a game-wide FPS limit.
 // 35 native progress swaps span 34 * 44 ms ~= 1.50 seconds by default.
-// Never wait for the first candidate or any non-loading swap.
+// Normal loading pacing never waits for the first candidate or non-loading swap.
+// A separately authenticated startup logo has a one-time visible hold.
 const DEFAULT_DURATION_MS: u64 = 1500;
 const MAX_DURATION_MS: u64 = 10000;
 const NATIVE_PROGRESS_GAPS: u64 = 34;
@@ -50,6 +51,8 @@ thread_local! {
     static CANDIDATE: Cell<bool> = const { Cell::new(false) };
     static PREVIOUS: Cell<Option<Instant>> = const { Cell::new(None) };
     static SKIP: Cell<SkipLatch> = const { Cell::new(SkipLatch::new()) };
+    static STARTUP: Cell<StartupHold> = const { Cell::new(StartupHold::new()) };
+    static SWAP_OK: Cell<bool> = const { Cell::new(false) };
 }
 // A fresh edge within one recognized loading episode cancels only its extra
 // pacing. Held menu-confirm keys, focus changes and the next episode cannot
@@ -119,18 +122,41 @@ fn sample_input() -> Option<u32> {
 #[cfg(not(windows))]
 fn sample_input() -> Option<u32> { None }
 
+// Once per process; mode changes clear only the pending candidate.
+#[derive(Clone,Copy)]
+struct StartupHold { pending: Option<bool>, decided: bool }
+impl StartupHold {
+    const fn new()->Self { Self {pending:None,decided:false} }
+    fn drawn(&mut self, logo:Option<bool>) { self.pending=logo; }
+    fn presented(&mut self, success:bool)->bool {
+        let pending=self.pending.take();
+        if self.decided || !success {return false;}
+        if let Some(logo)=pending {self.decided=true; return logo;}
+        false
+    }
+}
+pub fn note_swap_result(success:bool) { SWAP_OK.with(|v|v.set(success)); }
+fn startup_drawn(logo:Option<bool>) {
+    STARTUP.with(|c|{let mut s=c.get();s.drawn(logo);c.set(s);});
+}
+fn startup_presented(success:bool)->bool {
+    STARTUP.with(|c|{let mut s=c.get();let hold=s.presented(success);c.set(s);hold})
+}
 fn wait_duration(candidate: bool, elapsed: Option<Duration>, period: Duration) -> Duration {
     if !candidate { return Duration::ZERO; }
     elapsed.map(|d| period.saturating_sub(d)).unwrap_or_default()
 }
-pub fn loading_drawn() {
+pub fn loading_drawn(logo: Option<bool>) {
+    startup_drawn(logo);
     CANDIDATE.with(|c| c.set(true));
 }
 pub fn cancel_candidate() {
     // A subsequent clear can erase the full-screen upload before presentation.
+    startup_drawn(None);
     CANDIDATE.with(|c| c.set(false));
 }
 pub fn before_present() -> u32 {
+    SWAP_OK.with(|v|v.set(false));
     let candidate = CANDIDATE.with(Cell::get);
     let period = period_for_duration(loading_duration_ms());
     if !candidate || period.is_zero() || SKIP.with(|s| s.get().skipped) { return 0; }
@@ -151,12 +177,37 @@ pub fn before_present() -> u32 {
         std::thread::sleep(remaining.min(Duration::from_millis(8)));
     }
 }
-pub fn after_present() {
+pub fn after_present() -> Option<(u64,u64,u32)> {
     let candidate = CANDIDATE.with(|c| c.replace(false));
-    PREVIOUS.with(|p| p.set(if candidate { Some(Instant::now()) } else { None }));
+    let now=Instant::now();
+    PREVIOUS.with(|p| p.set(if candidate { Some(now) } else { None }));
+    let hold=startup_presented(candidate && SWAP_OK.with(|v|v.replace(false)));
     if !candidate { SKIP.with(|s| s.set(SkipLatch::new())); }
+    if !hold {return None;}
+    let requested=loading_duration_ms();
+    let deadline=now+Duration::from_millis(requested);
+    let mut skipped=0;
+    // Keep the already presented physical image on screen; never sleep
+    // before its first successful swap.
+    while !SKIP.with(|s|s.get().skipped) {
+        let remaining=deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero(){break;}
+        skipped=SKIP.with(|cell| {
+            let mut state=cell.get();
+            let edges=state.observe(sample_input());
+            cell.set(state);
+            edges
+        });
+        if skipped!=0{break;}
+        std::thread::sleep(remaining.min(Duration::from_millis(8)));
+    }
+    let elapsed=now.elapsed().as_millis() as u64;
+    SKIP.with(|s|s.set(SkipLatch::new()));
+    Some((requested,elapsed,skipped))
 }
 pub fn reset() {
+    startup_drawn(None);
+    SWAP_OK.with(|v|v.set(false));
     CANDIDATE.with(|c| c.set(false));
     PREVIOUS.with(|p| p.set(None));
     SKIP.with(|s| s.set(SkipLatch::new()));
@@ -191,6 +242,27 @@ pub fn rect(loading_art: bool, x: u32, y: u32, w: u32, h: u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_logo_only_after_verified_success_and_once() {
+        let mut s=StartupHold::new();
+        s.drawn(None);
+        assert!(!s.presented(true));
+        s.drawn(Some(true));
+        assert!(!s.presented(false));
+        s.drawn(Some(true));
+        assert!(s.presented(true));
+        s.drawn(Some(true));
+        assert!(!s.presented(true));
+        let mut late=StartupHold::new();
+        late.drawn(Some(false));
+        assert!(!late.presented(true));
+        late.drawn(Some(true));
+        assert!(!late.presented(true));
+        let mut cancelled=StartupHold::new();
+        cancelled.drawn(Some(true));
+        cancelled.drawn(None);
+        assert!(!cancelled.presented(true));
+    }
     #[test]
     fn cadence_only_waits_between_consecutive_candidates() {
         let p=period_for_duration(DEFAULT_DURATION_MS);
@@ -313,14 +385,22 @@ def install(root: pathlib.Path) -> None:
                       "        four_three_loading: loading_art, pipeline: !l.bypass })")
     d = replace_exact(d,
                       "        let same = g.lfb_size == (img.w, img.h);",
-                      "        let (restored, source_report) = if img.four_three_loading && !g.frame.front {\n"
-                      "            crate::loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline)\n"
-                      "        } else { (None, String::new()) };\n"
+                      "        let (restored, source_report, upload_size, startup_logo) = if img.four_three_loading && !g.frame.front {\n"
+                      "            let output = if u64::from(g.frame.w)*3 == u64::from(g.frame.h)*4 { (g.frame.ow,g.frame.oh) } else { (0,0) };\n"
+                      "            crate::loading_art_source::restore(&img.rgba, img.w, img.h, !img.pipeline, output.0, output.1)\n"
+                      "        } else { (None, String::new(), (img.w,img.h), None) };\n"
                       "        let upload = restored.as_deref().unwrap_or(&img.rgba);\n"
-                      "        let same = g.lfb_size == (img.w, img.h);")
+                      "        let same = g.lfb_size == upload_size;")
     d = replace_exact(d,
                       "img.rgba.as_ptr().cast());",
                       "upload.as_ptr().cast());", 2)
+    d = replace_exact(d,"g.lfb_size = (img.w, img.h);","g.lfb_size = upload_size;")
+    # TexSubImage2D and TexImage2D have different signatures: the latter
+    # has the required border argument between the dimensions and format.
+    d = replace_exact(d,"img.w as i32, img.h as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",
+                      "upload_size.0 as i32, upload_size.1 as i32, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());")
+    d = replace_exact(d,"img.w as i32, img.h as i32, 0, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());",
+                      "upload_size.0 as i32, upload_size.1 as i32, 0, RGBA, UNSIGNED_BYTE, upload.as_ptr().cast());")
     d = replace_exact(d,
                       "let filter = if crate::config::get().lfb_linear { LINEAR } else { NEAREST };",
                       "let filter = if img.four_three_loading || crate::config::get().lfb_linear { LINEAR } else { NEAREST };")
@@ -344,7 +424,7 @@ def install(root: pathlib.Path) -> None:
                       "            }\n"
                       "            (gl.DrawArrays)(0x0005, 0, 4);\n"
                       "            if img.four_three_loading && !g.frame.front {\n"
-                      "                crate::loading_image_fix::loading_drawn();\n"
+                      "                crate::loading_image_fix::loading_drawn(startup_logo);\n"
                       "                crate::render_probe::loading_drawn(g.frame.ow, g.frame.oh);\n"
                       "                crate::render_probe::loading_source(&source_report, &img.rgba, img.w, img.h);\n"
                       "            }")
@@ -353,8 +433,10 @@ def install(root: pathlib.Path) -> None:
                       "                    let skipped = crate::loading_image_fix::before_present();\n"
                       "                    if skipped != 0 { crate::render_probe::loading_skipped(skipped); }\n"
                       "                    unsafe { g.frame.present(&g.gl, &g.programs.present, self.state.gamma, cw, ch, g.dc) };\n"
-                      "                    crate::loading_image_fix::after_present();\n"
-                      "                    crate::render_probe::loading_presented();")
+                      "                    crate::render_probe::loading_presented();\n"
+                      "                    if let Some((requested,elapsed,skip)) = crate::loading_image_fix::after_present() {\n"
+                      "                        crate::render_probe::startup_logo_hold(requested,elapsed,skip);\n"
+                      "                    }")
     d = replace_exact(d,
                       "    unsafe fn clear(&mut self, color: u32, alpha: u32, depth: u32) {",
                       "    unsafe fn clear(&mut self, color: u32, alpha: u32, depth: u32) {\n"

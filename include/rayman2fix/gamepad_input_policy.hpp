@@ -205,9 +205,13 @@ constexpr bool pad_may_take_owner(bool foreground,bool owner_active,
 // button mask at +4 and six signed, center-relative axes at +0xc..0x20.
 // Neutralize only those fields, before the native direction/history
 // update. Preserve flags, padding, and the keyboard's independent path.
-inline bool neutralize_native_joystick(bool sdl_owner,bool fresh,bool supported_context,
+// SDL3 is the sole controller backend in the packaged runtime. A
+// successful verified native joystick poll must be neutral even before
+// SDL3 initialization, with no controller connected, or outside a known
+// SDL3 delivery context. The separate SDL3 delivery gate remains intact.
+inline bool neutralize_native_joystick(
     bool poll_success,std::uint32_t* words,std::size_t count) noexcept {
-    if(!sdl_owner||!fresh||!supported_context||!poll_success||!words||count!=9u)return false;
+    if(!poll_success||!words||count!=9u)return false;
     words[1]=0;
     for(unsigned i=3;i<9;++i)words[i]=0;
     return true;

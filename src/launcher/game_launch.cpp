@@ -235,6 +235,7 @@ ChildProcessResult run_child_process(
     ScopedChildEnvironment fps_limit(L"RAYMAN2FIX_FPS_LIMIT");
     ScopedChildEnvironment vsync(L"RAYMAN2FIX_VSYNC");
     ScopedChildEnvironment loading_duration(L"RAYMAN2FIX_LOADING_TRANSITION_DURATION");
+    ScopedChildEnvironment loading_filter(L"RAYMAN2FIX_LOADING_IMAGE_FILTER");
     ScopedChildEnvironment glide_probe(L"RAYMAN2FIX_GLIDE_PROBE");
     ScopedChildEnvironment cinematic_probe(L"RAYMAN2FIX_CINEMATIC_PROBE");
     // Windows/Wine resolve the verified game/glide2x.dll from the EXE directory.
@@ -243,6 +244,10 @@ ChildProcessResult run_child_process(
         return {false, 0, ERROR_INVALID_PARAMETER};
     if (!loading_duration.set(std::to_wstring(display.loading_transition_duration)))
         return {false, 0, loading_duration.error()};
+    if(display.loading_image_filter!="Original" && display.loading_image_filter!="Bicubic" &&
+       display.loading_image_filter!="Lanczos3")return {false,0,ERROR_INVALID_PARAMETER};
+    if(!loading_filter.set(std::wstring(display.loading_image_filter.begin(),display.loading_image_filter.end())))
+        return {false,0,loading_filter.error()};
     if (!vsync.set(display.vsync ? L"1" : L"0"))
         return {false, 0, vsync.error()};
     if (!glide_probe.set(display.log_enabled ? L"1" : L"0"))
@@ -391,6 +396,7 @@ int launch_verified_game(Startup& startup, bool verify) {
     display.vsync = unchecked_without_ini || configured_vsync(startup.ini_path());
     display.loading_transition_duration = unchecked_without_ini ? kDefaultLoadingTransitionDuration :
         configured_loading_transition_duration(startup.ini_path());
+    display.loading_image_filter = unchecked_without_ini ? "Lanczos3" : configured_loading_image_filter(startup.ini_path());
     display.skip_executable_precheck = !verify;
     display.log_enabled = startup.logging_enabled();
     if (verify) ensure_rayman2_dpi_manifest(root);
@@ -431,6 +437,7 @@ int launch_verified_game(Startup& startup, bool verify) {
                 (display.remove_dialogue_backgrounds ? "1 (verified native dialogue filter)" : "0"));
     startup.log(std::string("FEATURES: RemoveCinematicBars=") +
                 (display.remove_cinematic_bars ? "1 (experimental GLI letterbox filter)" : "0"));
+    startup.log("GRAPHICS: LoadingImageFilter="+display.loading_image_filter);
     startup.log("FEATURES: LoadingTransitionDuration=" + std::to_string(display.loading_transition_duration) + " ms (nominal loading cadence; 0 disables extra pacing)");
     startup.log(std::string("VSYNC: requested=")+(display.vsync?"1":"0")+" (GameFrame WGL swap interval)");
     startup.log("FPS: limiter=" + std::to_string(display.fps_limit) +

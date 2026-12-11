@@ -40,15 +40,26 @@ int main(int argc, char** argv) {
         {
             const auto ini=launcher_root/"Rayman2Fix.ini";
             write(ini,"[Features]\nSkipCinematics=1\n");
+            check(r2fix::configured_loading_image_filter(ini)=="Lanczos3","missing filter defaults to Lanczos3");
             check(r2fix::configured_loading_transition_duration(ini)==1500,
                   "missing loading duration defaults to 1500 ms");
             r2fix::ensure_rayman2fix_ini_options(ini);
             {
                 std::ifstream in(ini);
                 const std::string contents(std::istreambuf_iterator<char>{in},std::istreambuf_iterator<char>{});
+                check(contents.find("LoadingImageFilter=Lanczos3")!=std::string::npos,"migration adds Lanczos3 by default");
                 check(contents.find("LoadingTransitionDuration=1500")!=std::string::npos,
                       "migration adds default loading duration");
             }
+            for(const char* mode:{"Original","Bicubic","Lanczos3"}) {
+                write(ini,std::string("[Graphics]\nLoadingImageFilter=")+mode+"\n");
+                r2fix::ensure_rayman2fix_ini_options(ini);
+                check(r2fix::configured_loading_image_filter(ini)==mode,"preserve configured loading filter");
+            }
+            write(ini,"[Graphics]\nLoadingImageFilter=unknown\n");
+            bool bad_filter=false;
+            try{r2fix::ensure_rayman2fix_ini_options(ini);}catch(const std::runtime_error&){bad_filter=true;}
+            check(bad_filter,"reject invalid loading filter");
             for(unsigned ms:{0u,1200u,4000u,10000u}) {
                 write(ini,"[Features]\nLoadingTransitionDuration="+std::to_string(ms)+"\n");
                 r2fix::ensure_rayman2fix_ini_options(ini);

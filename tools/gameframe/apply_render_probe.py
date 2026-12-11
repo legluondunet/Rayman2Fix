@@ -211,7 +211,13 @@ fn timing_end(start: Option<Instant>, present: bool, failed: bool) {
     }
 }
 pub fn timing_submit(start: Option<Instant>) { timing_end(start,false,false); }
-pub fn timing_present(start: Option<Instant>, succeeded: bool) { timing_end(start,true,!succeeded); }
+pub fn timing_present(start: Option<Instant>, succeeded: bool) {
+    crate::loading_image_fix::note_swap_result(succeeded);
+    timing_end(start,true,!succeeded);
+}
+pub fn startup_logo_hold(requested:u64,elapsed:u64,skip:u32) {
+    line(&format!("STARTUP-LOGO: image=UbiSoft.gf requested_ms={requested} held_ms={elapsed} skip_mask={skip} successful_swap=1"));
+}
 
  // Presentation sync is independent of diagnostic logging and the producer
  // FPS cap. Call only with the render thread's current WGL context.
