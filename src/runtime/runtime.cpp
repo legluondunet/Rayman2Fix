@@ -6707,6 +6707,24 @@ float __cdecl ipt_gameplay_y(void* entry) { return ipt_gameplay_axis(entry,true)
 // calculates directional bits (497050) and history (4970C0).
 // Neutralize that normalized output only; keep COM acquisition, status,
 // keyboard GetDeviceState(256), and the native direction/history logic.
+// The approved original engine can store mutable state in existing RWX
+// regions under Wine (also observed by the intro replay audit). Accept
+// already writable RW/RWX pages only; never change page permissions.
+constexpr bool native_joystick_writable_page(DWORD protection) noexcept {
+    const auto access=protection&0xffu;
+    return !(protection&(PAGE_GUARD|PAGE_NOACCESS)) &&
+           (access==PAGE_READWRITE || access==PAGE_EXECUTE_READWRITE);
+}
+static_assert(native_joystick_writable_page(PAGE_READWRITE));
+static_assert(native_joystick_writable_page(PAGE_EXECUTE_READWRITE));
+static_assert(!native_joystick_writable_page(PAGE_READWRITE|PAGE_GUARD));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_READWRITE|PAGE_GUARD));
+static_assert(!native_joystick_writable_page(PAGE_NOACCESS));
+static_assert(!native_joystick_writable_page(PAGE_READONLY));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_READ));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE));
+static_assert(!native_joystick_writable_page(PAGE_WRITECOPY));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_WRITECOPY));
 using NativeJoystickPoll=unsigned short (__cdecl*)(void*);
 unsigned short __cdecl exclusive_sdl3_joystick_poll(void* device) noexcept {
     const auto original=reinterpret_cast<NativeJoystickPoll>(intro_game_base()+0x96DE0u);
@@ -6739,20 +6757,32 @@ unsigned short __cdecl exclusive_sdl3_joystick_poll(void* device) noexcept {
     // Write only the two verified ranges, never flags/direction bits.
     // Direction/history are recomputed by the original caller.
     MEMORY_BASIC_INFORMATION page{};
-    if(VirtualQuery(reinterpret_cast<void*>(state),&page,sizeof(page))!=sizeof(page) ||
-       page.State!=MEM_COMMIT || (page.Protect&(PAGE_GUARD|PAGE_NOACCESS)) ||
-       (page.Protect&0xffu)!=PAGE_READWRITE ||
-       std::uintptr_t(state)<reinterpret_cast<std::uintptr_t>(page.BaseAddress) ||
-       page.RegionSize<sizeof(words) ||
-       std::uintptr_t(state)-reinterpret_cast<std::uintptr_t>(page.BaseAddress)>page.RegionSize-sizeof(words)) {
-        if(!unwritable.exchange(true))
-            log_line("RUNTIME-SDL3: native-joystick-neutralization=refused reason=unwritable-state");
+    const bool queried=VirtualQuery(reinterpret_cast<void*>(state),&page,sizeof(page))==sizeof(page);
+    const auto base=reinterpret_cast<std::uintptr_t>(page.BaseAddress);
+    const bool bounded=queried && std::uintptr_t(state)>=base &&
+        page.RegionSize>=sizeof(words) &&
+        std::uintptr_t(state)-base<=page.RegionSize-sizeof(words);
+    if(!queried || page.State!=MEM_COMMIT ||
+       !native_joystick_writable_page(page.Protect) || !bounded) {
+        if(!unwritable.exchange(true)) {
+            char msg[224]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3: native-joystick-neutralization=refused reason=unwritable-state queried=%u committed=%u protect=0x%lX bounds=%u",
+                unsigned(queried),unsigned(page.State==MEM_COMMIT),
+                static_cast<unsigned long>(page.Protect),unsigned(bounded));
+            log_line(msg);
+        }
         return result;
     }
     std::memcpy(reinterpret_cast<void*>(state+4u),words+1,4u);
     std::memcpy(reinterpret_cast<void*>(state+12u),words+3,24u);
-    if(!reported.exchange(true))
-        log_line("RUNTIME-SDL3: native-joystick-neutralized=1 source=retail-DirectInput-poll96DE0 policy=exclusive-sdl3 keyboard=preserved");
+    if(!reported.exchange(true)) {
+        char msg[200]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3: native-joystick-neutralized=1 source=retail-DirectInput-poll96DE0 policy=exclusive-sdl3 keyboard=preserved protect=0x%lX",
+            static_cast<unsigned long>(page.Protect));
+        log_line(msg);
+    }
     return result;
 }
 void install_ipt_gameplay_hooks() {
