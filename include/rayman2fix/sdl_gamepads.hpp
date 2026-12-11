@@ -29,6 +29,9 @@ private:
     void* pad_ = nullptr;
     void* rumble_pad_ = nullptr;
     bool rumble_eligible_ = false;
+    unsigned long rumble_started_ = 0;
+    std::uint32_t rumble_duration_ = 0;
+    unsigned rumble_stop_reports_ = 0;
     unsigned long owner_ = 0;
     unsigned long next_scan_ = 0;
     bool scan_due_ = true;
