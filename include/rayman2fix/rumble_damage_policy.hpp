@@ -22,11 +22,14 @@ public:
         previous_=next;
         // Never replay effects after a context/owner/actor transition or
         // changes to the health capacity. Only observed, ordinary losses.
+        // Behaviour 2 and 3 HP edges were reproduced during piranha
+        // attacks in the V2 and Xbox tests; an unchanged HP is silent.
         return old.valid() && old.scene==next.scene && old.actor==next.actor &&
             old.model==next.model && old.device==next.device &&
             old.max_hp==next.max_hp && old.cap==next.cap &&
             old.hp>next.hp && next.hp>0 &&
-            (next.behaviour==14 || next.behaviour==18);
+            (next.behaviour==2 || next.behaviour==3 ||
+             next.behaviour==14 || next.behaviour==18);
     }
 };
 } // namespace r2fix

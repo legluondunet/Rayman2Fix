@@ -60,6 +60,23 @@ int main() {
         check(!gate.update(h),"invalid sample clears baseline");
     }
     {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,7,30,110,2};
+        check(!gate.update(h),"behaviour 2 baseline");
+        h.hp=4;
+        check(gate.update(h) && !gate.update(h),"observed behaviour 2 damage edge, no repeat");
+        h.behaviour=3;
+        check(!gate.update(h),"behaviour change without damage silent");
+        h.hp=1;
+        check(gate.update(h) && !gate.update(h),"observed behaviour 3 damage edge, no repeat");
+        h.hp=0;
+        check(!gate.update(h),"fatal edge remains excluded");
+        h.hp=15;
+        check(!gate.update(h),"respawn silent in expanded gate");
+        h.hp=12;h.scene=3;
+        check(!gate.update(h),"new scene silent in expanded gate");
+    }
+    {
         const auto empty=pad_hd_pixel({},pad_hd_coverage(0,0),0);
         const auto tint=pad_hd_pixel({},pad_hd_coverage(200,200),0);
         const auto edge=pad_hd_pixel({},pad_hd_coverage(100,0),0);
