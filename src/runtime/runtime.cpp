@@ -7009,7 +7009,7 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:0u;
     }();
     if(rumble_probe==2u || rumble_probe==3u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,rumble_probe==3u);
@@ -7021,6 +7021,25 @@ void poll_sdl3_native() noexcept {
         const bool ok=pads.rumble(16384u,24576u,150u);
         log_line(ok?"RUNTIME-SDL3-RUMBLE: probe=accepted duration_ms=150 diagnostic-only=1":
                     "RUNTIME-SDL3-RUMBLE: probe=unavailable diagnostic-only=1");
+    }
+    // Mode 4 is an isolated repeatability test using the identical
+    // motor parameters as the damage pilot, not game HP/AI state.
+    // Six manual requests maximum; no background or automatic pulses.
+    static unsigned repeat_count=0;
+    static DWORD repeat_last=0;
+    if(rumble_probe==4u && repeat_count<6u && foreground && sample.connected &&
+       context==r2fix::PadContext::gameplay && transitions.eligible &&
+       (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump)) &&
+       (!repeat_count || DWORD(poll_now-repeat_last)>=1000u)) {
+        repeat_last=poll_now;
+        ++repeat_count;
+        const bool ok=pads.rumble(49152u,49152u,250u);
+        char msg[220]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-REPEAT: n=%u device=%u scene=%u t_ms=%lu result=%s duration_ms=250 low=49152 high=49152 diagnostic-only=1",
+            repeat_count,unsigned(sample.device_id),unsigned(scene),
+            static_cast<unsigned long>(poll_now),ok?"accepted":"unavailable");
+        log_line(msg);
     }
     if(g_log)g_targeted_pad_trace.observe(sample,transitions,
         [&](r2fix::PadAction action,const r2fix::PadTraceState& state,bool exhausted) {
@@ -7849,10 +7868,10 @@ void __cdecl native_2d_percent_sprite(void* viewport,
         if(!reported){reported=true;log_line("RUNTIME-MAP-TRANSITION: full-width=1 source=GLI-Frame original-material-preserved=1");}
     }
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
-    // Owner reproduced the retry screen with a native full-screen GLI
-    // frame immediately after the verified main player's death (HP 0,
-    // normal behaviour 21). Exempt only that frame while the same live
-    // death state is present. No changes to glyphs, material or timing.
+    // Build 2234 owner log: the death starts in behaviour 21 but the
+    // exact full-screen GLI frame is drawn in behaviours 43 and 44
+    // (HP 0, same authenticated player). Only those observed frame
+    // states are exempt. No changes to glyphs, material or timing.
     // The full-screen source geometry alone is not an authorization.
     if(r2fix::map_transition_full_width(true,producer==Native2DProducer::Frame,
                                       xmin,ymin,xmax,ymax)) {
@@ -7868,7 +7887,7 @@ void __cdecl native_2d_percent_sprite(void* viewport,
                 actor.count==46 && actor.standard<=0xffffffffu-0x21u &&
                 read_u8(std::uintptr_t(actor.standard)+0x21u,hp);
             const int behaviour=valid?jail20_behaviour(actor):-1;
-            const bool retry=valid && hp==0 && behaviour==21;
+            const bool retry=valid && hp==0 && (behaviour==43 || behaviour==44);
             if(retry) { left=xmin; right=xmax; }
             // Bounded report on state changes, including rejected frames.
             static unsigned retry_reports=0;
