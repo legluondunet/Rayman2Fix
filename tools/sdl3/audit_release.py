@@ -22,6 +22,7 @@ REQUIRED_EXPORTS = {
     "SDL_GetGamepadID", "SDL_GetGamepadName", "SDL_GetGamepadType", "SDL_GetGamepadAxis",
     "SDL_GetGamepadVendor", "SDL_GetGamepadProduct",
     "SDL_GetGamepadButton", "SDL_SetGamepadEventsEnabled", "SDL_UpdateGamepads",
+    "SDL_RumbleGamepad",
 }
 
 
