@@ -6829,6 +6829,59 @@ void install_ipt_gameplay_hooks() {
     log_line("RUNTIME-SDL3: IPT-hooks-installed=1 predicate+two-analog-consumers+native-joystick-poll scope=verified-playable-levels");
 }
 
+// Opt-in read-only observation. The documented PC StandardGame layout
+// distinguishes current/max/max-max health (0x21/22/23). The live
+// Rayman root and actor backlink are checked on each observation.
+// Behaviour 14 is a research candidate, not an authorized effect site.
+void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
+                              std::uint32_t scene) noexcept {
+    struct Observation {
+        std::uint32_t scene=0,so=0,model=0;
+        int hp=-1,max=-1,cap=-1,behaviour=-1;
+    };
+    static Observation previous{};
+    static unsigned reports=0;
+    if(!g_log || reports>=240u) return;
+    if(!foreground || context!=r2fix::PadContext::gameplay || !scene) {
+        previous={};
+        return;
+    }
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    std::uint32_t ray=0,family=0,model=0,personal=0;
+    Jail20TraceActor actor{};
+    std::uint8_t hp=0,max_hp=0,cap=0;
+    if(!base || !read_u32(base+kRaymanSuperObjectRva,ray) ||
+       !jail20_actor(ray,actor) ||
+       !jail20_field(actor.standard,0,family) ||
+       !jail20_field(actor.standard,4,model) ||
+       !jail20_field(actor.standard,8,personal) ||
+       actor.standard>0xffffffffu-0x23u ||
+       !read_u8(std::uintptr_t(actor.standard)+0x21u,hp) ||
+       !read_u8(std::uintptr_t(actor.standard)+0x22u,max_hp) ||
+       !read_u8(std::uintptr_t(actor.standard)+0x23u,cap)) {
+        previous={};
+        return;
+    }
+    const int behaviour=jail20_behaviour(actor);
+    if(behaviour<0) { previous={}; return; }
+    const bool baseline=previous.scene!=scene || previous.so!=ray ||
+                        previous.model!=actor.model || previous.hp<0;
+    const bool health_changed=hp!=previous.hp || max_hp!=previous.max || cap!=previous.cap;
+    const bool hit_candidate_edge=(behaviour==14)!=(previous.behaviour==14);
+    if(baseline || health_changed || hit_candidate_edge) {
+        char msg[300]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u diagnostic-only=1",
+            static_cast<unsigned long>(GetTickCount()),unsigned(scene),
+            unsigned(family),unsigned(model),unsigned(personal),unsigned(actor.count),
+            unsigned(hp),unsigned(max_hp),unsigned(cap),behaviour,
+            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline));
+        log_line(msg);
+        ++reports;
+    }
+    previous={scene,ray,actor.model,int(hp),int(max_hp),int(cap),behaviour};
+}
+
 // Scoped native routes: authenticated MENU/VIDEO, Pause, Mapmonde and playable levels.
 void poll_sdl3_native() noexcept {
     static r2fix::SdlGamepads pads;
@@ -6924,12 +6977,14 @@ void poll_sdl3_native() noexcept {
     const auto transitions = gate.update(sample);
     // Explicit, one-shot hardware probe only. This is NOT a gameplay
     // effect: a jump command is merely the operator's test trigger.
-    static const bool rumble_probe=[] {
+    static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)==1 && value[0]==L'1';
+        if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:0u;
     }();
+    if(rumble_probe==2u) observe_rumble_gameplay(foreground,context,scene);
     static bool rumble_tested=false;
-    if(rumble_probe && !rumble_tested && foreground && sample.connected &&
+    if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&
        (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump))) {
         rumble_tested=true;
