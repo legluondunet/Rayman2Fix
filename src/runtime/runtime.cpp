@@ -7009,7 +7009,7 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:0u;
     }();
     if(rumble_probe==2u || rumble_probe==3u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,rumble_probe==3u);
@@ -7027,18 +7027,24 @@ void poll_sdl3_native() noexcept {
     // Six manual requests maximum; no background or automatic pulses.
     static unsigned repeat_count=0;
     static DWORD repeat_last=0;
-    if(rumble_probe==4u && repeat_count<6u && foreground && sample.connected &&
+    if((rumble_probe==4u || rumble_probe==5u) && repeat_count<6u && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&
        (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump)) &&
        (!repeat_count || DWORD(poll_now-repeat_last)>=1000u)) {
         repeat_last=poll_now;
         ++repeat_count;
-        const bool ok=pads.rumble(49152u,49152u,250u);
-        char msg[220]{};
+        // Mode 5 isolates each motor: first three high-frequency only,
+        // last three low-frequency only. Keep the same duration/strength
+        // and all existing focus, owner and finite-pulse guards.
+        const std::uint16_t low=rumble_probe==5u && repeat_count<=3u?0u:49152u;
+        const std::uint16_t high=rumble_probe==5u && repeat_count>3u?0u:49152u;
+        const bool ok=pads.rumble(low,high,250u);
+        char msg[240]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-SDL3-RUMBLE-REPEAT: n=%u device=%u scene=%u t_ms=%lu result=%s duration_ms=250 low=49152 high=49152 diagnostic-only=1",
+            "RUNTIME-SDL3-RUMBLE-REPEAT: n=%u device=%u scene=%u t_ms=%lu result=%s duration_ms=250 low=%u high=%u diagnostic-only=1 mode=%u",
             repeat_count,unsigned(sample.device_id),unsigned(scene),
-            static_cast<unsigned long>(poll_now),ok?"accepted":"unavailable");
+            static_cast<unsigned long>(poll_now),ok?"accepted":"unavailable",
+            unsigned(low),unsigned(high),rumble_probe);
         log_line(msg);
     }
     if(g_log)g_targeted_pad_trace.observe(sample,transitions,
