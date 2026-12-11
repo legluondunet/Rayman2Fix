@@ -121,7 +121,9 @@ PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
     PadSample sample{};
     if (!api_ || owner_ != GetCurrentThreadId()) return sample;
     rumble_eligible_ = false;
-    if (!foreground || context != PadContext::gameplay) stop_rumble();
+    if (!foreground || context != PadContext::gameplay ||
+        (rumble_pad_ && DWORD(GetTickCount()-rumble_started_)>=rumble_duration_))
+        stop_rumble();
     api_->update();
     bool owner_lost=false;
     for(auto& slot:slots_)if(slot.pad&&!api_->connected(slot.pad)) {
@@ -217,18 +219,31 @@ PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
 
 void SdlGamepads::stop_rumble() noexcept {
     if (!api_ || owner_ != GetCurrentThreadId() || !rumble_pad_) return;
-    if (api_->rumble && api_->connected(rumble_pad_))
-        (void)api_->rumble(rumble_pad_, 0, 0, 0);
+    const bool connected=api_->connected(rumble_pad_);
+    const bool stopped=connected && api_->rumble &&
+        api_->rumble(rumble_pad_,0,0,0);
+    if(logger_ && rumble_stop_reports_<240u) {
+        ++rumble_stop_reports_;
+        logger_(stopped?"RUNTIME-SDL3-RUMBLE: stop=accepted":
+            connected?"RUNTIME-SDL3-RUMBLE: stop=unavailable":
+                      "RUNTIME-SDL3-RUMBLE: stop=disconnected");
+    }
     rumble_pad_ = nullptr;
+    rumble_started_=0;
+    rumble_duration_=0;
 }
 
 bool SdlGamepads::rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms) noexcept {
     if (!api_ || owner_ != GetCurrentThreadId() || !api_->rumble ||
         !rumble_eligible_ || !pad_ || !api_->connected(pad_) ||
         !ms || ms>250u || (!low && !high)) return false;
-    // SDL enforces the finite duration even when game polling is interrupted.
+    // Close the previous pulse explicitly. SDL may optimize an identical
+    // motor request into a deadline extension instead of a driver send.
+    if(rumble_pad_) stop_rumble();
     if (!api_->rumble(pad_,low,high,ms)) return false;
     rumble_pad_=pad_;
+    rumble_started_=GetTickCount();
+    rumble_duration_=ms;
     return true;
 }
 
