@@ -30,6 +30,7 @@
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 #include "rayman2fix/sdl_gamepads.hpp"
 #include "rayman2fix/murfy_prompt_device.hpp"
+#include "rayman2fix/murfy_glyph_probe.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -6139,15 +6140,21 @@ std::atomic<DWORD> g_sdl_input_owner{0};
 // Read-only identity of the already selected SDL gamepad for GameFrame's
 // loading renderer. No cross-thread access to the owner-thread input cache.
 std::atomic<std::uint32_t> g_sdl_loading_device{0};
-// Diagnostic-only readback for the texture renderer; no input is injected.
+// Device selection readback for tutorial text and known glyph art.
 std::atomic<unsigned> g_murfy_prompt_device{0};
+unsigned murfy_runtime_mode() noexcept {
+    static const unsigned mode=[] {
+        wchar_t value[4]{};
+        SetLastError(ERROR_SUCCESS);
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4);
+        const bool present=n!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        return r2fix::murfy_session_mode(present,n,value[0]);
+    }();
+    return mode;
+}
 void update_murfy_prompt_probe(const r2fix::PadSample& sample,
     const r2fix::PadTransitions& transitions,r2fix::PadLabelFamily family) noexcept {
-    static const bool enabled=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 && (value[0]==L'6' || value[0]==L'7');
-    }();
-    if(!enabled)return;
+    if(!r2fix::murfy_device_selection(murfy_runtime_mode()))return;
     using D=r2fix::MurfyPromptDevice;
     static r2fix::MurfyPromptSelection selection;
     const bool scope=r2fix::murfy_prompt_scope(sample.foreground,sample.context);
@@ -6166,7 +6173,7 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
     const auto old=g_murfy_prompt_device.exchange(current,std::memory_order_acq_rel);
     if(old!=current) {
         char line[160]{};
-        std::snprintf(line,sizeof(line),"RUNTIME-MURFY-DEVICE: from=%u to=%u context=%u diagnostic-only=1",old,current,unsigned(sample.context));
+        std::snprintf(line,sizeof(line),"RUNTIME-MURFY-DEVICE: from=%u to=%u context=%u diagnostic-only=%u",old,current,unsigned(sample.context),unsigned(murfy_runtime_mode()!=8u));
         log_line(line);
     }
 }
