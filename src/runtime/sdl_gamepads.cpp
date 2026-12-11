@@ -48,6 +48,7 @@ struct SdlGamepads::Api {
     std::uint16_t (__cdecl* product)(void*) = nullptr;
     std::int16_t (__cdecl* axis)(void*, int) = nullptr;
     bool (__cdecl* button)(void*, int) = nullptr;
+    bool (__cdecl* rumble)(void*, std::uint16_t, std::uint16_t, std::uint32_t) = nullptr;
     ~Api() {
         if (initialized) quit(kGamepad);
         if (dll) FreeLibrary(dll);
@@ -99,6 +100,8 @@ bool SdlGamepads::initialize(const std::filesystem::path& path,
             !bind(dll, api->button, "SDL_GetGamepadButton") ||
             api->version() != kVersion)
             return fail("RUNTIME-SDL3: init-refused=abi-mismatch");
+        // Optional capability: a missing output symbol cannot break input.
+        (void)bind(dll, api->rumble, "SDL_RumbleGamepad");
         api->ready();
         if (!api->init(kGamepad))
             return fail("RUNTIME-SDL3: init-refused=gamepad-subsystem");
@@ -117,6 +120,8 @@ bool SdlGamepads::initialize(const std::filesystem::path& path,
 PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
     PadSample sample{};
     if (!api_ || owner_ != GetCurrentThreadId()) return sample;
+    rumble_eligible_ = false;
+    if (!foreground || context != PadContext::gameplay) stop_rumble();
     api_->update();
     bool owner_lost=false;
     for(auto& slot:slots_)if(slot.pad&&!api_->connected(slot.pad)) {
@@ -124,6 +129,7 @@ PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
             pad_=nullptr;owner_lost=true;family_=PadLabelFamily::generic;
             if(logger_)logger_("RUNTIME-SDL3: disconnected=1");
         }
+        if (slot.pad == rumble_pad_) stop_rumble();
         api_->close(slot.pad);slot={};scan_due_=true;
     }
     const DWORD now=GetTickCount();
@@ -192,6 +198,8 @@ PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
         }
         slot.armed=foreground&&!active;
     }
+    if (rumble_pad_ && rumble_pad_ != pad_) stop_rumble();
+    rumble_eligible_ = pad_ && sample.connected && sample.device_id && foreground && context==PadContext::gameplay;
     if(pad_&&pad_!=previous) {
         const int type=api_->type(pad_);
         family_=(type==2||type==3)?PadLabelFamily::xbox:
@@ -207,8 +215,27 @@ PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
     return sample;
 }
 
+void SdlGamepads::stop_rumble() noexcept {
+    if (!api_ || owner_ != GetCurrentThreadId() || !rumble_pad_) return;
+    if (api_->rumble && api_->connected(rumble_pad_))
+        (void)api_->rumble(rumble_pad_, 0, 0, 0);
+    rumble_pad_ = nullptr;
+}
+
+bool SdlGamepads::rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms) noexcept {
+    if (!api_ || owner_ != GetCurrentThreadId() || !api_->rumble ||
+        !rumble_eligible_ || !pad_ || !api_->connected(pad_) ||
+        !ms || ms>250u || (!low && !high)) return false;
+    // SDL enforces the finite duration even when game polling is interrupted.
+    if (!api_->rumble(pad_,low,high,ms)) return false;
+    rumble_pad_=pad_;
+    return true;
+}
+
 void SdlGamepads::shutdown() noexcept {
     if (!api_ || owner_ != GetCurrentThreadId()) return;
+    stop_rumble();
+    rumble_eligible_ = false;
     for(auto& slot:slots_){if(slot.pad)api_->close(slot.pad);slot={};}
     pad_ = nullptr;
     delete api_;
