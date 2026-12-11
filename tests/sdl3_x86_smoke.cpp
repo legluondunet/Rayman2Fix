@@ -19,15 +19,23 @@ int wmain(int argc, wchar_t** argv) {
     if (pads.initialize(dll.parent_path() / "missing-SDL3.dll", &report) ||
         pads.initialize(fs::path(L"SDL3.dll"), &report)) return 1;
     if (!pads.initialize(dll, &report)) return 1;
+    // Never drive motors on an unattended runner. Test refusal paths only.
+    if (pads.rumble(16384u,24576u,150u)) return 1; // no sample yet
     const auto active = pads.poll(true, PadContext::gameplay);
+    if (pads.rumble(16384u,24576u,0u) || pads.rumble(16384u,24576u,251u) ||
+        pads.rumble(0u,0u,150u)) return 1;
+    if (!active.connected && pads.rumble(16384u,24576u,150u)) return 1;
     const auto background = pads.poll(false, PadContext::gameplay);
     const bool neutral = !background.foreground && !pad_actions(background) &&
         pad_movement(background).x == 0 && pad_movement(background).y == 0;
+    if (pads.rumble(16384u,24576u,150u)) return 1; // background
     pads.shutdown();
+    if (pads.rumble(16384u,24576u,150u)) return 1;
     if (!neutral || pads.poll(true, PadContext::gameplay).connected ||
         pads.family() != PadLabelFamily::generic) return 1;
     if (!pads.initialize(dll, &report)) return 1;
     (void)pads.poll(true, PadContext::menu);
+    if (pads.rumble(16384u,24576u,150u)) return 1;
     pads.shutdown();
     std::printf("SDL3 3.4.20 x86 acquisition: PASS, controller=%u\n", unsigned(active.connected));
     return 0;
