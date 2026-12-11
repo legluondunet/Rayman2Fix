@@ -6882,11 +6882,11 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         if(damage_requested) {
             // Provisional motor strength/duration, NOT yet the exact
             // Dreamcast parameters; one short pulse per verified HP edge.
-            const bool ok=pads.rumble(16384u,24576u,150u);
+            const bool ok=pads.rumble(49152u,49152u,250u);
             if(g_log && damage_reports<240u) {
                 char msg[200]{};
                 std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-SDL3-RUMBLE-DAMAGE: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=150 pilot=1",
+                    "RUNTIME-SDL3-RUMBLE-DAMAGE: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=250 low=49152 high=49152 pilot=1",
                     ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),
                     unsigned(hp),behaviour);
                 log_line(msg); ++damage_reports;
