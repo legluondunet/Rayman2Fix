@@ -1156,7 +1156,7 @@ DWORD WINAPI worker(void*) {
 } // namespace
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
 namespace {
-// Explicit developer-only session. No writes on the normal launch path.
+// Normal tutorial candidate and explicit research sessions share the exact source guards.
 // The published buffer has process lifetime; never free it while native
 // dialogue code could retain a pointer. Only the exact original handle
 // is substituted, using the existing native text table/atomic swap.
@@ -1164,7 +1164,7 @@ namespace {
 // the immutable family-specific strings per locale survive native table replacement.
 // Re-read the live slot on each pass; never write into an old table or restore
 // an original pointer that may refer to a freed native allocation.
-void murfy_tutorial_at_flip() noexcept {
+void murfy_tutorial_at_flip(bool diagnostic) noexcept {
     static DWORD last=0;
     const DWORD now=GetTickCount();
     if(last && DWORD(now-last)<100u)return;
@@ -1224,8 +1224,8 @@ void murfy_tutorial_at_flip() noexcept {
         if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<400u) {
             char line[176]{};
             std::snprintf(line,sizeof(line),
-                "RUNTIME-MURFY-TUTORIAL: handle=%u locale-profile=%d device=%u mode=%s glyphs=%s diagnostic-only=1",
-                plan.handle,locale,device,pad?"gamepad":"original",plan.glyphs.data());
+                "RUNTIME-MURFY-TUTORIAL: handle=%u locale-profile=%d device=%u mode=%s glyphs=%s diagnostic-only=%u",
+                plan.handle,locale,device,pad?"gamepad":"original",plan.glyphs.data(),unsigned(diagnostic));
             if(g_logger)g_logger(line);
         }
     }
@@ -1233,11 +1233,12 @@ void murfy_tutorial_at_flip() noexcept {
 void murfy_glyph_probe_at_flip() noexcept {
     static const unsigned page=[] {
         wchar_t value[4]{};
-        if(GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)!=1 ||
-           value[0]<L'1' || value[0]>L'7')return 0u;
-        return value[0]==L'7'?7u:murfy_probe_page_number(static_cast<char>(value[0]));
+        SetLastError(ERROR_SUCCESS);
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4);
+        const bool present=n!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        return murfy_session_mode(present,n,value[0]);
     }();
-    if(page==7u){murfy_tutorial_at_flip();return;}
+    if(murfy_real_tutorial(page)){murfy_tutorial_at_flip(page==7u);return;}
     if(!page || !g_logger)return;
     static DWORD last=0;
     const DWORD now=GetTickCount();
