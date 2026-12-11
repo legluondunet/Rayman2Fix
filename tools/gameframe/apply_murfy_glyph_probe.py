@@ -71,8 +71,10 @@ def install(root):
     // while the controller tutorial probe is active. This is observation
     // only, not a texture replacement criterion.
     let native=crate::murfy_glyph_art::native_glyph_draw();
-    let candidate=!native && crate::murfy_glyph_art::screen_candidate(
-        vertices.map(|v|[v.x,v.y]),super::sst::screen().0 as f32,super::sst::screen().1 as f32);
+    let candidate=if !native && crate::murfy_glyph_art::real_tutorial_mode() {
+        let (w,h)=super::sst::screen();
+        crate::murfy_glyph_art::screen_candidate(vertices.map(|v|[v.x,v.y]),w as f32,h as f32)
+    } else {false};
     if native || candidate {
         push(Cmd::MurfyTriangle(vertices,native));
     } else {
