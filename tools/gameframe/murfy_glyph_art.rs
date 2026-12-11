@@ -1,4 +1,4 @@
-//! Opt-in PlayStation glyph artwork proof, not a production device selector.
+//! Exact-match tutorial artwork candidate; broad observation remains opt-in.
 //! Original procedural masks; no extracted game pixels are embedded.
 use std::collections::HashSet;
 use std::io::Write;
@@ -7,10 +7,30 @@ use std::sync::{Mutex, OnceLock};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph { Cross, Circle, LeftSource, LeftTriggerXbox, LeftTriggerPs, DpadUp, DpadDown }
 
-pub fn enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| matches!(std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE").ok().as_deref(),Some("6"|"7")))
+// Match the native C++ mode policy: absent variable = normal candidate;
+// invalid or explicit 0 = off. Only 6/7 activate the research observers.
+fn session_mode(value:Option<&str>)->u32 {
+    match value {
+        None=>8,
+        Some("1")=>1,Some("2")=>2,Some("3")=>3,Some("4")=>4,
+        Some("5")=>5,Some("6")=>6,Some("7")=>7,
+        _=>0,
+    }
 }
+fn mode()->u32 {
+    static MODE:OnceLock<u32>=OnceLock::new();
+    *MODE.get_or_init(||match std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE") {
+        Ok(v)=>session_mode(Some(&v)),
+        Err(std::env::VarError::NotPresent)=>session_mode(None),
+        Err(_)=>0,
+    })
+}
+pub fn enabled()->bool {matches!(mode(),6|7|8)}
+fn logging()->bool {
+    static LOG:OnceLock<bool>=OnceLock::new();
+    *LOG.get_or_init(||std::env::var("RAYMAN2FIX_GLIDE_PROBE").ok().as_deref()==Some("1"))
+}
+pub fn draw_diagnostics()->bool {mode()==7 && logging()}
 
 // Same process-lifetime bridge contract as the loading-pad reader.
 // Only query when the diagnostic is enabled and a known glyph is bound.
@@ -41,10 +61,7 @@ pub fn active_device()->u32 {
 #[cfg(not(windows))]
 pub fn active_device()->u32 {0}
 
-pub fn real_tutorial_mode()->bool {
-    static ENABLED:OnceLock<bool>=OnceLock::new();
-    *ENABLED.get_or_init(||std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE").ok().as_deref()==Some("7"))
-}
+pub fn real_tutorial_mode()->bool {matches!(mode(),7|8)}
 fn selected_art(source:Glyph,device:u32,tutorial:bool)->Option<Glyph> {
     match (source,device,tutorial) {
         (Glyph::Cross|Glyph::Circle,2,_)=>Some(source),
@@ -57,13 +74,14 @@ pub fn art_for_device(source:Glyph,device:u32)->Option<Glyph> {
     selected_art(source,device,real_tutorial_mode())
 }
 pub fn trace_upload(glyph:Glyph,device:u32,art:Option<Glyph>) {
+    if !logging(){return;}
     use std::sync::atomic::{AtomicU32,Ordering};
     static COUNT:AtomicU32=AtomicU32::new(0);
     if COUNT.fetch_add(1,Ordering::Relaxed)>=96{return;}
     let Ok(cwd)=std::env::current_dir() else{return;};
     let Some(parent)=cwd.parent() else{return;};
     if let Ok(mut f)=std::fs::OpenOptions::new().append(true).open(parent.join("Rayman2Fix.log")) {
-        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-GLYPH-UPLOAD: glyph={glyph:?} device={device} selected={art:?} diagnostic-only=1");
+        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-GLYPH-UPLOAD: glyph={glyph:?} device={device} selected={art:?} diagnostic-only={}",u32::from(mode()!=8));
     }
 }
 
@@ -71,7 +89,7 @@ pub fn trace_upload(glyph:Glyph,device:u32,art:Option<Glyph>) {
 // with its triangle, never be polled on the asynchronous GL thread.
 #[cfg(windows)]
 pub fn native_glyph_draw()->bool {
-    if !real_tutorial_mode(){return false;}
+    if !draw_diagnostics(){return false;}
     use std::ffi::c_void;
     #[link(name="kernel32")]
     unsafe extern "system" {
@@ -110,7 +128,7 @@ fn small_screen_triangle(points:[[f32;2];3],width:f32,height:f32)->bool {
         (0.004..=0.10).contains(&w) && (0.004..=0.14).contains(&h)
 }
 pub fn screen_candidate(points:[[f32;2];3],width:f32,height:f32)->bool {
-    real_tutorial_mode() && small_screen_triangle(points,width,height) &&
+    draw_diagnostics() && small_screen_triangle(points,width,height) &&
         matches!(active_device(),1|2)
 }
 fn fnv_bytes(bytes:&[u8])->u64 {
@@ -119,7 +137,7 @@ fn fnv_bytes(bytes:&[u8])->u64 {
 // Small, bounded observation of actual glyph draws, including colored and
 // white textures. No alpha/colour threshold may establish a replacement.
 pub fn claim_draw(w:usize,h:usize,format:u32,raw:&[u8],constant:u32,rgb:[u8;3],native:bool)->bool {
-    if !real_tutorial_mode() || w!=h || !matches!(w,16|32|64) ||
+    if !draw_diagnostics() || w!=h || !matches!(w,16|32|64) ||
        !matches!(format,2|8|9|10|11|12|13) {return false;}
     // Deduplicate colour coarsely; log exact sample colour below. Ignore
     // changing alpha in the key. Raw texture identity must still match.
@@ -187,6 +205,7 @@ fn white_alpha_hash(rgba:&[u8])->Option<u64> {
     Some(h)
 }
 fn log_once(hash:u64,format:u32,glyph:Option<Glyph>) {
+    if !logging() || !matches!(mode(),6|7){return;}
     static SEEN:OnceLock<Mutex<HashSet<(u64,u32)>>>=OnceLock::new();
     let Ok(mut seen)=SEEN.get_or_init(||Mutex::new(HashSet::new())).lock() else {return;};
     if seen.contains(&(hash,format)) || (glyph.is_none() && seen.len()>=96) {return;}
@@ -278,8 +297,8 @@ fn observe_colored(w:usize,h:usize,format:u32,rgba:&[u8]) {
     }
 }
 pub fn observe(w:usize,h:usize,format:u32,rgba:&[u8]) {
-    if !enabled() {return;}
-    if real_tutorial_mode(){observe_colored(w,h,format,rgba);}
+    if !logging() || !matches!(mode(),6|7) {return;}
+    if draw_diagnostics(){observe_colored(w,h,format,rgba);}
     let Some((hash,mask))=alpha_sample(w,h,rgba) else {return;};
     let candidate=identify(w,h,format,hash);
     let white_guard=if candidate.is_some() {white_alpha_hash(rgba)==Some(hash)} else {false};
@@ -399,6 +418,13 @@ mod tests {
         assert!(colored_sample(32,32,10,&green).is_none());
         assert!(colored_sample(32,16,12,&green).is_none());
         assert!(colored_sample(32,32,12,&[0;4]).is_none());
+    }
+    #[test] fn default_and_explicit_session_modes() {
+        assert_eq!(session_mode(None),8);
+        for n in 1..=7 {assert_eq!(session_mode(Some(&n.to_string())),n);}
+        for invalid in ["","0","8","07"," 7","7 ","x"] {
+            assert_eq!(session_mode(Some(invalid)),0);
+        }
     }
     #[test] fn small_draw_geometry_is_bounded() {
         let q=[[300.0,400.0],[332.0,400.0],[332.0,442.0]];
