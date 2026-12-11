@@ -6925,13 +6925,13 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         if(death_requested) {
             // Provisional distinct low-frequency emphasis for a verified
             // fatal HP edge. Not a claim of exact Dreamcast reproduction.
-            const bool ok=pads.rumble(65535u,32768u,250u);
+            const bool ok=pads.rumble(65535u,32768u,r2fix::SdlGamepads::death_rumble_ms,true);
             if(g_log && damage_reports<240u) {
                 char msg[200]{};
                 std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-SDL3-RUMBLE-DEATH: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=250 low=65535 high=32768 pilot=1",
+                    "RUNTIME-SDL3-RUMBLE-DEATH: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=%u low=65535 high=32768 pilot=1",
                     ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),
-                    unsigned(hp),behaviour);
+                    unsigned(hp),behaviour,unsigned(r2fix::SdlGamepads::death_rumble_ms));
                 log_line(msg); ++damage_reports;
             }
         }

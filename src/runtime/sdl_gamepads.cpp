@@ -233,10 +233,10 @@ void SdlGamepads::stop_rumble() noexcept {
     rumble_duration_=0;
 }
 
-bool SdlGamepads::rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms) noexcept {
+bool SdlGamepads::rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms,bool death) noexcept {
     if (!api_ || owner_ != GetCurrentThreadId() || !api_->rumble ||
         !rumble_eligible_ || !pad_ || !api_->connected(pad_) ||
-        !ms || ms>250u || (!low && !high)) return false;
+        !valid_rumble_duration(ms,death) || (!low && !high)) return false;
     // Close the previous pulse explicitly. SDL may optimize an identical
     // motor request into a deadline extension instead of a driver send.
     if(rumble_pad_) stop_rumble();

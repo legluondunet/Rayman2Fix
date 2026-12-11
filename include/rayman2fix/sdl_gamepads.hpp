@@ -17,7 +17,12 @@ public:
     bool initialize(const std::filesystem::path& dll, SdlPadLogger logger) noexcept;
     PadSample poll(bool foreground, PadContext context) noexcept;
     // Short, bounded pulse on the current foreground gameplay owner only.
-    bool rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms) noexcept;
+    static constexpr std::uint32_t max_rumble_ms = 250u;
+    static constexpr std::uint32_t death_rumble_ms = 500u;
+    static constexpr bool valid_rumble_duration(std::uint32_t ms,bool death=false) noexcept {
+        return ms != 0u && ms <= (death ? death_rumble_ms : max_rumble_ms);
+    }
+    bool rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms,bool death=false) noexcept;
     void shutdown() noexcept;
     PadLabelFamily family() const noexcept { return family_; }
 private:
