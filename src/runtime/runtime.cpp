@@ -29,6 +29,8 @@
 #include "rayman2fix/render_poll_gate.hpp"
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 #include "rayman2fix/sdl_gamepads.hpp"
+#include "rayman2fix/murfy_prompt_device.hpp"
+#include "rayman2fix/murfy_glyph_probe.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
@@ -403,6 +405,8 @@ Bottom2DStats g_native_bottom_2d[4];
 // driver vertices, without changing the existing thread-local
 // double-correction bypass. Native 2D callbacks are synchronous.
 thread_local unsigned g_current_native_route=3;
+// Diagnostic tag is captured on the calling thread, before Glide queues a triangle.
+thread_local bool g_murfy_native_glyph_draw=false;
 #if defined(RAYMAN2FIX_GRAPHICS_INFO_PROTO) && RAYMAN2FIX_GRAPHICS_INFO_PROTO
 // The original native glyph percent-call and the colored driver call are
 // synchronous on the same render thread. Do not infer target glyphs from
@@ -6137,6 +6141,43 @@ std::atomic<DWORD> g_sdl_input_owner{0};
 // Read-only identity of the already selected SDL gamepad for GameFrame's
 // loading renderer. No cross-thread access to the owner-thread input cache.
 std::atomic<std::uint32_t> g_sdl_loading_device{0};
+// Device selection readback for tutorial text and known glyph art.
+std::atomic<unsigned> g_murfy_prompt_device{0};
+unsigned murfy_runtime_mode() noexcept {
+    static const unsigned mode=[] {
+        wchar_t value[4]{};
+        SetLastError(ERROR_SUCCESS);
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4);
+        const bool present=n!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        return r2fix::murfy_session_mode(present,n,value[0]);
+    }();
+    return mode;
+}
+void update_murfy_prompt_probe(const r2fix::PadSample& sample,
+    const r2fix::PadTransitions& transitions,r2fix::PadLabelFamily family) noexcept {
+    if(!r2fix::murfy_device_selection(murfy_runtime_mode()))return;
+    using D=r2fix::MurfyPromptDevice;
+    static r2fix::MurfyPromptSelection selection;
+    const bool scope=r2fix::murfy_prompt_scope(sample.foreground,sample.context);
+    bool keyboard=false;
+    // Only the game's foreground, gameplay controls; no key values logged.
+    // These are a limited diagnostic set, not a production binding inventory.
+    if(scope)for(int key:{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_SPACE,VK_CONTROL,
+                         int('A'),int('Q'),int('Z'),int('W')})
+        if(GetAsyncKeyState(key)&0x8000){keyboard=true;break;}
+    const bool active=transitions.held!=0 ||
+        transitions.movement.x!=0 || transitions.movement.y!=0;
+    const D type=family==r2fix::PadLabelFamily::playstation?D::playstation:
+        family==r2fix::PadLabelFamily::xbox?D::xbox:D::generic;
+    const auto current=static_cast<unsigned>(selection.update(scope,sample.connected,
+        sample.device_id,type,active,keyboard));
+    const auto old=g_murfy_prompt_device.exchange(current,std::memory_order_acq_rel);
+    if(old!=current) {
+        char line[160]{};
+        std::snprintf(line,sizeof(line),"RUNTIME-MURFY-DEVICE: from=%u to=%u context=%u diagnostic-only=%u",old,current,unsigned(sample.context),unsigned(murfy_runtime_mode()!=8u));
+        log_line(line);
+    }
+}
 r2fix::PadContext g_sdl_input_context = r2fix::PadContext::inactive;
 std::uint32_t g_sdl_input_scene = 0;
 std::uint32_t g_sdl_input_actions = 0;
@@ -7019,6 +7060,7 @@ void poll_sdl3_native() noexcept {
         log_line(msg);
     }
     const auto transitions = gate.update(sample);
+    update_murfy_prompt_probe(sample,transitions,pads.family());
     // Explicit, one-shot hardware probe only. This is NOT a gameplay
     // effect: a jump command is merely the operator's test trigger.
     static const unsigned rumble_probe=[] {
@@ -7641,6 +7683,25 @@ void __cdecl native_2d_percent_sprite(void* viewport,
     const auto producer=classify_native_2d_producer(
             _ReturnAddress());
     const unsigned route=static_cast<unsigned>(producer);
+    struct MurfyDrawScope {
+        bool previous;
+        explicit MurfyDrawScope(bool value) noexcept:previous(g_murfy_native_glyph_draw) {
+            g_murfy_native_glyph_draw=value;
+        }
+        ~MurfyDrawScope(){g_murfy_native_glyph_draw=previous;}
+    };
+    static const bool murfy_draw_probe=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 && value[0]==L'7';
+    }();
+    bool murfy_draw=false;
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if(murfy_draw_probe && producer==Native2DProducer::Glyph) {
+        const auto device=g_murfy_prompt_device.load(std::memory_order_acquire);
+        murfy_draw=device==1u || device==2u;
+    }
+#endif
+    const MurfyDrawScope murfy_scope(murfy_draw);
     g_native_2d_producers[route].fetch_add(
         1,std::memory_order_relaxed);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
@@ -10362,6 +10423,18 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadD
 #endif
 }
 
+// Read-only bridge; runtime stays loaded for the entire game process.
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyGlyphDraw() noexcept {
+    return g_murfy_native_glyph_draw?1u:0u;
+}
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyPromptDevice() noexcept {
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if(!game_window_is_foreground())return 0;
+    return g_murfy_prompt_device.load(std::memory_order_acquire);
+#else
+    return 0;
+#endif
+}
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {
     return 2;
 }
