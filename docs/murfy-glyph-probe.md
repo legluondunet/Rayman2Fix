@@ -1,8 +1,9 @@
 # Native Murfy glyph probe (#70)
 
-Developer-only experiment; no new public INI option. Standard executable
-with `RAYMAN2FIX_MURFY_GLYPH_PROBE=1` through `5` and Log=1. Without a
-valid single-digit value, normal behavior remains unchanged.
+Historical research notes, followed by the normal-launch release candidate
+below. No new public INI option. Pages 1–7 remain explicitly selected
+developer diagnostics; the current branch also enables the catalogued
+tutorial candidate on normal launches.
 
 The five original byte fingerprints for handle 514 were derived from the
 owner's Fix.sna/RTB. A bounded check and atomic pointer swap use the existing
@@ -93,3 +94,38 @@ Reviewed existing calibration logs: 88 distinct white-ish masks, including three
 ## Native glyph draw correlation
 
 Workflow 2203 owner log 12a57a27 confirmed 27/27 substitutions/restorations, 14 WGL failure fields zero; green texture observer yielded a single unrelated irregular mask. The source of the arrow tint is not established. This follow-up adds read-only draw correlation, not a new artwork whitelist. On the existing native JFFTXT glyph producer route, an opt-in scoped thread-local marker is exposed while the original call runs with Xbox/PS gameplay selection. GameFrame captures that marker at triangle submission and transports it in the triangle command, because GL replay is asynchronous. At replay, the currently used texture source is decoded from original TMU memory for bounded unique small glyph samples. Logs MURFY-NATIVE-DRAW include dimension, format, exact RGBA and alpha hashes, native color-combine state, constant/vertex color, sample screen coordinate and 16x16 coverage. No native text, raw process pointers, changes to original texture bytes or extra draw/batch-flush commands. Cap 256 samples per process; no texture replacements are authorized by this observer. It can miss relevant draws if the tag is absent, source is outside the size/format filter, or cap is reached; shapes alone do not prove exclusive use. Use probe 7, Log=1, revisit already tested recall and knowledge dialogues in one ordinary session. No need to traverse other levels. Existing labels and validated artwork retained. Still experimental, not merged or enabled by default.
+
+
+## Normal-launch release candidate (11 December 2026)
+
+Owner approved moving on from the custom directional-cross artwork. The
+existing localized D-pad labels plus native arrows, approved on 5 December,
+remain unchanged. The reproducible down-arrow identity is evidence only;
+the up-arrow identity and exclusive draw scope are unresolved. Do not add
+either arrow to the texture replacement whitelist.
+
+The current draft enables the exact existing 27-handle / five-locale
+adaptation on an ordinary launch, using the existing SDL3 selection and
+three fingerprint-gated texture identities (A, B and L). Unknown original
+text fingerprints, keyboard and generic controllers retain original text.
+No new INI option. The previously accepted gameplay and world-map scope,
+native text guards, immutable buffers, and controller bindings are unchanged.
+The current texture cache replacement is not proven exclusive to Murfy draws;
+check for unrelated visual changes before considering a production merge.
+This candidate remains in draft PR #73, not merged into main.
+
+Unset RAYMAN2FIX_MURFY_GLYPH_PROBE for ordinary launch. Explicit value 0
+disables the feature for comparison; 1–6 retain the historical diagnostic
+pages and 7 retains real tutorial text with diagnostic observation.
+Other explicit values are rejected. The default internal mode is 8,
+not an environment value. Expensive draw/texture calibration runs only
+in explicitly requested diagnostic modes with logging enabled. Known
+glyph replacement and text selection do not depend on Log=1; renderer
+logging respects the launcher's RAYMAN2FIX_GLIDE_PROBE switch.
+
+Next targeted validation: ordinary launch with a supported controller,
+one previously approved tutorial, then keyboard and optionally controller
+again. Verify correct art and no unrelated UI changes. Repeat with Log=0
+only if needed to establish that normal feature operation is independent
+of logging; preserve existing log files. No mandatory traversal of all
+27 dialogues, no speculative vehicle prompts, no merge until validation.
