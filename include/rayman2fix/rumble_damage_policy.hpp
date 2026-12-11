@@ -16,7 +16,7 @@ struct RumbleHealthSample {
 class RumbleDamageGate {
     RumbleHealthSample previous_{};
 public:
-    constexpr bool update(RumbleHealthSample next) noexcept {
+    constexpr bool update(RumbleHealthSample next, bool include_death=false) noexcept {
         if(!next.valid()) { previous_={}; return false; }
         const auto old=previous_;
         previous_=next;
@@ -27,9 +27,10 @@ public:
         return old.valid() && old.scene==next.scene && old.actor==next.actor &&
             old.model==next.model && old.device==next.device &&
             old.max_hp==next.max_hp && old.cap==next.cap &&
-            old.hp>next.hp && next.hp>0 &&
-            (next.behaviour==2 || next.behaviour==3 ||
-             next.behaviour==14 || next.behaviour==18);
+            old.hp>next.hp &&
+            ((next.hp>0 && (next.behaviour==2 || next.behaviour==3 ||
+                            next.behaviour==14 || next.behaviour==18)) ||
+             (include_death && next.hp==0 && next.behaviour==21));
     }
 };
 } // namespace r2fix

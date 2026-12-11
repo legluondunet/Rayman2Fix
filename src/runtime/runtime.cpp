@@ -6836,7 +6836,7 @@ void install_ipt_gameplay_hooks() {
 // Behaviour 14 is a research candidate, not an authorized effect site.
 void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
                               std::uint32_t scene,const r2fix::PadSample& sample,
-                              r2fix::SdlGamepads& pads,bool pilot) noexcept {
+                              r2fix::SdlGamepads& pads,bool pilot,bool include_death=false) noexcept {
     struct Observation {
         std::uint32_t scene=0,so=0,model=0;
         int hp=-1,max=-1,cap=-1,behaviour=-1;
@@ -6870,7 +6870,7 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
     }
     const int behaviour=jail20_behaviour(actor);
     if(behaviour<0) { previous={}; damage_gate.update({}); return; }
-    bool damage_requested=false;
+    bool damage_requested=false,death_requested=false;
     if(pilot) {
         // This live identity and behaviour count were confirmed in the
         // owner's retail log. Other models/unknown layouts fail closed.
@@ -6878,7 +6878,22 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         if(family==0 && model==0 && personal==0 && actor.count==46 &&
            sample.connected && sample.device_id)
             health={scene,ray,actor.model,sample.device_id,int(hp),int(max_hp),int(cap),behaviour};
-        damage_requested=damage_gate.update(health);
+        const bool requested=damage_gate.update(health,include_death);
+        death_requested=requested && hp==0;
+        damage_requested=requested && hp>0;
+        if(death_requested) {
+            // Provisional distinct low-frequency emphasis for a verified
+            // fatal HP edge. Not a claim of exact Dreamcast reproduction.
+            const bool ok=pads.rumble(65535u,32768u,250u);
+            if(g_log && damage_reports<240u) {
+                char msg[200]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-SDL3-RUMBLE-DEATH: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=250 low=65535 high=32768 pilot=1",
+                    ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),
+                    unsigned(hp),behaviour);
+                log_line(msg); ++damage_reports;
+            }
+        }
         if(damage_requested) {
             // Provisional motor strength/duration, NOT yet the exact
             // Dreamcast parameters; one short pulse per verified HP edge.
@@ -6900,11 +6915,11 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
     if(g_log && reports<240u && (baseline || health_changed || hit_candidate_edge)) {
         char msg[360]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u pilot=%u damage_requested=%u diagnostic-only=1",
+            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u pilot=%u damage_requested=%u death_requested=%u diagnostic-only=1",
             static_cast<unsigned long>(GetTickCount()),unsigned(scene),
             unsigned(family),unsigned(model),unsigned(personal),unsigned(actor.count),
             unsigned(hp),unsigned(max_hp),unsigned(cap),behaviour,
-            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline),unsigned(pilot),unsigned(damage_requested));
+            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline),unsigned(pilot),unsigned(damage_requested),unsigned(death_requested));
         log_line(msg);
         ++reports;
     }
@@ -7009,10 +7024,11 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:0u;
     }();
-    if(rumble_probe==2u || rumble_probe==3u)
-        observe_rumble_gameplay(foreground,context,scene,sample,pads,rumble_probe==3u);
+    if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
+        observe_rumble_gameplay(foreground,context,scene,sample,pads,
+                                rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
     static bool rumble_tested=false;
     if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&

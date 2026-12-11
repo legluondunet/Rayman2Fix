@@ -77,6 +77,36 @@ int main() {
         check(!gate.update(h),"new scene silent in expanded gate");
     }
     {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,3,30,110,18};
+        check(!gate.update(h,true),"death pilot initial baseline");
+        h.hp=0;h.behaviour=21;
+        check(gate.update(h,true) && !gate.update(h,true),"one fatal pulse per verified HP edge");
+        h.behaviour=43;
+        check(!gate.update(h,true),"retry frame silent");
+        h.behaviour=44;
+        check(!gate.update(h,true),"retry continuation silent");
+        h.hp=15;h.behaviour=0;
+        check(!gate.update(h,true),"death pilot respawn silent");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h,true),"ordinary damage retained in death pilot");
+        h.hp=0;h.behaviour=21;h.device=2;
+        check(!gate.update(h,true),"owner change cannot trigger death");
+        h.hp=3;h.behaviour=3;
+        check(!gate.update(h,true),"healing silent");
+        h.hp=0;h.behaviour=2;
+        check(!gate.update(h,true),"unverified lethal state silent");
+        h.hp=3;
+        check(!gate.update(h,true),"new life silent");
+        check(!gate.update({},true),"context reset");
+        h.hp=0;h.behaviour=21;
+        check(!gate.update(h,true),"no death replay after context reset");
+        h.hp=3;h.behaviour=3;
+        check(!gate.update(h),"ordinary mode healing silent");
+        h.hp=0;h.behaviour=21;
+        check(!gate.update(h),"ordinary mode fatal state excluded");
+    }
+    {
         const auto empty=pad_hd_pixel({},pad_hd_coverage(0,0),0);
         const auto tint=pad_hd_pixel({},pad_hd_coverage(200,200),0);
         const auto edge=pad_hd_pixel({},pad_hd_coverage(100,0),0);
