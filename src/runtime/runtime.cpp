@@ -6844,6 +6844,7 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
     static Observation previous{};
     static unsigned reports=0;
     static r2fix::RumbleDamageGate damage_gate;
+    static unsigned damage_reports=0;
     if(!pilot && (!g_log || reports>=240u)) return;
     if(!foreground || context!=r2fix::PadContext::gameplay || !scene) {
         previous={};
@@ -6869,6 +6870,7 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
     }
     const int behaviour=jail20_behaviour(actor);
     if(behaviour<0) { previous={}; damage_gate.update({}); return; }
+    bool damage_requested=false;
     if(pilot) {
         // This live identity and behaviour count were confirmed in the
         // owner's retail log. Other models/unknown layouts fail closed.
@@ -6876,33 +6878,33 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         if(family==0 && model==0 && personal==0 && actor.count==46 &&
            sample.connected && sample.device_id)
             health={scene,ray,actor.model,sample.device_id,int(hp),int(max_hp),int(cap),behaviour};
-        if(damage_gate.update(health)) {
+        damage_requested=damage_gate.update(health);
+        if(damage_requested) {
             // Provisional motor strength/duration, NOT yet the exact
             // Dreamcast parameters; one short pulse per verified HP edge.
             const bool ok=pads.rumble(16384u,24576u,150u);
-            if(g_log && reports<240u) {
+            if(g_log && damage_reports<240u) {
                 char msg[200]{};
                 std::snprintf(msg,sizeof(msg),
                     "RUNTIME-SDL3-RUMBLE-DAMAGE: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=150 pilot=1",
                     ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),
                     unsigned(hp),behaviour);
-                log_line(msg); ++reports;
+                log_line(msg); ++damage_reports;
             }
         }
-        return;
     }
     const bool baseline=previous.scene!=scene || previous.so!=ray ||
                         previous.model!=actor.model || previous.hp<0;
     const bool health_changed=hp!=previous.hp || max_hp!=previous.max || cap!=previous.cap;
     const bool hit_candidate_edge=(behaviour==14)!=(previous.behaviour==14);
-    if(baseline || health_changed || hit_candidate_edge) {
-        char msg[300]{};
+    if(g_log && reports<240u && (baseline || health_changed || hit_candidate_edge)) {
+        char msg[360]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u diagnostic-only=1",
+            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u pilot=%u damage_requested=%u diagnostic-only=1",
             static_cast<unsigned long>(GetTickCount()),unsigned(scene),
             unsigned(family),unsigned(model),unsigned(personal),unsigned(actor.count),
             unsigned(hp),unsigned(max_hp),unsigned(cap),behaviour,
-            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline));
+            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline),unsigned(pilot),unsigned(damage_requested));
         log_line(msg);
         ++reports;
     }
