@@ -1,4 +1,5 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
+#include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
 #include "rayman2fix/controller_info_layout.hpp"
@@ -22,6 +23,42 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,15,30,110,1};
+        check(!gate.update(h),"rumble initial baseline");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h) && !gate.update(h),"one pulse per damage edge");
+        h.hp=15;
+        check(!gate.update(h),"healing silent");
+        h.hp=12;h.behaviour=1;
+        check(!gate.update(h),"unverified behaviour silent");
+        h.hp=9;h.behaviour=14;
+        check(gate.update(h),"observed hit branch");
+        h.device=2;h.hp=6;
+        check(!gate.update(h),"new controller baseline");
+        h.scene=3;h.hp=3;
+        check(!gate.update(h),"new scene baseline");
+        check(!gate.update({}),"context loss");
+        h.hp=2;
+        check(!gate.update(h),"resume baseline");
+        h.hp=1;h.max_hp=31;
+        check(!gate.update(h),"capacity change silent");
+        h.hp=0;
+        check(!gate.update(h),"death reserved for separate effect");
+        h.hp=30;
+        check(!gate.update(h),"respawn silent");
+        h.hp=27;
+        check(gate.update(h),"subsequent damage");
+        h.actor=101;h.hp=24;
+        check(!gate.update(h),"new actor baseline");
+        h.model=201;h.hp=21;
+        check(!gate.update(h),"new model baseline");
+        h.hp=32;
+        check(!gate.update(h),"invalid HP rejected");
+        h.hp=18;
+        check(!gate.update(h),"invalid sample clears baseline");
+    }
     {
         const auto empty=pad_hd_pixel({},pad_hd_coverage(0,0),0);
         const auto tint=pad_hd_pixel({},pad_hd_coverage(200,200),0);
