@@ -16,14 +16,19 @@ public:
     SdlGamepads& operator=(const SdlGamepads&) = delete;
     bool initialize(const std::filesystem::path& dll, SdlPadLogger logger) noexcept;
     PadSample poll(bool foreground, PadContext context) noexcept;
+    // Short, bounded pulse on the current foreground gameplay owner only.
+    bool rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms) noexcept;
     void shutdown() noexcept;
     PadLabelFamily family() const noexcept { return family_; }
 private:
+    void stop_rumble() noexcept;
     struct Api;
     Api* api_ = nullptr;
     struct Slot { void* pad=nullptr; bool armed=false; };
     std::array<Slot,8> slots_{};
     void* pad_ = nullptr;
+    void* rumble_pad_ = nullptr;
+    bool rumble_eligible_ = false;
     unsigned long owner_ = 0;
     unsigned long next_scan_ = 0;
     bool scan_due_ = true;
