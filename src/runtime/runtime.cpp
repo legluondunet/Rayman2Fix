@@ -29,6 +29,7 @@
 #include "rayman2fix/render_poll_gate.hpp"
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 #include "rayman2fix/sdl_gamepads.hpp"
+#include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -6834,16 +6835,19 @@ void install_ipt_gameplay_hooks() {
 // Rayman root and actor backlink are checked on each observation.
 // Behaviour 14 is a research candidate, not an authorized effect site.
 void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
-                              std::uint32_t scene) noexcept {
+                              std::uint32_t scene,const r2fix::PadSample& sample,
+                              r2fix::SdlGamepads& pads,bool pilot) noexcept {
     struct Observation {
         std::uint32_t scene=0,so=0,model=0;
         int hp=-1,max=-1,cap=-1,behaviour=-1;
     };
     static Observation previous{};
     static unsigned reports=0;
-    if(!g_log || reports>=240u) return;
+    static r2fix::RumbleDamageGate damage_gate;
+    if(!pilot && (!g_log || reports>=240u)) return;
     if(!foreground || context!=r2fix::PadContext::gameplay || !scene) {
         previous={};
+        damage_gate.update({});
         return;
     }
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
@@ -6860,10 +6864,33 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
        !read_u8(std::uintptr_t(actor.standard)+0x22u,max_hp) ||
        !read_u8(std::uintptr_t(actor.standard)+0x23u,cap)) {
         previous={};
+        damage_gate.update({});
         return;
     }
     const int behaviour=jail20_behaviour(actor);
-    if(behaviour<0) { previous={}; return; }
+    if(behaviour<0) { previous={}; damage_gate.update({}); return; }
+    if(pilot) {
+        // This live identity and behaviour count were confirmed in the
+        // owner's retail log. Other models/unknown layouts fail closed.
+        r2fix::RumbleHealthSample health{};
+        if(family==0 && model==0 && personal==0 && actor.count==46 &&
+           sample.connected && sample.device_id)
+            health={scene,ray,actor.model,sample.device_id,int(hp),int(max_hp),int(cap),behaviour};
+        if(damage_gate.update(health)) {
+            // Provisional motor strength/duration, NOT yet the exact
+            // Dreamcast parameters; one short pulse per verified HP edge.
+            const bool ok=pads.rumble(16384u,24576u,150u);
+            if(g_log && reports<240u) {
+                char msg[200]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-SDL3-RUMBLE-DAMAGE: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=150 pilot=1",
+                    ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),
+                    unsigned(hp),behaviour);
+                log_line(msg); ++reports;
+            }
+        }
+        return;
+    }
     const bool baseline=previous.scene!=scene || previous.so!=ray ||
                         previous.model!=actor.model || previous.hp<0;
     const bool health_changed=hp!=previous.hp || max_hp!=previous.max || cap!=previous.cap;
@@ -6980,9 +7007,10 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:0u;
     }();
-    if(rumble_probe==2u) observe_rumble_gameplay(foreground,context,scene);
+    if(rumble_probe==2u || rumble_probe==3u)
+        observe_rumble_gameplay(foreground,context,scene,sample,pads,rumble_probe==3u);
     static bool rumble_tested=false;
     if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&
