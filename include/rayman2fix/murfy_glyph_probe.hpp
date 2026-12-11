@@ -22,6 +22,14 @@ inline constexpr const char* kMurfyProbeCandidates[]{
 constexpr unsigned murfy_probe_page_number(char value) noexcept {
     return value>='1' && value<='6' ? unsigned(value-'0') : 0u;
 }
+// Mode 8 is the normal-launch release candidate. An explicit 0 or invalid
+// value disables adaptation; pages 1..7 remain opt-in research only.
+constexpr unsigned murfy_session_mode(bool present,unsigned length,wchar_t first) noexcept {
+    if(!present)return 8u;
+    return length==1u && first>=L'1' && first<=L'7' ? unsigned(first-L'0') : 0u;
+}
+constexpr bool murfy_real_tutorial(unsigned mode) noexcept {return mode==7u || mode==8u;}
+constexpr bool murfy_device_selection(unsigned mode) noexcept {return mode==6u || murfy_real_tutorial(mode);}
 constexpr const char* murfy_probe_text(unsigned page) noexcept {
     return page>=1u && page<=6u ? kMurfyProbePages[page-1u] : nullptr;
 }
