@@ -7848,6 +7848,45 @@ void __cdecl native_2d_percent_sprite(void* viewport,
         static bool reported=false;
         if(!reported){reported=true;log_line("RUNTIME-MAP-TRANSITION: full-width=1 source=GLI-Frame original-material-preserved=1");}
     }
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    // Owner reproduced the retry screen with a native full-screen GLI
+    // frame immediately after the verified main player's death (HP 0,
+    // normal behaviour 21). Exempt only that frame while the same live
+    // death state is present. No changes to glyphs, material or timing.
+    // The full-screen source geometry alone is not an authorization.
+    if(r2fix::map_transition_full_width(true,producer==Native2DProducer::Frame,
+                                      xmin,ymin,xmax,ymax)) {
+        std::uint32_t scene=0;
+        const auto context=sdl_native_context(&scene);
+        if(scene && context==r2fix::PadContext::gameplay) {
+            const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+            std::uint32_t ray=0;
+            Jail20TraceActor actor{};
+            std::uint8_t hp=255;
+            const bool valid=base && read_u32(base+kRaymanSuperObjectRva,ray) &&
+                jail20_actor(ray,actor) && jail20_ids(actor,0,0,0) &&
+                actor.count==46 && actor.standard<=0xffffffffu-0x21u &&
+                read_u8(std::uintptr_t(actor.standard)+0x21u,hp);
+            const int behaviour=valid?jail20_behaviour(actor):-1;
+            const bool retry=valid && hp==0 && behaviour==21;
+            if(retry) { left=xmin; right=xmax; }
+            // Bounded report on state changes, including rejected frames.
+            static unsigned retry_reports=0;
+            static unsigned prev_scene=0;
+            static int prev_hp=-1,prev_b=-2;
+            if(g_log && retry_reports<24u &&
+               (prev_scene!=scene || prev_hp!=int(hp) || prev_b!=behaviour)) {
+                ++retry_reports;
+                prev_scene=scene;prev_hp=int(hp);prev_b=behaviour;
+                char msg[220]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-RETRY-FRAME: scene=%u identity=%u hp=%u behaviour=%d full-width=%u source=GLI-Frame original-material-preserved=1",
+                    unsigned(scene),unsigned(valid),unsigned(hp),behaviour,unsigned(retry));
+                log_line(msg);
+            }
+        }
+    }
+#endif
     g_native_2d_calls.fetch_add(1,std::memory_order_relaxed);
     if(!g_native_2d_logged.exchange(true,
                                      std::memory_order_relaxed))
