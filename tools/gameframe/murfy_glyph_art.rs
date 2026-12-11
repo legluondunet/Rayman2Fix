@@ -41,7 +41,7 @@ pub fn active_device()->u32 {
 #[cfg(not(windows))]
 pub fn active_device()->u32 {0}
 
-fn real_tutorial_mode()->bool {
+pub fn real_tutorial_mode()->bool {
     static ENABLED:OnceLock<bool>=OnceLock::new();
     *ENABLED.get_or_init(||std::env::var("RAYMAN2FIX_MURFY_GLYPH_PROBE").ok().as_deref()==Some("7"))
 }
@@ -96,20 +96,42 @@ pub fn native_glyph_draw()->bool {
 #[cfg(not(windows))]
 pub fn native_glyph_draw()->bool {false}
 
+// A fallback observation, not proof of glyph identity. Use normalized
+// screen dimensions and reject large or degenerate triangles before
+// querying the controller bridge. Never enable this during normal play.
+fn small_screen_triangle(points:[[f32;2];3],width:f32,height:f32)->bool {
+    if !width.is_finite() || !height.is_finite() || width<=0.0 || height<=0.0 ||
+        points.iter().flatten().any(|v|!v.is_finite()) {return false;}
+    let [a,b,c]=points;
+    let x0=a[0].min(b[0]).min(c[0]);let x1=a[0].max(b[0]).max(c[0]);
+    let y0=a[1].min(b[1]).min(c[1]);let y1=a[1].max(b[1]).max(c[1]);
+    let w=(x1-x0)/width;let h=(y1-y0)/height;
+    x0>=0.0 && y0>=0.0 && x1<=width && y1<=height &&
+        (0.004..=0.10).contains(&w) && (0.004..=0.14).contains(&h)
+}
+pub fn screen_candidate(points:[[f32;2];3],width:f32,height:f32)->bool {
+    real_tutorial_mode() && small_screen_triangle(points,width,height) &&
+        matches!(active_device(),1|2)
+}
 fn fnv_bytes(bytes:&[u8])->u64 {
     bytes.iter().fold(0xcbf29ce484222325u64,|h,&v|(h^u64::from(v)).wrapping_mul(0x100000001b3))
 }
 // Small, bounded observation of actual glyph draws, including colored and
 // white textures. No alpha/colour threshold may establish a replacement.
-pub fn claim_draw(w:usize,h:usize,format:u32,raw:&[u8],constant:u32,rgb:[u8;3])->bool {
+pub fn claim_draw(w:usize,h:usize,format:u32,raw:&[u8],constant:u32,rgb:[u8;3],native:bool)->bool {
     if !real_tutorial_mode() || w!=h || !matches!(w,16|32|64) ||
        !matches!(format,2|8|9|10|11|12|13) {return false;}
     // Deduplicate colour coarsely; log exact sample colour below. Ignore
     // changing alpha in the key. Raw texture identity must still match.
     let color=(u32::from(rgb[0]>>5)<<6)|(u32::from(rgb[1]>>5)<<3)|u32::from(rgb[2]>>5);
     let constant=(constant&0x00e0e0e0)>>5;
-    static SEEN:OnceLock<Mutex<HashSet<(usize,u32,u64,u32,u32)>>>=OnceLock::new();
-    let Ok(mut seen)=SEEN.get_or_init(||Mutex::new(HashSet::new())).lock() else{return false;};
+    // Separate budgets: ambiguous small draws must never exhaust the
+    // budget reserved for source-tagged native glyphs.
+    type Seen=Mutex<HashSet<(usize,u32,u64,u32,u32)>>;
+    static NATIVE:OnceLock<Seen>=OnceLock::new();
+    static CANDIDATE:OnceLock<Seen>=OnceLock::new();
+    let bucket=if native {&NATIVE} else {&CANDIDATE};
+    let Ok(mut seen)=bucket.get_or_init(||Mutex::new(HashSet::new())).lock() else{return false;};
     if seen.len()>=256{return false;}
     seen.insert((w,format,fnv_bytes(raw),constant,color))
 }
@@ -129,12 +151,13 @@ fn draw_mask(w:usize,h:usize,rgba:&[u8])->Option<(u64,u64,String)> {
     }}
     Some((fnv_bytes(rgba),alpha,mask))
 }
-pub fn trace_native_draw(w:usize,h:usize,format:u32,rgba:&[u8],constant:u32,rgb:[u8;3],xy:[f32;2],cc:[u32;5]) {
+pub fn trace_native_draw(w:usize,h:usize,format:u32,rgba:&[u8],constant:u32,rgb:[u8;3],xy:[f32;2],cc:[u32;5],native:bool) {
     let Some((full,alpha,mask))=draw_mask(w,h,rgba) else{return;};
     let Ok(cwd)=std::env::current_dir() else{return;};
     let Some(parent)=cwd.parent() else{return;};
     if let Ok(mut f)=std::fs::OpenOptions::new().append(true).open(parent.join("Rayman2Fix.log")) {
-        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-NATIVE-DRAW: size={w}x{h} format={format} rgba_hash={full:016x} alpha_hash={alpha:016x} constant={constant:08x} rgb={:02x}{:02x}{:02x} xy={:.1},{:.1} cc={cc:?} mask16={mask} read-only=1",rgb[0],rgb[1],rgb[2],xy[0],xy[1]);
+        let scope=if native {"native-tag"} else {"screen-candidate"};
+        let _=writeln!(f,"RUNTIME-GLIDE: MURFY-NATIVE-DRAW: scope={scope} size={w}x{h} format={format} rgba_hash={full:016x} alpha_hash={alpha:016x} constant={constant:08x} rgb={:02x}{:02x}{:02x} xy={:.1},{:.1} cc={cc:?} mask16={mask} read-only=1",rgb[0],rgb[1],rgb[2],xy[0],xy[1]);
     }
 }
 
@@ -376,6 +399,15 @@ mod tests {
         assert!(colored_sample(32,32,10,&green).is_none());
         assert!(colored_sample(32,16,12,&green).is_none());
         assert!(colored_sample(32,32,12,&[0;4]).is_none());
+    }
+    #[test] fn small_draw_geometry_is_bounded() {
+        let q=[[300.0,400.0],[332.0,400.0],[332.0,442.0]];
+        assert!(small_screen_triangle(q,1024.0,768.0));
+        assert!(!small_screen_triangle([[0.0,0.0],[1024.0,0.0],[0.0,768.0]],1024.0,768.0));
+        assert!(!small_screen_triangle([[300.0,400.0];3],1024.0,768.0));
+        assert!(!small_screen_triangle([[-1.0,400.0],q[1],q[2]],1024.0,768.0));
+        assert!(!small_screen_triangle([[f32::NAN,0.0],q[1],q[2]],1024.0,768.0));
+        assert!(!small_screen_triangle(q,0.0,768.0));
     }
     #[test] fn native_draw_masks_are_color_independent_and_exact() {
         let a=render(Glyph::Cross,32,32);
