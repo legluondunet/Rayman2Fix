@@ -7213,8 +7213,10 @@ void deliver_dc_helicopter(bool foreground,r2fix::PadContext context,
     const auto pending=t.pending;
     t.pending={};
     const auto now=std::uint32_t(GetTickCount());
-    // An explicit stop wins over earlier starts in the same frame.
-    if(pending.stop) {
+    // Deliver the final fresh command of the poll interval. A stop
+    // followed by a fresh start must not interrupt an identical pulse.
+    // A terminal stop (or stop followed by a stale start) still cancels.
+    if(pending.should_stop(now)) {
         pads.cancel_rumble();
         t.renewal.reset();
         if(t.motor_reports<240u) {

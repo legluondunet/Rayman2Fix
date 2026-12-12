@@ -34,16 +34,32 @@ int main() {
         DcRumbleBatch batch{};
         batch.push(weak,100);
         batch.push(stop,101);
-        check(batch.stop && !batch.fresh(102),"stop overrides prior start");
+        check(batch.should_stop(102) && !batch.fresh(102),"stop overrides prior start");
         batch.push(strong,102);
-        check(batch.stop && batch.fresh(103) && batch.start.low==strong.low,"start after stop retained");
-        check(!batch.fresh(203),"stale start refused");
+        check(!batch.should_stop(103) && batch.fresh(103) && batch.start.low==strong.low,"fresh start supersedes stop");
+        check(!batch.fresh(203) && batch.should_stop(203),"stale restart retains safety stop");
         batch={};batch.push(weak,0xfffffff0u);
         check(batch.fresh(0x10u),"mailbox tick wrap");
         DcRumbleRenewal gate;
         check(gate.due(weak,100),"first start");
         gate.attempted(weak,100,true);
+        // Reproduce repeated native stop/start pairs reported in build 2245.
+        for(std::uint32_t now=116;now<700;now+=16) {
+            DcRumbleBatch repeat{};
+            repeat.push(stop,now);
+            repeat.push(weak,now);
+            check(!repeat.should_stop(now) && repeat.fresh(now) &&
+                  !gate.due(repeat.start,now),"same-cycle stop/start must not interrupt motor");
+        }
         check(!gate.due(weak,699) && gate.due(weak,700),"renew only after 600 ms");
+        DcRumbleBatch final{};
+        final.push(weak,701); final.push(stop,701);
+        check(final.should_stop(701) && !final.fresh(701),"terminal stop cancels");
+        DcRumbleBatch empty{};
+        check(!empty.should_stop(701) && !empty.fresh(701),"empty batch no action");
+        DcRumbleBatch stale{};
+        stale.push(weak,100);
+        check(!stale.should_stop(201) && !stale.fresh(201),"stale start alone no renewal");
         check(gate.due(strong,101),"intensity changes immediately");
         gate.attempted(strong,101,false);
         check(!gate.due(strong,200) && gate.due(strong,201),"failed request retry bounded");

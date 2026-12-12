@@ -3,8 +3,9 @@
 #include <cstdint>
 
 namespace r2fix {
-// Owner-thread, one-poll mailbox. Stop is sticky until consumed; the
-// last start after a stop wins. No new script event means no renewal.
+// Owner-thread, one-poll mailbox. The last fresh start supersedes any
+// earlier stop in this batch. Retain the stop as a fail-safe if the
+// later start is stale. No new script event means no renewal.
 struct DcRumbleBatch {
     bool stop=false;
     DcRumbleOutput start{};
@@ -16,6 +17,9 @@ struct DcRumbleBatch {
     }
     constexpr bool fresh(std::uint32_t now) const noexcept {
         return start.valid && !start.stopped() && std::uint32_t(now-at)<=100u;
+    }
+    constexpr bool should_stop(std::uint32_t now) const noexcept {
+        return stop && !fresh(now);
     }
 };
 class DcRumbleRenewal {

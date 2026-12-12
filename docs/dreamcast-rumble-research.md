@@ -115,3 +115,17 @@ ms are discarded; failures are retried no faster than 100 ms. Existing
 to the one private rule per process, as in mode 8. Test within one
 playable level; physical behavior and the high-power site remain
 unverified. No default setting, merge, or original asset change.
+
+## Mode 9: coalesced motor requests
+
+Owner confirmed the DualShock 4 physical helicopter vibration in build
+2245 was perceptible and continuous. Xbox 360 physical feedback remains
+unconfirmed (SDL accepted one command). Do not alter the strength mapping.
+The same-cycle stop/start pairs in the log formerly reset the renewal
+gate and issued unnecessary motor cancellations. Now a fresh final start
+supersedes earlier stops in that poll interval and goes through the
+unchanged 600 ms renewal gate. A terminal stop still cancels, including
+when a later start has become stale. Context/scene/device loss still
+cancels independently. Tests cover repeated stop/start pairs across
+a full renewal interval, terminal stop, stale restart and empty batches.
+One private rule per process remains the current scope.
