@@ -1,4 +1,9 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
+#include "rayman2fix/rumble_damage_policy.hpp"
+#include "rayman2fix/rumble_helicopter_probe.hpp"
+#include "rayman2fix/dc_rumble_policy.hpp"
+#include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
 #include "rayman2fix/controller_info_layout.hpp"
@@ -22,6 +27,189 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        constexpr auto weak=translate_dc_rumble({50,1,0});
+        constexpr auto strong=translate_dc_rumble({50,3,0});
+        constexpr auto stop=translate_dc_rumble({40,2,1});
+        DcRumbleBatch batch{};
+        batch.push(weak,100);
+        batch.push(stop,101);
+        check(batch.stop && !batch.fresh(102),"stop overrides prior start");
+        batch.push(strong,102);
+        check(batch.stop && batch.fresh(103) && batch.start.low==strong.low,"start after stop retained");
+        check(!batch.fresh(203),"stale start refused");
+        batch={};batch.push(weak,0xfffffff0u);
+        check(batch.fresh(0x10u),"mailbox tick wrap");
+        DcRumbleRenewal gate;
+        check(gate.due(weak,100),"first start");
+        gate.attempted(weak,100,true);
+        check(!gate.due(weak,699) && gate.due(weak,700),"renew only after 600 ms");
+        check(gate.due(strong,101),"intensity changes immediately");
+        gate.attempted(strong,101,false);
+        check(!gate.due(strong,200) && gate.due(strong,201),"failed request retry bounded");
+        gate.reset();check(gate.due(weak,201),"context reset");
+        gate.attempted(weak,0xfffffff0u,true);
+        check(!gate.due(weak,0x10u) && gate.due(weak,0x248u),"renewal tick wrap");
+    }
+    {
+        DcHelicopterOriginal synthetic{};
+        for(unsigned i=0;i<synthetic.size();++i)
+            synthetic[i]={i,73,1,12};
+        synthetic.back()={0,42,0,8};
+        DcHelicopterCopy rejected{};
+        rejected[0].value=123;
+        check(!build_dc_helicopter_copy(synthetic,rejected) && !rejected[0].value,
+              "unknown source refused and destination cleared");
+        auto copy=dc_rumble_detail::splice(synthetic);
+        unsigned k=0,site=0;
+        for(unsigned i=0;i<synthetic.size();++i) {
+            if(site<dc_helicopter_sites.size() && i==dc_helicopter_sites[site].pc_node) {
+                const auto& s=dc_helicopter_sites[site++];
+                check(k==s.dc_node,"exact insertion position");
+                const auto command=decode_dc_helicopter_command(copy,k);
+                check(command.output.valid && command.next==k+4,"four-node command consumed");
+                check(command.output.stopped()==(s.request.stop==1),"native stop preserved");
+                for(unsigned j=0;j<4;++j) {
+                    auto corrupt=copy;
+                    corrupt[k+j].value^=1u;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered command refused");
+                    corrupt=copy; ++corrupt[k+j].depth;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered depth refused");
+                    corrupt=copy; ++corrupt[k+j].type;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered type refused");
+                    check(copy[k+j].skip==0,"inserted cache cleared");
+                }
+                k+=4;
+            }
+            check(copy[k].value==synthetic[i].value && copy[k].depth==synthetic[i].depth &&
+                  copy[k].type==synthetic[i].type && !copy[k].skip,"all original nodes preserved");
+            check(!decode_dc_helicopter_command(copy,k).output.valid,"native node not intercepted");
+            ++k;
+        }
+        check(k==270 && site==4 && copy.back().type==8,"complete private rule");
+        check(synthetic.front().skip==73 && synthetic.back().skip==42,"source unchanged");
+        check(!decode_dc_helicopter_command(copy,270).output.valid &&
+              !decode_dc_helicopter_command(copy,0xffffffffu).output.valid,"out of range refused");
+    }
+    {
+        constexpr auto strong=translate_dc_rumble(dc_helicopter_sites[2].request);
+        constexpr auto weak=translate_dc_rumble(dc_helicopter_sites[3].request);
+        static_assert(strong.valid && weak.valid && strong.duration_ms==750u);
+        check(strong.low>weak.low && strong.high>weak.high,"helicopter two power levels");
+        check(unsigned(strong.low)+strong.high==65535u*3u/7u,"power 3 strength");
+        check(unsigned(weak.low)+weak.high==65535u/7u,"power 1 strength");
+        check(translate_dc_rumble(dc_helicopter_sites[0].request).stopped() &&
+              translate_dc_rumble(dc_helicopter_sites[1].request).stopped(),"both native stop sites");
+        check(translate_dc_rumble({79,0,0}).stopped(),"zero power is stop");
+        check(!translate_dc_rumble({-1,3,0}).valid &&
+              !translate_dc_rumble({50,-1,0}).valid &&
+              !translate_dc_rumble({50,3,2}).valid,"invalid signed arguments rejected");
+        const auto min=translate_dc_rumble({0,7,0});
+        const auto max=translate_dc_rumble({79,7,0});
+        const auto clamp=translate_dc_rumble({100,100,0});
+        check(min.low==65535u && min.high==0 && max.low==0 && max.high==65535u,
+              "frequency endpoints");
+        check(max.low==clamp.low && max.high==clamp.high,"console upper clamp");
+        for(int f=0;f<=79;++f) for(int p=1;p<=7;++p) {
+            const auto o=translate_dc_rumble({f,p,0});
+            check(o.valid && o.duration_ms==750u &&
+                unsigned(o.low)+o.high==65535u*unsigned(p)/7u,"bounded conversion");
+        }
+    }
+    {
+        HelicopterRuleFingerprint a{},b{},c{};
+        check(a.add(42,1,39) && b.add(99,1,39), "relocatable macro operands");
+        check(a.add(4,1,4) && b.add(4,1,4), "scalar procedure");
+        check(a.add(0,0,8) && b.add(0,0,8), "script terminator");
+        check(a.shape==b.shape && a.scalar==b.scalar && !a.matched(), "relocation ignored; short rule refused");
+        check(!a.add(1,1,4) && !c.add(0,0,8), "reject trailing or empty rule");
+        HelicopterRuleFingerprint x{},y{};
+        check(x.add(4,1,4) && y.add(5,1,4) && x.shape==y.shape && x.scalar!=y.scalar, "changed opcode detected");
+        check(!x.add(0,1,8), "invalid end marker");
+    }
+    {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,15,30,110,1};
+        check(!gate.update(h),"rumble initial baseline");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h) && !gate.update(h),"one pulse per damage edge");
+        h.hp=15;
+        check(!gate.update(h),"healing silent");
+        h.hp=12;h.behaviour=1;
+        check(!gate.update(h),"unverified behaviour silent");
+        h.hp=9;h.behaviour=14;
+        check(gate.update(h),"observed hit branch");
+        h.device=2;h.hp=6;
+        check(!gate.update(h),"new controller baseline");
+        h.scene=3;h.hp=3;
+        check(!gate.update(h),"new scene baseline");
+        check(!gate.update({}),"context loss");
+        h.hp=2;
+        check(!gate.update(h),"resume baseline");
+        h.hp=1;h.max_hp=31;
+        check(!gate.update(h),"capacity change silent");
+        h.hp=0;
+        check(!gate.update(h),"death reserved for separate effect");
+        h.hp=30;
+        check(!gate.update(h),"respawn silent");
+        h.hp=27;
+        check(gate.update(h),"subsequent damage");
+        h.actor=101;h.hp=24;
+        check(!gate.update(h),"new actor baseline");
+        h.model=201;h.hp=21;
+        check(!gate.update(h),"new model baseline");
+        h.hp=32;
+        check(!gate.update(h),"invalid HP rejected");
+        h.hp=18;
+        check(!gate.update(h),"invalid sample clears baseline");
+    }
+    {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,7,30,110,2};
+        check(!gate.update(h),"behaviour 2 baseline");
+        h.hp=4;
+        check(gate.update(h) && !gate.update(h),"observed behaviour 2 damage edge, no repeat");
+        h.behaviour=3;
+        check(!gate.update(h),"behaviour change without damage silent");
+        h.hp=1;
+        check(gate.update(h) && !gate.update(h),"observed behaviour 3 damage edge, no repeat");
+        h.hp=0;
+        check(!gate.update(h),"fatal edge remains excluded");
+        h.hp=15;
+        check(!gate.update(h),"respawn silent in expanded gate");
+        h.hp=12;h.scene=3;
+        check(!gate.update(h),"new scene silent in expanded gate");
+    }
+    {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,3,30,110,18};
+        check(!gate.update(h,true),"death pilot initial baseline");
+        h.hp=0;h.behaviour=21;
+        check(gate.update(h,true) && !gate.update(h,true),"one fatal pulse per verified HP edge");
+        h.behaviour=43;
+        check(!gate.update(h,true),"retry frame silent");
+        h.behaviour=44;
+        check(!gate.update(h,true),"retry continuation silent");
+        h.hp=15;h.behaviour=0;
+        check(!gate.update(h,true),"death pilot respawn silent");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h,true),"ordinary damage retained in death pilot");
+        h.hp=0;h.behaviour=21;h.device=2;
+        check(!gate.update(h,true),"owner change cannot trigger death");
+        h.hp=3;h.behaviour=3;
+        check(!gate.update(h,true),"healing silent");
+        h.hp=0;h.behaviour=2;
+        check(!gate.update(h,true),"unverified lethal state silent");
+        h.hp=3;
+        check(!gate.update(h,true),"new life silent");
+        check(!gate.update({},true),"context reset");
+        h.hp=0;h.behaviour=21;
+        check(!gate.update(h,true),"no death replay after context reset");
+        h.hp=3;h.behaviour=3;
+        check(!gate.update(h),"ordinary mode healing silent");
+        h.hp=0;h.behaviour=21;
+        check(!gate.update(h),"ordinary mode fatal state excluded");
+    }
     {
         const auto empty=pad_hd_pixel({},pad_hd_coverage(0,0),0);
         const auto tint=pad_hd_pixel({},pad_hd_coverage(200,200),0);

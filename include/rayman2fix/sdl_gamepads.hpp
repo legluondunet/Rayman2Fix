@@ -16,14 +16,30 @@ public:
     SdlGamepads& operator=(const SdlGamepads&) = delete;
     bool initialize(const std::filesystem::path& dll, SdlPadLogger logger) noexcept;
     PadSample poll(bool foreground, PadContext context) noexcept;
+    // Short, bounded pulse on the current foreground gameplay owner only.
+    static constexpr std::uint32_t max_rumble_ms = 250u;
+    static constexpr std::uint32_t death_rumble_ms = 500u;
+    static constexpr bool valid_rumble_duration(std::uint32_t ms,bool death=false) noexcept {
+        return ms != 0u && ms <= (death ? death_rumble_ms : max_rumble_ms);
+    }
+    bool rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms,bool death=false) noexcept;
+    // Dedicated bounded Dreamcast command, permits an identical SDL deadline renewal.
+    bool rumble_dc(std::uint16_t low,std::uint16_t high) noexcept;
+    void cancel_rumble() noexcept { stop_rumble(); }
     void shutdown() noexcept;
     PadLabelFamily family() const noexcept { return family_; }
 private:
+    void stop_rumble() noexcept;
     struct Api;
     Api* api_ = nullptr;
     struct Slot { void* pad=nullptr; bool armed=false; };
     std::array<Slot,8> slots_{};
     void* pad_ = nullptr;
+    void* rumble_pad_ = nullptr;
+    bool rumble_eligible_ = false;
+    unsigned long rumble_started_ = 0;
+    std::uint32_t rumble_duration_ = 0;
+    unsigned rumble_stop_reports_ = 0;
     unsigned long owner_ = 0;
     unsigned long next_scan_ = 0;
     bool scan_due_ = true;

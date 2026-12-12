@@ -1,0 +1,117 @@
+# Dreamcast vibration restoration — helicopter research
+
+Status: read-only native rule probe validated by owner, conversion and private-copy construction policies implemented. No live script changes or motor dispatch are enabled.
+
+## Original data evidence
+
+Owner-provided NTSC-U Dreamcast FIX.DAT and retail PC Fix.sna:
+the PC helicopter rule has 254 8-byte nodes including EndTree;
+the DC rule has 270 12-byte nodes. Removing exactly four 4-node procedure
+527 subtrees from the DC rule leaves the same 254 depth/type pairs in order.
+The PC rule starts at decoded file offset 0x6B43C5; the DC rule starts at
+0x7F5C8. The PC shape and scalar hashes were independently confirmed in
+build 2241 at runtime, including after a controller change.
+
+| PC insertion (before node) | DC call index | Depth | Raw frequency | Power | Stop |
+|---:|---:|---:|---:|---:|---:|
+| 35 | 35 | 2 | 45 | 2 | 1 |
+| 73 | 77 | 5 | 40 | 2 | 1 |
+| 104 | 112 | 4 | 50 | 3 | 0 |
+| 121 | 133 | 2 | 50 | 1 | 0 |
+
+An insertion index is not evidence that the branch has executed. In
+particular, the two start sites must remain under their original branch
+conditions, not be triggered solely by the behaviour number. The PC/DC
+non-vibration scalar operands are not all identical. Do not copy entire
+Dreamcast rules over PC ones.
+
+## Translation
+
+The independently implemented pure policy maps console frequency and
+power to a linear SDL low/high motor split, with the console's upper
+clamps and 750 ms auto-stop interval. This is an approximation: modern
+two-motor controllers do not accept a commanded physical motor frequency.
+A stop flag or zero power gives zero motors. Invalid signed arguments are
+rejected. Tests cover both helicopter intensities and stops, endpoints,
+clamping and all 560 legal positive-power frequency combinations.
+
+Frequency scaling and watchdog semantics cross-reference the published
+inventory (not copied implementation):
+https://github.com/Torisutan/rayman2-pc-sdl/blob/889950e35dd0d968e76615415a8aaaec2b8778ee/docs/PLAN.md
+
+## Remaining runtime work
+
+Authenticate the native PC procedure dispatcher and ABI before selecting
+a safe way to issue an additional command in a private script copy.
+The existing F248 function hook and superimposed procedures 409-413
+are separate, limited paths; neither is evidence of a general spare
+procedure slot. The original executable and data on disk must not change.
+Preserve context, owner-thread and disconnect guards. Keep an explicit
+stop and a bounded renewal policy without restarting an identical pulse
+on every frame. The old health-edge test remains opt-in and separate.
+No game assets or third-party implementation are distributed.
+
+## Private-copy construction and command decoding
+
+The 8-byte node representation preserves every original value, depth and
+type; the private 270-node result resets cached skips and inserts four
+literal command subtrees only after both source fingerprints match.
+The command decoder accepts exactly the four inserted indices, with
+all opcode, type, depth and literal checks, and returns the next index
+without changing the original. No source data is embedded in the code.
+Synthetic tests exercise insertion positions, preservation, rejection of
+changed literals/types/depths and invalid indices. This is not a native
+hook: runtime must additionally authenticate the live allocation, actor,
+scene, thread, and script slot before using these helpers.
+
+## Native dispatch finding
+
+The owner executable (SHA-256
+82e56041bde6b135a29af70ec213d716ef9d3253d46fa2c893bd25a6cff7f891)
+has a type-4 wrapper at 0x480900. Its direct call at 0x480909 to
+0x482690 resolves a procedure ID to a cdecl function of two arguments
+(actor, first child). The wrapper itself resets native status, calls
+the returned function, reads status, writes the native output type/value
+and returns the next node. The resolver is an unchecked indexed lookup
+at 0x4A43E0, and 527 is outside the native table. Prefer intercepting
+that specific lookup for our private command instead of reimplementing
+the wrapper or extending the table in place. All original IDs must
+forward to the unmodified resolver. No interception has been installed.
+Before publishing the copy, prove the return-node and cache behavior
+and safe lifetime across scene reloads. Unknown private calls must not
+reach the unchecked native lookup. Keep motor output disabled until a
+trace-only branch test succeeds.
+
+## Mode 8: native trace pilot
+
+Opt-in `RAYMAN2FIX_RUMBLE_PROBE=8` with logging enabled. After validating
+the retail wrapper bytes and status setter, writable dispatch and rule
+slots, actor identity and both rule fingerprints, publish one private
+rule per process using compare/exchange. The type-4 table entry is
+intercepted instead of modifying the resolver call instruction:
+the original wrapper is forwarded unchanged for all non-private nodes.
+Only exact private command indices are consumed; the wrapper's verified
+status-reset and output layout are reproduced for these trace-only
+commands. No motor requests. The static copy is retained until process
+exit and never reused with stale relocation operands; no write to a stale
+rule slot on scene reload. Test first in one playable level and restart
+the process to repeat with another controller. This pilot is not yet a
+general restoration across scene reloads. Log entries report executed
+site indices and arguments, not just behaviour edges.
+
+## Mode 9: first physical helicopter test
+
+Use RAYMAN2FIX_RUMBLE_PROBE=9 with Log=1. Mode 8 is unchanged.
+The validated private command decoder queues a one-poll batch on the
+game/SDL owner thread. A stop clears prior starts; a later start can
+follow the stop. After polling, the motor path requires live gameplay,
+foreground, same scene, actor/model/private rule and same controller.
+Changes of these boundaries drop pending requests and cancel output.
+New requests renew identical pulses only at 600 ms; each SDL command
+has a 750 ms watchdog, and no new request means no renewal. Intensity
+changes are immediate at the next poll. Stale requests older than 100
+ms are discarded; failures are retried no faster than 100 ms. Existing
+250/500 ms damage/death pilots are unchanged. This first mode is limited
+to the one private rule per process, as in mode 8. Test within one
+playable level; physical behavior and the high-power site remain
+unverified. No default setting, merge, or original asset change.

@@ -1,0 +1,80 @@
+#pragma once
+#include "rayman2fix/dc_rumble_policy.hpp"
+#include "rayman2fix/rumble_helicopter_probe.hpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace r2fix {
+// Native PC AI node layout; the cache is recalculated by the interpreter.
+struct DcPcScriptNode {
+    std::uint32_t value=0;
+    std::uint16_t skip=0;
+    std::uint8_t depth=0, type=0;
+};
+static_assert(sizeof(DcPcScriptNode)==8 && offsetof(DcPcScriptNode,depth)==6 &&
+              offsetof(DcPcScriptNode,type)==7);
+using DcHelicopterOriginal=std::array<DcPcScriptNode,254>;
+using DcHelicopterCopy=std::array<DcPcScriptNode,270>;
+inline constexpr std::uint32_t dc_rumble_procedure=527;
+
+constexpr bool authenticate_dc_helicopter(const DcHelicopterOriginal& source) noexcept {
+    HelicopterRuleFingerprint fp{};
+    for(const auto& n:source)
+        if(!fp.add(n.value,n.depth,n.type)) return false;
+    return fp.matched();
+}
+namespace dc_rumble_detail {
+// Only called for an authenticated source in production. Pure helper
+// deliberately separate so tests need no proprietary script fixtures.
+constexpr DcHelicopterCopy splice(const DcHelicopterOriginal& source) noexcept {
+    DcHelicopterCopy out{};
+    unsigned k=0, site=0;
+    for(unsigned i=0;i<source.size();++i) {
+        if(site<dc_helicopter_sites.size() && i==dc_helicopter_sites[site].pc_node) {
+            const auto& s=dc_helicopter_sites[site++];
+            out[k++]={dc_rumble_procedure,0,std::uint8_t(s.depth),4};
+            const auto d=std::uint8_t(s.depth+1u);
+            out[k++]={std::uint32_t(s.request.frequency),0,d,12};
+            out[k++]={std::uint32_t(s.request.power),0,d,12};
+            out[k++]={std::uint32_t(s.request.stop),0,d,12};
+        }
+        out[k]=source[i]; out[k++].skip=0;
+    }
+    return out;
+}
+} // namespace dc_rumble_detail
+// The caller owns the buffer. This function never publishes a script
+// pointer, changes a native table, or invokes the interpreter.
+constexpr bool build_dc_helicopter_copy(const DcHelicopterOriginal& source,
+                                         DcHelicopterCopy& out) noexcept {
+    out={};
+    if(!authenticate_dc_helicopter(source)) return false;
+    out=dc_rumble_detail::splice(source);
+    return true;
+}
+struct DcPrivateCommand {
+    DcRumbleOutput output{};
+    unsigned next=0;
+};
+// Called only after the runtime separately proves that the actor, owner
+// thread, scene, rule pointer and allocation are the active private copy.
+// Match an exact inserted index AND all four node fields (except cache).
+// Never interpret other procedure nodes or arbitrary argument expressions.
+constexpr DcPrivateCommand decode_dc_helicopter_command(const DcHelicopterCopy& copy,
+                                                        unsigned index) noexcept {
+    for(const auto& s:dc_helicopter_sites) {
+        if(index!=s.dc_node) continue;
+        const auto& call=copy[index];
+        if(call.value!=dc_rumble_procedure || call.type!=4 || call.depth!=s.depth) return {};
+        const std::uint32_t expected[]={std::uint32_t(s.request.frequency),
+            std::uint32_t(s.request.power),std::uint32_t(s.request.stop)};
+        for(unsigned j=0;j<3;++j) {
+            const auto& n=copy[index+j+1];
+            if(n.type!=12 || n.depth!=s.depth+1 || n.value!=expected[j]) return {};
+        }
+        return {translate_dc_rumble(s.request),index+4u};
+    }
+    return {};
+}
+} // namespace r2fix
