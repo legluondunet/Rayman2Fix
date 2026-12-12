@@ -2,6 +2,7 @@
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_policy.hpp"
+#include "rayman2fix/dc_rumble_private_script.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
 #include "rayman2fix/controller_info_layout.hpp"
@@ -25,6 +26,46 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        DcHelicopterOriginal synthetic{};
+        for(unsigned i=0;i<synthetic.size();++i)
+            synthetic[i]={i,73,1,12};
+        synthetic.back()={0,42,0,8};
+        DcHelicopterCopy rejected{};
+        rejected[0].value=123;
+        check(!build_dc_helicopter_copy(synthetic,rejected) && !rejected[0].value,
+              "unknown source refused and destination cleared");
+        auto copy=dc_rumble_detail::splice(synthetic);
+        unsigned k=0,site=0;
+        for(unsigned i=0;i<synthetic.size();++i) {
+            if(site<dc_helicopter_sites.size() && i==dc_helicopter_sites[site].pc_node) {
+                const auto& s=dc_helicopter_sites[site++];
+                check(k==s.dc_node,"exact insertion position");
+                const auto command=decode_dc_helicopter_command(copy,k);
+                check(command.output.valid && command.next==k+4,"four-node command consumed");
+                check(command.output.stopped()==(s.request.stop==1),"native stop preserved");
+                for(unsigned j=0;j<4;++j) {
+                    auto corrupt=copy;
+                    corrupt[k+j].value^=1u;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered command refused");
+                    corrupt=copy; ++corrupt[k+j].depth;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered depth refused");
+                    corrupt=copy; ++corrupt[k+j].type;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered type refused");
+                    check(copy[k+j].skip==0,"inserted cache cleared");
+                }
+                k+=4;
+            }
+            check(copy[k].value==synthetic[i].value && copy[k].depth==synthetic[i].depth &&
+                  copy[k].type==synthetic[i].type && !copy[k].skip,"all original nodes preserved");
+            check(!decode_dc_helicopter_command(copy,k).output.valid,"native node not intercepted");
+            ++k;
+        }
+        check(k==270 && site==4 && copy.back().type==8,"complete private rule");
+        check(synthetic.front().skip==73 && synthetic.back().skip==42,"source unchanged");
+        check(!decode_dc_helicopter_command(copy,270).output.valid &&
+              !decode_dc_helicopter_command(copy,0xffffffffu).output.valid,"out of range refused");
+    }
     {
         constexpr auto strong=translate_dc_rumble(dc_helicopter_sites[2].request);
         constexpr auto weak=translate_dc_rumble(dc_helicopter_sites[3].request);

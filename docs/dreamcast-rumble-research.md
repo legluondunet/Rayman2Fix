@@ -1,7 +1,6 @@
 # Dreamcast vibration restoration — helicopter research
 
-Status: read-only native rule probe validated by owner, conversion policy only.
-No script changes or motor dispatch are enabled by this step.
+Status: read-only native rule probe validated by owner, conversion and private-copy construction policies implemented. No live script changes or motor dispatch are enabled.
 
 ## Original data evidence
 
@@ -51,3 +50,34 @@ Preserve context, owner-thread and disconnect guards. Keep an explicit
 stop and a bounded renewal policy without restarting an identical pulse
 on every frame. The old health-edge test remains opt-in and separate.
 No game assets or third-party implementation are distributed.
+
+## Private-copy construction and command decoding
+
+The 8-byte node representation preserves every original value, depth and
+type; the private 270-node result resets cached skips and inserts four
+literal command subtrees only after both source fingerprints match.
+The command decoder accepts exactly the four inserted indices, with
+all opcode, type, depth and literal checks, and returns the next index
+without changing the original. No source data is embedded in the code.
+Synthetic tests exercise insertion positions, preservation, rejection of
+changed literals/types/depths and invalid indices. This is not a native
+hook: runtime must additionally authenticate the live allocation, actor,
+scene, thread, and script slot before using these helpers.
+
+## Native dispatch finding
+
+The owner executable (SHA-256
+82e56041bde6b135a29af70ec213d716ef9d3253d46fa2c893bd25a6cff7f891)
+has a type-4 wrapper at 0x480900. Its direct call at 0x480909 to
+0x482690 resolves a procedure ID to a cdecl function of two arguments
+(actor, first child). The wrapper itself resets native status, calls
+the returned function, reads status, writes the native output type/value
+and returns the next node. The resolver is an unchecked indexed lookup
+at 0x4A43E0, and 527 is outside the native table. Prefer intercepting
+that specific lookup for our private command instead of reimplementing
+the wrapper or extending the table in place. All original IDs must
+forward to the unmodified resolver. No interception has been installed.
+Before publishing the copy, prove the return-node and cache behavior
+and safe lifetime across scene reloads. Unknown private calls must not
+reach the unchecked native lookup. Keep motor output disabled until a
+trace-only branch test succeeds.
