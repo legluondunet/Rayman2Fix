@@ -81,3 +81,20 @@ Before publishing the copy, prove the return-node and cache behavior
 and safe lifetime across scene reloads. Unknown private calls must not
 reach the unchecked native lookup. Keep motor output disabled until a
 trace-only branch test succeeds.
+
+## Mode 8: native trace pilot
+
+Opt-in `RAYMAN2FIX_RUMBLE_PROBE=8` with logging enabled. After validating
+the retail wrapper bytes and status setter, writable dispatch and rule
+slots, actor identity and both rule fingerprints, publish one private
+rule per process using compare/exchange. The type-4 table entry is
+intercepted instead of modifying the resolver call instruction:
+the original wrapper is forwarded unchanged for all non-private nodes.
+Only exact private command indices are consumed; the wrapper's verified
+status-reset and output layout are reproduced for these trace-only
+commands. No motor requests. The static copy is retained until process
+exit and never reused with stale relocation operands; no write to a stale
+rule slot on scene reload. Test first in one playable level and restart
+the process to repeat with another controller. This pilot is not yet a
+general restoration across scene reloads. Log entries report executed
+site indices and arguments, not just behaviour edges.

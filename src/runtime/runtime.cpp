@@ -33,6 +33,7 @@
 #include "rayman2fix/murfy_glyph_probe.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
+#include "rayman2fix/dc_rumble_private_script.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -7025,6 +7026,155 @@ void observe_rumble_helicopter_rule(bool foreground,r2fix::PadContext context,
     previous=current;
 }
 
+// Mode 8: one authenticated private helicopter rule per process, trace only.
+// The original type-4 wrapper is forwarded for every non-private node.
+// The private buffer is never reused/freed while native references may exist.
+// No original asset file, executable code, or SDL motor state is changed.
+using DcTraceProc=void* (__cdecl*)(void*,void*,void*);
+using DcTraceStatus=void (__cdecl*)(unsigned);
+struct DcHelicoTrace {
+    r2fix::DcHelicopterCopy copy{};
+    std::atomic<DcTraceProc> original{nullptr};
+    DcTraceStatus reset_status=nullptr;
+    std::atomic<bool> ready{false};
+    DWORD owner=0;
+    std::uint32_t actor=0,model=0,slot=0,scene=0;
+    bool attempted=false;
+    unsigned last_site=270;
+    std::array<unsigned,4> count{};
+};
+DcHelicoTrace g_dc_helico_trace;
+
+bool dc_trace_writable(std::uintptr_t at) noexcept {
+    if(!at || (at&3u)) return false;
+    MEMORY_BASIC_INFORMATION m{};
+    if(!VirtualQuery(reinterpret_cast<const void*>(at),&m,sizeof(m)) ||
+       m.State!=MEM_COMMIT || (m.Protect&(PAGE_GUARD|PAGE_NOACCESS)))return false;
+    const DWORD p=m.Protect&0xffu;
+    if(p!=PAGE_READWRITE && p!=PAGE_WRITECOPY &&
+       p!=PAGE_EXECUTE_READWRITE && p!=PAGE_EXECUTE_WRITECOPY)return false;
+    const auto b=reinterpret_cast<std::uintptr_t>(m.BaseAddress);
+    return at>=b && m.RegionSize>=4u && at-b<=m.RegionSize-4u;
+}
+
+void* __cdecl dc_trace_type4(void* actor,void* tree,void* output) {
+    auto& t=g_dc_helico_trace;
+    const auto original=t.original.load(std::memory_order_acquire);
+    const auto a=reinterpret_cast<std::uintptr_t>(tree);
+    const auto b=reinterpret_cast<std::uintptr_t>(t.copy.data());
+    if(!t.ready.load(std::memory_order_acquire) || a<b ||
+       a-b>=sizeof(t.copy) || ((a-b)%sizeof(r2fix::DcPcScriptNode))!=0)
+        return original(actor,tree,output);
+    const unsigned i=unsigned((a-b)/sizeof(r2fix::DcPcScriptNode));
+    unsigned s=0;
+    while(s<r2fix::dc_helicopter_sites.size() && r2fix::dc_helicopter_sites[s].dc_node!=i)++s;
+    if(s==r2fix::dc_helicopter_sites.size())
+        return original(actor,tree,output);
+    const auto cmd=r2fix::decode_dc_helicopter_command(t.copy,i);
+    // The verified native wrapper resets the status byte then publishes
+    // (status & 0xFB, type 20). Our trace command has no native side effects.
+    // Even on a foreign actor/thread or invalid context, consume only this
+    // owned four-node subtree, never send ID 527 to the unchecked lookup.
+    t.reset_status(0);
+    if(output) {
+        const std::uint32_t zero=0,type=20;
+        std::memcpy(output,&zero,4);
+        std::memcpy(static_cast<BYTE*>(output)+12,&type,4);
+    }
+    if(GetCurrentThreadId()==t.owner && g_log) {
+        const bool same_actor=reinterpret_cast<std::uintptr_t>(actor)==t.actor;
+        if(!cmd.output.valid || !same_actor || !output) {
+            if(t.last_site!=271u)
+                log_line("RUNTIME-SDL3-RUMBLE-DC: private-command-refused diagnostic-only=1");
+            t.last_site=271u;
+        } else {
+            const auto n=++t.count[s];
+            if(t.last_site!=i || n<=2 || n%128==0) {
+                const auto& req=r2fix::dc_helicopter_sites[s].request;
+                // Bound repetitive log volume even for oscillating branches.
+                if(n<=64 || n%128==0) {
+                    char msg[256]{};
+                    std::snprintf(msg,sizeof(msg),
+                        "RUNTIME-SDL3-RUMBLE-DC: site=%u pc_node=%u frequency=%d power=%d stop=%d count=%u next=%u diagnostic-only=1",
+                        i,r2fix::dc_helicopter_sites[s].pc_node,req.frequency,req.power,req.stop,n,cmd.next);
+                    log_line(msg);
+                }
+            }
+            t.last_site=i;
+        }
+    }
+    return t.copy.data()+i+4u;
+}
+
+void install_dc_helicopter_trace(bool foreground,r2fix::PadContext context,
+                                 std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
+    auto& t=g_dc_helico_trace;
+    if(t.attempted || !g_log || !foreground || !scene || !sample.connected ||
+       context!=r2fix::PadContext::gameplay)return;
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    // The supplied retail executable uses absolute table/status addresses.
+    // Refuse rebased or non-retail binaries rather than guessing.
+    if(base!=0x400000u)return;
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp || pe->OptionalHeader.SizeOfImage<0x10057cu)return;
+    std::uint32_t ray=0,rules=0,nodes=0;
+    Jail20TraceActor actor{};
+    if(!read_u32(base+kRaymanSuperObjectRva,ray) || !jail20_actor(ray,actor) ||
+       actor.count!=46 || !jail20_ids(actor,0,0,0) ||
+       !jail20_rule(actor,4,0,nodes) || !jail20_field(actor.table,48,rules))return;
+    // Do not publish a rule while Rayman is already executing it.
+    const int behaviour=jail20_behaviour(actor);
+    if(behaviour<0 || behaviour==4)return;
+    t.attempted=true;
+    constexpr BYTE wrapper[]={
+        0x56,0x8B,0x74,0x24,0x0C,0x57,0x8B,0x06,0x50,0xE8,0x82,0x1D,0,0,
+        0x83,0xC4,0x04,0x8B,0xF8,0x6A,0,0xE8,0xC6,0xFF,0xFF,0xFF,
+        0x8B,0x4C,0x24,0x10,0x83,0xC4,0x04,0x83,0xC6,0x08,0x56,0x51,
+        0xFF,0xD7,0x83,0xC4,0x08,0x8B,0xF0,0xE8,0xBE,0xFF,0xFF,0xFF,
+        0x8A,0xD0,0x8B,0x44,0x24,0x14,0x81,0xE2,0xFF,0,0,0,0x5F,0x83,
+        0xE2,0xFB,0xC7,0x40,0x0C,0x14,0,0,0,0x89,0x10,0x8B,0xC6,0x5E,0xC3};
+    constexpr BYTE reset[]={0x8A,0x44,0x24,0x04,0xA2,0x24,0x9C,0x4B,0,0xC3};
+    constexpr std::uintptr_t slot=0x4A4190u,native=0x480900u,status=0x4808E0u;
+    BYTE actual_wrapper[sizeof(wrapper)]{},actual_reset[sizeof(reset)]{};
+    SIZE_T got=0;
+    r2fix::DcHelicopterOriginal source{};
+    std::uint32_t live=0;
+    if(!dc_trace_writable(slot) || !dc_trace_writable(rules) ||
+       !read_u32(slot,live) || live!=native ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(native),actual_wrapper,sizeof(wrapper),&got) ||
+       got!=sizeof(wrapper) || std::memcmp(actual_wrapper,wrapper,sizeof(wrapper)) ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(status),actual_reset,sizeof(reset),&got) ||
+       got!=sizeof(reset) || std::memcmp(actual_reset,reset,sizeof(reset)) ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(nodes),source.data(),sizeof(source),&got) ||
+       got!=sizeof(source) || !r2fix::build_dc_helicopter_copy(source,t.copy)) {
+        log_line("RUNTIME-SDL3-RUMBLE-DC: install-refused=preflight diagnostic-only=1");
+        return;
+    }
+    t.owner=GetCurrentThreadId(); t.actor=ray; t.model=actor.model; t.slot=rules; t.scene=scene;
+    t.reset_status=reinterpret_cast<DcTraceStatus>(status);
+    t.original.store(reinterpret_cast<DcTraceProc>(native),std::memory_order_release);
+    auto* dispatch=reinterpret_cast<PVOID volatile*>(slot);
+    auto* rule=reinterpret_cast<PVOID volatile*>(std::uintptr_t(rules));
+    auto* hook=reinterpret_cast<PVOID>(&dc_trace_type4);
+    auto* native_ptr=reinterpret_cast<PVOID>(native);
+    if(InterlockedCompareExchangePointer(dispatch,hook,native_ptr)!=native_ptr) {
+        log_line("RUNTIME-SDL3-RUMBLE-DC: install-refused=dispatch-changed diagnostic-only=1");
+        return;
+    }
+    t.ready.store(true,std::memory_order_release);
+    if(InterlockedCompareExchangePointer(rule,t.copy.data(),reinterpret_cast<PVOID>(std::uintptr_t(nodes)))!=
+       reinterpret_cast<PVOID>(std::uintptr_t(nodes))) {
+        t.ready.store(false,std::memory_order_release);
+        InterlockedCompareExchangePointer(dispatch,native_ptr,hook);
+        log_line("RUNTIME-SDL3-RUMBLE-DC: install-refused=rule-changed diagnostic-only=1");
+        return;
+    }
+    log_line("RUNTIME-SDL3-RUMBLE-DC: installed=1 original_nodes=254 private_nodes=270 sites=4 lifetime=process diagnostic-only=1");
+}
+
 // Scoped native routes: authenticated MENU/VIDEO, Pause, Mapmonde and playable levels.
 void poll_sdl3_native() noexcept {
     static r2fix::SdlGamepads pads;
@@ -7124,13 +7274,15 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:0u;
     }();
     if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,
                                 rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
     if(rumble_probe==7u)
         observe_rumble_helicopter_rule(foreground,context,scene,sample);
+    if(rumble_probe==8u)
+        install_dc_helicopter_trace(foreground,context,scene,sample);
     static bool rumble_tested=false;
     if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&
