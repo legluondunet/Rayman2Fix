@@ -32,6 +32,7 @@
 #include "rayman2fix/murfy_prompt_device.hpp"
 #include "rayman2fix/murfy_glyph_probe.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
+#include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -6967,6 +6968,63 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
     previous={scene,ray,actor.model,int(hp),int(max_hp),int(cap),behaviour};
 }
 
+// Mode 7: authenticate the loaded helicopter rule without changing the
+// native interpreter or issuing any motor request. Behaviour edges are
+// observations only: they are not proof that any of its four branches ran.
+void observe_rumble_helicopter_rule(bool foreground,r2fix::PadContext context,
+                                   std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
+    static std::uint32_t last_scene=0,last_model=0,last_device=0;
+    static int previous=-1;
+    static bool matched=false;
+    static unsigned reports=0;
+    if(!g_log || reports>=120u) return;
+    if(!foreground || context!=r2fix::PadContext::gameplay || !scene ||
+       !sample.connected || !sample.device_id) {
+        last_scene=last_model=last_device=0; previous=-1; matched=false;
+        return;
+    }
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    std::uint32_t ray=0;
+    Jail20TraceActor actor{};
+    if(!base || !read_u32(base+kRaymanSuperObjectRva,ray) ||
+       !jail20_actor(ray,actor) || actor.count!=46 || !jail20_ids(actor,0,0,0)) {
+        last_scene=last_model=last_device=0; previous=-1; matched=false;
+        return;
+    }
+    if(scene!=last_scene || actor.model!=last_model || sample.device_id!=last_device) {
+        last_scene=scene; last_model=actor.model; last_device=sample.device_id;
+        previous=-1;
+        r2fix::HelicopterRuleFingerprint fp{};
+        std::uint32_t nodes=0;
+        if(jail20_rule(actor,4,0,nodes) && nodes<=0xffffffffu-254u*8u) {
+            for(unsigned i=0;i<254u;++i) {
+                std::uint32_t v=0;
+                std::uint8_t d=0,t=0;
+                const auto at=std::uintptr_t(nodes)+8u*i;
+                if(!read_u32(at,v) || !read_u8(at+6,d) || !read_u8(at+7,t) ||
+                   !fp.add(v,d,t) || fp.complete) break;
+            }
+        }
+        matched=fp.matched();
+        char msg[220]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-HELICO: scene=%u nodes=%u complete=%u shape=%08X scalar=%08X matched=%u diagnostic-only=1",
+            unsigned(scene),fp.nodes,unsigned(fp.complete),unsigned(fp.shape),
+            unsigned(fp.scalar),unsigned(matched));
+        log_line(msg); ++reports;
+    }
+    const int current=jail20_behaviour(actor);
+    if(matched && current>=0 && current!=previous &&
+       (current==4 || previous==4) && reports<120u) {
+        char msg[160]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-HELICO: scene=%u previous=%d behaviour=%d diagnostic-only=1",
+            unsigned(scene),previous,current);
+        log_line(msg); ++reports;
+    }
+    previous=current;
+}
+
 // Scoped native routes: authenticated MENU/VIDEO, Pause, Mapmonde and playable levels.
 void poll_sdl3_native() noexcept {
     static r2fix::SdlGamepads pads;
@@ -7066,11 +7124,13 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:0u;
     }();
     if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,
                                 rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
+    if(rumble_probe==7u)
+        observe_rumble_helicopter_rule(foreground,context,scene,sample);
     static bool rumble_tested=false;
     if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&

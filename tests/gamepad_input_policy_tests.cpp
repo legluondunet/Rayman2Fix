@@ -1,5 +1,6 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
+#include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
 #include "rayman2fix/controller_info_layout.hpp"
@@ -23,6 +24,17 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        HelicopterRuleFingerprint a{},b{},c{};
+        check(a.add(42,1,39) && b.add(99,1,39), "relocatable macro operands");
+        check(a.add(4,1,4) && b.add(4,1,4), "scalar procedure");
+        check(a.add(0,0,8) && b.add(0,0,8), "script terminator");
+        check(a.shape==b.shape && a.scalar==b.scalar && !a.matched(), "relocation ignored; short rule refused");
+        check(!a.add(1,1,4) && !c.add(0,0,8), "reject trailing or empty rule");
+        HelicopterRuleFingerprint x{},y{};
+        check(x.add(4,1,4) && y.add(5,1,4) && x.shape==y.shape && x.scalar!=y.scalar, "changed opcode detected");
+        check(!x.add(0,1,8), "invalid end marker");
+    }
     {
         RumbleDamageGate gate;
         RumbleHealthSample h{2,100,200,1,15,30,110,1};
