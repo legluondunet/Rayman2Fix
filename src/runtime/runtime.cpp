@@ -34,6 +34,7 @@
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -7040,6 +7041,11 @@ struct DcHelicoTrace {
     DWORD owner=0;
     std::uint32_t actor=0,model=0,slot=0,scene=0;
     bool attempted=false;
+    bool motor_mode=false, motor_armed=false;
+    std::uint32_t motor_device=0;
+    r2fix::DcRumbleBatch pending{};
+    r2fix::DcRumbleRenewal renewal{};
+    unsigned motor_reports=0;
     unsigned last_site=270;
     std::array<unsigned,4> count{};
 };
@@ -7088,6 +7094,7 @@ void* __cdecl dc_trace_type4(void* actor,void* tree,void* output) {
                 log_line("RUNTIME-SDL3-RUMBLE-DC: private-command-refused diagnostic-only=1");
             t.last_site=271u;
         } else {
+            if(t.motor_mode && t.motor_armed) t.pending.push(cmd.output,GetTickCount());
             const auto n=++t.count[s];
             if(t.last_site!=i || n<=2 || n%128==0) {
                 const auto& req=r2fix::dc_helicopter_sites[s].request;
@@ -7095,8 +7102,8 @@ void* __cdecl dc_trace_type4(void* actor,void* tree,void* output) {
                 if(n<=64 || n%128==0) {
                     char msg[256]{};
                     std::snprintf(msg,sizeof(msg),
-                        "RUNTIME-SDL3-RUMBLE-DC: site=%u pc_node=%u frequency=%d power=%d stop=%d count=%u next=%u diagnostic-only=1",
-                        i,r2fix::dc_helicopter_sites[s].pc_node,req.frequency,req.power,req.stop,n,cmd.next);
+                        "RUNTIME-SDL3-RUMBLE-DC: site=%u pc_node=%u frequency=%d power=%d stop=%d count=%u next=%u diagnostic-only=%u",
+                        i,r2fix::dc_helicopter_sites[s].pc_node,req.frequency,req.power,req.stop,n,cmd.next,unsigned(!t.motor_mode));
                     log_line(msg);
                 }
             }
@@ -7107,7 +7114,7 @@ void* __cdecl dc_trace_type4(void* actor,void* tree,void* output) {
 }
 
 void install_dc_helicopter_trace(bool foreground,r2fix::PadContext context,
-                                 std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
+                                 std::uint32_t scene,const r2fix::PadSample& sample,bool motor_mode) noexcept {
     auto& t=g_dc_helico_trace;
     if(t.attempted || !g_log || !foreground || !scene || !sample.connected ||
        context!=r2fix::PadContext::gameplay)return;
@@ -7154,6 +7161,7 @@ void install_dc_helicopter_trace(bool foreground,r2fix::PadContext context,
         return;
     }
     t.owner=GetCurrentThreadId(); t.actor=ray; t.model=actor.model; t.slot=rules; t.scene=scene;
+    t.motor_mode=motor_mode;
     t.reset_status=reinterpret_cast<DcTraceStatus>(status);
     t.original.store(reinterpret_cast<DcTraceProc>(native),std::memory_order_release);
     auto* dispatch=reinterpret_cast<PVOID volatile*>(slot);
@@ -7172,7 +7180,60 @@ void install_dc_helicopter_trace(bool foreground,r2fix::PadContext context,
         log_line("RUNTIME-SDL3-RUMBLE-DC: install-refused=rule-changed diagnostic-only=1");
         return;
     }
-    log_line("RUNTIME-SDL3-RUMBLE-DC: installed=1 original_nodes=254 private_nodes=270 sites=4 lifetime=process diagnostic-only=1");
+    log_line(motor_mode?
+        "RUNTIME-SDL3-RUMBLE-DC: installed=1 original_nodes=254 private_nodes=270 sites=4 lifetime=process diagnostic-only=0":
+        "RUNTIME-SDL3-RUMBLE-DC: installed=1 original_nodes=254 private_nodes=270 sites=4 lifetime=process diagnostic-only=1");
+}
+
+// Consume commands only on the already established SDL owner, after
+// polling has validated the current device and foreground context.
+// A pending batch never survives a device, focus, scene or actor boundary.
+void deliver_dc_helicopter(bool foreground,r2fix::PadContext context,
+                           std::uint32_t scene,const r2fix::PadSample& sample,
+                           r2fix::SdlGamepads& pads) noexcept {
+    auto& t=g_dc_helico_trace;
+    if(!t.ready.load(std::memory_order_acquire) || !t.motor_mode ||
+       t.owner!=GetCurrentThreadId())return;
+    std::uint32_t ray=0,nodes=0;
+    Jail20TraceActor actor{};
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const bool live=foreground && context==r2fix::PadContext::gameplay &&
+        scene==t.scene && sample.connected && sample.device_id &&
+        base && read_u32(base+kRaymanSuperObjectRva,ray) && ray==t.actor &&
+        jail20_actor(ray,actor) && actor.model==t.model &&
+        jail20_rule(actor,4,0,nodes) &&
+        nodes==reinterpret_cast<std::uintptr_t>(t.copy.data());
+    if(!live || !t.motor_armed || t.motor_device!=sample.device_id) {
+        pads.cancel_rumble();
+        t.pending={}; t.renewal.reset();
+        t.motor_armed=live;
+        t.motor_device=live?sample.device_id:0;
+        return;
+    }
+    const auto pending=t.pending;
+    t.pending={};
+    const auto now=std::uint32_t(GetTickCount());
+    // An explicit stop wins over earlier starts in the same frame.
+    if(pending.stop) {
+        pads.cancel_rumble();
+        t.renewal.reset();
+        if(t.motor_reports<240u) {
+            ++t.motor_reports;
+            log_line("RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=stop");
+        }
+    }
+    if(!pending.fresh(now) || !t.renewal.due(pending.start,now))return;
+    const auto& v=pending.start;
+    const bool ok=pads.rumble_dc(v.low,v.high);
+    t.renewal.attempted(v,now,ok);
+    if(t.motor_reports<240u) {
+        ++t.motor_reports;
+        char msg[200]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=start result=%s device=%u low=%u high=%u duration_ms=750",
+            ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(v.low),unsigned(v.high));
+        log_line(msg);
+    }
 }
 
 // Scoped native routes: authenticated MENU/VIDEO, Pause, Mapmonde and playable levels.
@@ -7274,15 +7335,17 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:value[0]==L'9'?9u:0u;
     }();
     if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,
                                 rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
     if(rumble_probe==7u)
         observe_rumble_helicopter_rule(foreground,context,scene,sample);
-    if(rumble_probe==8u)
-        install_dc_helicopter_trace(foreground,context,scene,sample);
+    if(rumble_probe==8u || rumble_probe==9u)
+        install_dc_helicopter_trace(foreground,context,scene,sample,rumble_probe==9u);
+    if(rumble_probe==9u)
+        deliver_dc_helicopter(foreground,context,scene,sample,pads);
     static bool rumble_tested=false;
     if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&

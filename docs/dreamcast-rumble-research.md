@@ -98,3 +98,20 @@ rule slot on scene reload. Test first in one playable level and restart
 the process to repeat with another controller. This pilot is not yet a
 general restoration across scene reloads. Log entries report executed
 site indices and arguments, not just behaviour edges.
+
+## Mode 9: first physical helicopter test
+
+Use RAYMAN2FIX_RUMBLE_PROBE=9 with Log=1. Mode 8 is unchanged.
+The validated private command decoder queues a one-poll batch on the
+game/SDL owner thread. A stop clears prior starts; a later start can
+follow the stop. After polling, the motor path requires live gameplay,
+foreground, same scene, actor/model/private rule and same controller.
+Changes of these boundaries drop pending requests and cancel output.
+New requests renew identical pulses only at 600 ms; each SDL command
+has a 750 ms watchdog, and no new request means no renewal. Intensity
+changes are immediate at the next poll. Stale requests older than 100
+ms are discarded; failures are retried no faster than 100 ms. Existing
+250/500 ms damage/death pilots are unchanged. This first mode is limited
+to the one private rule per process, as in mode 8. Test within one
+playable level; physical behavior and the high-power site remain
+unverified. No default setting, merge, or original asset change.

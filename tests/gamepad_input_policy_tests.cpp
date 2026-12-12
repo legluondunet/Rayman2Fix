@@ -3,6 +3,7 @@
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_policy.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
 #include "rayman2fix/controller_info_layout.hpp"
@@ -26,6 +27,30 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        constexpr auto weak=translate_dc_rumble({50,1,0});
+        constexpr auto strong=translate_dc_rumble({50,3,0});
+        constexpr auto stop=translate_dc_rumble({40,2,1});
+        DcRumbleBatch batch{};
+        batch.push(weak,100);
+        batch.push(stop,101);
+        check(batch.stop && !batch.fresh(102),"stop overrides prior start");
+        batch.push(strong,102);
+        check(batch.stop && batch.fresh(103) && batch.start.low==strong.low,"start after stop retained");
+        check(!batch.fresh(203),"stale start refused");
+        batch={};batch.push(weak,0xfffffff0u);
+        check(batch.fresh(0x10u),"mailbox tick wrap");
+        DcRumbleRenewal gate;
+        check(gate.due(weak,100),"first start");
+        gate.attempted(weak,100,true);
+        check(!gate.due(weak,699) && gate.due(weak,700),"renew only after 600 ms");
+        check(gate.due(strong,101),"intensity changes immediately");
+        gate.attempted(strong,101,false);
+        check(!gate.due(strong,200) && gate.due(strong,201),"failed request retry bounded");
+        gate.reset();check(gate.due(weak,201),"context reset");
+        gate.attempted(weak,0xfffffff0u,true);
+        check(!gate.due(weak,0x10u) && gate.due(weak,0x248u),"renewal tick wrap");
+    }
     {
         DcHelicopterOriginal synthetic{};
         for(unsigned i=0;i<synthetic.size();++i)

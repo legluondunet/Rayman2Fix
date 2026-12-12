@@ -23,6 +23,9 @@ public:
         return ms != 0u && ms <= (death ? death_rumble_ms : max_rumble_ms);
     }
     bool rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms,bool death=false) noexcept;
+    // Dedicated bounded Dreamcast command, permits an identical SDL deadline renewal.
+    bool rumble_dc(std::uint16_t low,std::uint16_t high) noexcept;
+    void cancel_rumble() noexcept { stop_rumble(); }
     void shutdown() noexcept;
     PadLabelFamily family() const noexcept { return family_; }
 private:

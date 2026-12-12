@@ -1,0 +1,38 @@
+#pragma once
+#include "rayman2fix/dc_rumble_policy.hpp"
+#include <cstdint>
+
+namespace r2fix {
+// Owner-thread, one-poll mailbox. Stop is sticky until consumed; the
+// last start after a stop wins. No new script event means no renewal.
+struct DcRumbleBatch {
+    bool stop=false;
+    DcRumbleOutput start{};
+    std::uint32_t at=0;
+    constexpr void push(DcRumbleOutput v,std::uint32_t now) noexcept {
+        if(!v.valid)return;
+        if(v.stopped()) {stop=true;start={};}
+        else {start=v;at=now;}
+    }
+    constexpr bool fresh(std::uint32_t now) const noexcept {
+        return start.valid && !start.stopped() && std::uint32_t(now-at)<=100u;
+    }
+};
+class DcRumbleRenewal {
+    DcRumbleOutput previous_{};
+    std::uint32_t at_=0;
+    bool accepted_=false;
+public:
+    constexpr void reset() noexcept {previous_={};at_=0;accepted_=false;}
+    constexpr bool due(DcRumbleOutput v,std::uint32_t now) const noexcept {
+        if(!v.valid || v.stopped())return false;
+        if(!previous_.valid)return true;
+        const auto elapsed=std::uint32_t(now-at_);
+        if(!accepted_)return elapsed>=100u;
+        return previous_.low!=v.low || previous_.high!=v.high || elapsed>=600u;
+    }
+    constexpr void attempted(DcRumbleOutput v,std::uint32_t now,bool accepted) noexcept {
+        previous_=v;at_=now;accepted_=accepted;
+    }
+};
+} // namespace r2fix
