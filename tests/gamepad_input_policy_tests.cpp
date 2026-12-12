@@ -1,6 +1,7 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
+#include "rayman2fix/dc_rumble_policy.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
 #include "rayman2fix/controller_info_layout.hpp"
@@ -24,6 +25,31 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        constexpr auto strong=translate_dc_rumble(dc_helicopter_sites[2].request);
+        constexpr auto weak=translate_dc_rumble(dc_helicopter_sites[3].request);
+        static_assert(strong.valid && weak.valid && strong.duration_ms==750u);
+        check(strong.low>weak.low && strong.high>weak.high,"helicopter two power levels");
+        check(unsigned(strong.low)+strong.high==65535u*3u/7u,"power 3 strength");
+        check(unsigned(weak.low)+weak.high==65535u/7u,"power 1 strength");
+        check(translate_dc_rumble(dc_helicopter_sites[0].request).stopped() &&
+              translate_dc_rumble(dc_helicopter_sites[1].request).stopped(),"both native stop sites");
+        check(translate_dc_rumble({79,0,0}).stopped(),"zero power is stop");
+        check(!translate_dc_rumble({-1,3,0}).valid &&
+              !translate_dc_rumble({50,-1,0}).valid &&
+              !translate_dc_rumble({50,3,2}).valid,"invalid signed arguments rejected");
+        const auto min=translate_dc_rumble({0,7,0});
+        const auto max=translate_dc_rumble({79,7,0});
+        const auto clamp=translate_dc_rumble({100,100,0});
+        check(min.low==65535u && min.high==0 && max.low==0 && max.high==65535u,
+              "frequency endpoints");
+        check(max.low==clamp.low && max.high==clamp.high,"console upper clamp");
+        for(int f=0;f<=79;++f) for(int p=1;p<=7;++p) {
+            const auto o=translate_dc_rumble({f,p,0});
+            check(o.valid && o.duration_ms==750u &&
+                unsigned(o.low)+o.high==65535u*unsigned(p)/7u,"bounded conversion");
+        }
+    }
     {
         HelicopterRuleFingerprint a{},b{},c{};
         check(a.add(42,1,39) && b.add(99,1,39), "relocatable macro operands");
