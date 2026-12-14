@@ -7047,6 +7047,8 @@ struct DcHelicoTrace {
     r2fix::DcRumbleBatch pending{};
     r2fix::DcRumbleRenewal renewal{};
     unsigned motor_reports=0;
+    unsigned episode_reports=0, starts_accepted=0, starts_failed=0, stops_delivered=0;
+    int previous_behaviour=-1;
     unsigned last_site=270;
     std::array<unsigned,4> count{};
 };
@@ -7214,6 +7216,7 @@ void deliver_dc_helicopter(bool foreground,r2fix::PadContext context,
     if(t.motor_route.update(rule_ok,scene,sample.device_id)) {
         pads.cancel_rumble();
         t.pending={}; t.renewal.reset();
+        t.previous_behaviour=-1;
         if(t.route_reports<80u && (previous.armed || t.motor_route.armed)) {
             ++t.route_reports;
             char msg[256]{};
@@ -7228,27 +7231,50 @@ void deliver_dc_helicopter(bool foreground,r2fix::PadContext context,
     const auto pending=t.pending;
     t.pending={};
     const auto now=std::uint32_t(GetTickCount());
+    const int behaviour=jail20_behaviour(actor);
+    // Cumulative counters at native behaviour boundaries. The script may
+    // have already executed before polling; these are sampled boundaries,
+    // not exact per-flight attribution. Do not synthesize motor requests.
+    if(behaviour>=0 && behaviour!=t.previous_behaviour &&
+       (behaviour==4 || t.previous_behaviour==4) && t.episode_reports<240u) {
+        ++t.episode_reports;
+        char msg[340]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-DC-FLIGHT: t_ms=%u scene=%u device=%u previous=%d behaviour=%d site35=%u site77=%u site112=%u site133=%u starts_accepted=%u starts_failed=%u stops=%u pending_start=%u pending_stop=%u",
+            unsigned(now),unsigned(scene),unsigned(sample.device_id),t.previous_behaviour,behaviour,
+            t.count[0],t.count[1],t.count[2],t.count[3],t.starts_accepted,t.starts_failed,
+            t.stops_delivered,unsigned(pending.fresh(now)),unsigned(pending.should_stop(now)));
+        log_line(msg);
+    }
+    t.previous_behaviour=behaviour;
     // Deliver the final fresh command of the poll interval. A stop
     // followed by a fresh start must not interrupt an identical pulse.
     // A terminal stop (or stop followed by a stale start) still cancels.
     if(pending.should_stop(now)) {
         pads.cancel_rumble();
         t.renewal.reset();
+        ++t.stops_delivered;
         if(t.motor_reports<240u) {
             ++t.motor_reports;
-            log_line("RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=stop");
+            char msg[180]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=stop t_ms=%u scene=%u device=%u behaviour=%d",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),behaviour);
+            log_line(msg);
         }
     }
     if(!pending.fresh(now) || !t.renewal.due(pending.start,now))return;
     const auto& v=pending.start;
     const bool ok=pads.rumble_dc(v.low,v.high);
     t.renewal.attempted(v,now,ok);
+    if(ok)++t.starts_accepted;else ++t.starts_failed;
     if(t.motor_reports<240u) {
         ++t.motor_reports;
-        char msg[200]{};
+        char msg[260]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=start result=%s device=%u low=%u high=%u duration_ms=750",
-            ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(v.low),unsigned(v.high));
+            "RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=start result=%s device=%u low=%u high=%u duration_ms=750 t_ms=%u scene=%u behaviour=%d",
+            ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(v.low),unsigned(v.high),
+            unsigned(now),unsigned(scene),behaviour);
         log_line(msg);
     }
 }

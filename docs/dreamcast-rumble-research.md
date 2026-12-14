@@ -147,3 +147,20 @@ scene changes, controller changes, invalid IDs and lost authentication.
 This does not reinstall a script whose actor/model/rule was replaced.
 The single private allocation remains process-lifetime; no stale slot
 is written. Motor strengths and coalescing unchanged.
+
+## Intermittent physical output investigation
+
+Owner reports build 2247 helicopter vibration is intermittent, felt
+roughly once every three or four attempts or not at all. Do not mark
+physical behavior validated. The corresponding log 20261214-204353
+contains 17 accepted starts, 51 delivered stop commands (including
+idle stops), no refused starts, and no observed high-power site 112.
+The log contains jump inputs followed only by stop commands, but does
+not establish which jumps actually entered native helicopter behavior.
+Add bounded sampled behavior-4 entry/exit records with cumulative
+counts of all four original call sites, output attempts and terminal
+stops, plus tick/scene/device on output records. A sampled transition
+may follow execution of the first/last script command; do not treat
+it as exact per-flight attribution. This change is diagnostic only;
+no new motor effects, amplitude, timing or gating changes. Compare
+repeated long helicopter flights in one level on one controller first.
