@@ -28,6 +28,36 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        RumbleImpactPriority priority{};
+        check(!priority.blocks(true,2,1,100),"idle priority");
+        priority.begin(2,1,100,250);
+        check(priority.blocks(true,2,1,349),"damage owns motors");
+        check(!priority.blocks(true,2,1,350),"damage expires");
+        priority.begin(2,1,400,500);
+        check(priority.blocks(true,2,1,899),"death owns motors");
+        check(!priority.blocks(true,2,1,900),"death expires");
+        priority.begin(2,1,1000,500);
+        check(!priority.blocks(true,2,2,1001),"controller switch cancels priority");
+        priority.begin(2,1,1000,500);
+        check(!priority.blocks(true,3,1,1001),"scene switch cancels priority");
+        priority.begin(2,1,1000,500);
+        check(!priority.blocks(false,2,1,1001),"context loss cancels priority");
+        priority.begin(2,1,0xfffffff0u,250);
+        check(priority.blocks(true,2,1,0x10u),"priority tick wrap");
+        check(!priority.blocks(true,2,1,0xeau),"priority expiry after wrap");
+        DcHelicopterReference ref{};
+        const auto strong=translate_dc_rumble({50,3,0});
+        auto a=ref.update(true,2,1,4,strong,100);
+        check(a.start,"helicopter starts");
+        ref.attempted(strong,100,true);
+        a=ref.update(true,2,1,-1,strong,110);
+        check(a.stop && !a.start,"impact preempts helicopter before motor pulse");
+        a=ref.update(true,2,1,-1,strong,120);
+        check(!a.stop && !a.start,"no cancellation during impact");
+        a=ref.update(true,2,1,4,strong,360);
+        check(a.start && !a.stop,"helicopter resumes after impact");
+    }
+    {
         const auto weak=translate_dc_rumble({50,1,0});
         const auto strong=translate_dc_rumble({50,3,0});
         DcHelicopterReference ref{};

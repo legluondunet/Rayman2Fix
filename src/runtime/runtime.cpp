@@ -6878,9 +6878,34 @@ void install_ipt_gameplay_hooks() {
 // distinguishes current/max/max-max health (0x21/22/23). The live
 // Rayman root and actor backlink are checked on each observation.
 // Behaviour 14 is a research candidate, not an authorized effect site.
+struct RumbleImpactRequest {
+    bool requested=false, death=false;
+    std::uint32_t device=0,scene=0;
+    unsigned hp=0;
+    int behaviour=-1;
+    unsigned duration() const noexcept {
+        return death?r2fix::SdlGamepads::death_rumble_ms:250u;
+    }
+};
+bool emit_rumble_impact(const RumbleImpactRequest& r,r2fix::SdlGamepads& pads) noexcept {
+    if(!r.requested)return false;
+    static unsigned reports=0;
+    const std::uint16_t low=r.death?65535u:49152u, high=r.death?32768u:49152u;
+    const bool ok=pads.rumble(low,high,r.duration(),r.death);
+    if(g_log && reports<240u) {
+        char msg[240]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-%s: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=%u low=%u high=%u pilot=1",
+            r.death?"DEATH":"DAMAGE",ok?"accepted":"unavailable",unsigned(r.device),unsigned(r.scene),
+            r.hp,r.behaviour,r.duration(),unsigned(low),unsigned(high));
+        log_line(msg); ++reports;
+    }
+    return ok;
+}
 void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
                               std::uint32_t scene,const r2fix::PadSample& sample,
-                              r2fix::SdlGamepads& pads,bool pilot,bool include_death=false) noexcept {
+                              r2fix::SdlGamepads& pads,bool pilot,bool include_death=false,
+                              RumbleImpactRequest* deferred=nullptr) noexcept {
     struct Observation {
         std::uint32_t scene=0,so=0,model=0;
         int hp=-1,max=-1,cap=-1,behaviour=-1;
@@ -6888,7 +6913,7 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
     static Observation previous{};
     static unsigned reports=0;
     static r2fix::RumbleDamageGate damage_gate;
-    static unsigned damage_reports=0;
+    if(deferred)*deferred={};
     if(!pilot && (!g_log || reports>=240u)) return;
     if(!foreground || context!=r2fix::PadContext::gameplay || !scene) {
         previous={};
@@ -6925,31 +6950,11 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         const bool requested=damage_gate.update(health,include_death);
         death_requested=requested && hp==0;
         damage_requested=requested && hp>0;
-        if(death_requested) {
-            // Provisional distinct low-frequency emphasis for a verified
-            // fatal HP edge. Not a claim of exact Dreamcast reproduction.
-            const bool ok=pads.rumble(65535u,32768u,r2fix::SdlGamepads::death_rumble_ms,true);
-            if(g_log && damage_reports<240u) {
-                char msg[200]{};
-                std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-SDL3-RUMBLE-DEATH: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=%u low=65535 high=32768 pilot=1",
-                    ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),
-                    unsigned(hp),behaviour,unsigned(r2fix::SdlGamepads::death_rumble_ms));
-                log_line(msg); ++damage_reports;
-            }
-        }
-        if(damage_requested) {
-            // Provisional motor strength/duration, NOT yet the exact
-            // Dreamcast parameters; one short pulse per verified HP edge.
-            const bool ok=pads.rumble(49152u,49152u,250u);
-            if(g_log && damage_reports<240u) {
-                char msg[200]{};
-                std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-SDL3-RUMBLE-DAMAGE: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=250 low=49152 high=49152 pilot=1",
-                    ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),
-                    unsigned(hp),behaviour);
-                log_line(msg); ++damage_reports;
-            }
+        if(requested) {
+            // Previous HP-edge pilot amplitudes, not exact Dreamcast effects.
+            const RumbleImpactRequest impact{true,death_requested,sample.device_id,scene,unsigned(hp),behaviour};
+            if(deferred)*deferred=impact;
+            else emit_rumble_impact(impact,pads);
         }
     }
     const bool baseline=previous.scene!=scene || previous.so!=ray ||
@@ -7033,7 +7038,7 @@ void observe_rumble_helicopter_rule(bool foreground,r2fix::PadContext context,
 // actuator repeatability. Do not enable by default.
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
-                                  r2fix::SdlGamepads& pads,bool strong) noexcept {
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false) noexcept {
     static r2fix::DcHelicopterReference reference{};
     static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0;
     static bool matched=false;
@@ -7068,7 +7073,7 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     const int behaviour=live && matched?jail20_behaviour(actor):-1;
     const auto output=r2fix::translate_dc_rumble({50,strong?3:1,0});
     const auto now=std::uint32_t(GetTickCount());
-    const auto action=reference.update(live && matched,scene,sample.device_id,behaviour,output,now);
+    const auto action=reference.update(live && matched,scene,sample.device_id,suppress?-1:behaviour,output,now);
     if(action.stop) {
         pads.cancel_rumble();
         if(g_log && reports<240u) {
@@ -7445,8 +7450,8 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
-        if(length==2 && value[0]==L'1' && (value[1]==L'0' || value[1]==L'1'))
-            return value[1]==L'0'?10u:11u;
+        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'2')
+            return 10u+unsigned(value[1]-L'0');
         if(length!=1)return 0u;
         return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:value[0]==L'9'?9u:0u;
     }();
@@ -7461,6 +7466,20 @@ void poll_sdl3_native() noexcept {
         deliver_dc_helicopter(foreground,context,scene,sample,pads);
     if(rumble_probe==10u || rumble_probe==11u)
         observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
+    if(rumble_probe==12u) {
+        static r2fix::RumbleImpactPriority priority{};
+        RumbleImpactRequest impact{};
+        observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact);
+        const auto now=std::uint32_t(GetTickCount());
+        const bool eligible=foreground && context==r2fix::PadContext::gameplay && sample.connected;
+        const bool blocked=priority.blocks(eligible,scene,sample.device_id,now);
+        // Stop an active helicopter effect BEFORE emitting an impact.
+        // Do not renew the continuous effect while the finite pulse owns
+        // the motors. The original modes keep their independent paths.
+        observe_helicopter_reference(foreground,context,scene,sample,pads,true,blocked || impact.requested);
+        if(impact.requested && emit_rumble_impact(impact,pads))
+            priority.begin(scene,sample.device_id,now,impact.duration());
+    }
     static bool rumble_tested=false;
     if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&

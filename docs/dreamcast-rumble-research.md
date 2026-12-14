@@ -180,3 +180,18 @@ Mode changes require a process restart. Record starts, stops, matched
 fingerprints and timestamps. Automated policy tests cover entry, exit,
 renewal, failure, reentry, scene/device and authentication boundaries.
 No default settings or main merge.
+
+## Combined pilot (mode 12)
+
+Owner build 2249 log 20261214-221736 confirms mode 11 on DS4:
+14 completed helicopter intervals, 37 accepted start/renew commands,
+14 accepted motor stops, no failed requests. Owner reports every jump
+in this test vibrated. Damage/death silence is expected: mode 11
+does not run the earlier HP-edge pilot. Mode 12 combines the same
+strong reference helicopter (power 3) with the mode 6 impact policy
+(damage 250 ms, death 500 ms). Defer impact delivery until the
+continuous helicopter effect is stopped, then suppress helicopter
+renewals for the finite accepted impact pulse. Scene/device/context
+boundaries discard priority. Existing separate modes are preserved.
+This is a combined experimental reference, not a reconstruction of
+all Dreamcast command semantics. No default changes or main merge.

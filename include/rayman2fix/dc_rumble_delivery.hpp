@@ -77,4 +77,19 @@ public:
         renewal_.attempted(output,now,accepted);
     }
 };
+// Finite impact priority window; never carry it across route boundaries.
+class RumbleImpactPriority {
+    std::uint32_t scene_=0,device_=0,at_=0,duration_=0;
+public:
+    constexpr void begin(std::uint32_t scene,std::uint32_t device,
+                         std::uint32_t now,std::uint32_t duration) noexcept {
+        scene_=scene;device_=device;at_=now;duration_=duration;
+    }
+    constexpr bool blocks(bool eligible,std::uint32_t scene,std::uint32_t device,
+                          std::uint32_t now) noexcept {
+        if(!eligible || !scene || !device || scene!=scene_ || device!=device_ ||
+           std::uint32_t(now-at_)>=duration_)duration_=0;
+        return duration_!=0;
+    }
+};
 } // namespace r2fix
