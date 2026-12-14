@@ -195,3 +195,19 @@ renewals for the finite accepted impact pulse. Scene/device/context
 boundaries discard priority. Existing separate modes are preserved.
 This is a combined experimental reference, not a reconstruction of
 all Dreamcast command semantics. No default changes or main merge.
+
+## Build 2250 fatal edge regression
+
+Owner log 20261214-230107: mode 12 runs the combined pilot (helicopter
+records still label the power-3 reference mode 11). 94 accepted
+helicopter start/renew requests (DS4 id1:23; Xbox id2:42; Xbox id3:29),
+36 helicopter stop requests and 9 accepted damage pulses; no death
+requests. At lines 1055-1056 HP 1 -> 0 occurs in native behaviour 14
+at tick 1230711602, followed by behaviour 21 at tick 1230711618.
+The previous gate required both events in the same poll. Latch only
+the verified positive-to-zero HP edge in behaviour 14, confirm on
+transition to 21 without a repeated HP loss, clear on other states,
+healing or identity/context/device changes. Retry and zero-HP
+baselines remain silent. Do not treat other behaviour-21 transitions
+with positive HP as death. Tests reproduce the exact sequence and
+negative cases. Physical perception still needs owner confirmation.

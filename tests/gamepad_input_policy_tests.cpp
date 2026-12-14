@@ -28,6 +28,47 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        RumbleDamageGate gate{};
+        RumbleHealthSample h{2,100,200,1,1,30,110,2};
+        check(!gate.update(h,true),"fatal hit baseline");
+        h.hp=0;h.behaviour=14;
+        check(!gate.update(h,true),"fatal hit awaits death confirmation");
+        check(!gate.update(h,true),"continued fatal hit awaits confirmation");
+        h.behaviour=21;
+        check(gate.update(h,true) && !gate.update(h,true),"one death pulse on 14 to 21");
+        h.behaviour=43;
+        check(!gate.update(h,true),"retry silent");
+        h.hp=15;h.behaviour=0;
+        check(!gate.update(h,true),"respawn silent");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h,true),"damage after respawn");
+        h.hp=0;h.behaviour=14;
+        check(!gate.update(h,true),"second fatal hit");
+        h.device=2;h.behaviour=21;
+        check(!gate.update(h,true),"pending fatal hit cannot cross controller");
+        h.hp=1;h.behaviour=2;
+        check(!gate.update(h,true),"heal baseline");
+        h.hp=0;h.behaviour=14;
+        check(!gate.update(h,true),"fatal hit before context loss");
+        check(!gate.update({},true),"context loss clears pending death");
+        h.behaviour=21;
+        check(!gate.update(h,true),"no replay after context loss");
+        RumbleDamageGate zero{};
+        h.behaviour=14;
+        check(!zero.update(h,true),"zero HP initial baseline");
+        h.behaviour=21;
+        check(!zero.update(h,true),"zero HP baseline cannot arm death");
+        RumbleDamageGate unrelated{};
+        h.hp=1;h.behaviour=2;
+        check(!unrelated.update(h,true),"unrelated baseline");
+        h.hp=0;h.behaviour=14;
+        check(!unrelated.update(h,true),"pending fatal hit");
+        h.behaviour=43;
+        check(!unrelated.update(h,true),"unexpected behaviour clears pending");
+        h.behaviour=21;
+        check(!unrelated.update(h,true),"no late replay after unrelated state");
+    }
+    {
         RumbleImpactPriority priority{};
         check(!priority.blocks(true,2,1,100),"idle priority");
         priority.begin(2,1,100,250);
