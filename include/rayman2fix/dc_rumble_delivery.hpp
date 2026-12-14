@@ -65,9 +65,11 @@ class DcHelicopterReference {
     bool active_=false;
 public:
     constexpr DcHelicopterReferenceDecision update(bool verified,std::uint32_t scene,
-        std::uint32_t device,int behaviour,DcRumbleOutput output,std::uint32_t now) noexcept {
+        std::uint32_t device,int behaviour,DcRumbleOutput output,std::uint32_t now,
+        int target_behaviour=4) noexcept {
         const bool boundary=route_.update(verified,scene,device);
-        const bool active=route_.armed && behaviour==4 && output.valid && !output.stopped();
+        const bool active=route_.armed && behaviour==target_behaviour &&
+            (target_behaviour==4 || target_behaviour==39) && output.valid && !output.stopped();
         const bool stop=active_ && (boundary || !active);
         if(boundary || !active)renewal_.reset();
         active_=active;

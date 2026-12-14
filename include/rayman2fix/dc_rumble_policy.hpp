@@ -42,4 +42,20 @@ inline constexpr std::array<DcHelicopterSite,4> dc_helicopter_sites{{
     {104,112,4,{50,3,0}},
     {121,133,2,{50,1,0}}
 }};
+// Mode 13 reference: one continuous effect is selected by the native
+// behaviour, with independent rule authentication. The original electric
+// start command is (79,7,0); the stop command is (79,7,1).
+struct DcReferenceSelection {
+    int behaviour=-1;
+    DcRumbleOutput output{};
+};
+constexpr DcReferenceSelection select_dc_reference(int behaviour,bool helicopter_verified,
+        bool electric_verified,bool strong,bool suppressed) noexcept {
+    if(suppressed)return {};
+    if(behaviour==39 && electric_verified)
+        return {39,translate_dc_rumble({79,7,0})};
+    if(behaviour==4 && helicopter_verified)
+        return {4,translate_dc_rumble({50,strong?3:1,0})};
+    return {};
+}
 } // namespace r2fix

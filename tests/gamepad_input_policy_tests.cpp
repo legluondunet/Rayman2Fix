@@ -28,6 +28,35 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        check(!authenticate_dc_electric(DcElectricOriginal{}),"empty electric rule refused");
+        auto e=select_dc_reference(39,true,false,true,false);
+        check(!e.output.valid && e.behaviour==-1,"electric requires own fingerprint");
+        e=select_dc_reference(39,false,true,true,false);
+        check(e.behaviour==39 && e.output.valid && e.output.low==0 &&
+              e.output.high==65535 && e.output.duration_ms==750,"original electric strength");
+        check(!select_dc_reference(39,true,true,true,true).output.valid,"impact suppresses electric");
+        check(!select_dc_reference(17,true,true,true,false).output.valid,"crush not yet enabled");
+        check(!select_dc_reference(21,true,true,true,false).output.valid,"death not a sustained effect");
+        auto h=select_dc_reference(4,true,true,true,false);
+        check(h.behaviour==4 && h.output.low==15247 && h.output.high==12839,"helicopter unchanged");
+        DcHelicopterReference ref{};
+        auto a=ref.update(true,2,1,39,e.output,100,39);
+        check(a.start && !a.stop,"electric entry");
+        ref.attempted(e.output,100,true);
+        a=ref.update(true,2,1,39,e.output,699,39);
+        check(!a.start && !a.stop,"electric no redundant renewal");
+        a=ref.update(true,2,1,39,e.output,700,39);
+        check(a.start,"electric renewal");
+        ref.attempted(e.output,700,true);
+        a=ref.update(true,2,1,4,h.output,710,4);
+        check(a.start,"continuous effect change replaces motor strength");
+        ref.attempted(h.output,710,true);
+        a=ref.update(true,2,1,21,{},720,-1);
+        check(a.stop && !a.start,"continuous effect stops before death");
+        a=ref.update(true,2,1,21,{},730,-1);
+        check(!a.stop && !a.start,"no stop during impact");
+    }
+    {
         RumbleDamageGate gate{};
         RumbleHealthSample h{2,100,200,1,1,30,110,2};
         check(!gate.update(h,true),"fatal hit baseline");

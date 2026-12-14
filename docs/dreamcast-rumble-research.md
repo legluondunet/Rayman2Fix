@@ -211,3 +211,26 @@ healing or identity/context/device changes. Retry and zero-HP
 baselines remain silent. Do not treat other behaviour-21 transitions
 with positive HP as death. Tests reproduce the exact sequence and
 negative cases. Physical perception still needs owner confirmation.
+
+## Electric reference (mode 13)
+
+Mode 12 physical validation: helicopter and damage on DS4 and Xbox 360
+(build 2250); death on PS3 (build 2251). Preserve mode 12.
+Independently re-read owner's FIX.DAT, Learn_10 INFO.LOG and decoded
+retail Fix.sna. Rayman behaviour 39 BNT_PafElectrique: PC rule at
+decoded offset 0x6C055D (112 nodes, shape FNV-1a 0x5F36C85A, scalar
+0x5C342255), DC FIX.DAT offset 0x91CD4 (120 nodes). Removing procedure
+527 calls at DC nodes 3 and 102 produces all 112 matching depth/type
+pairs. Stop (79,7,1) at PC insertion 3, depth 2; start (79,7,0) at
+PC insertion 98, depth 1. Scalar procedure/function IDs differ
+between platforms; do not copy the full rule. The reference mode
+independently authenticates the loaded electric rule and selects
+the original start intensity when native behaviour 39 is active.
+Existing 600 ms renewal, 750 ms watchdog and impact priority apply.
+In the SDL linear split this is low=0/high=65535; not physical
+Dreamcast frequency reproduction. This is a behaviour-based pilot,
+not exact execution of the two script sites. Mode 13 leaves mode
+12's helicopter, damage and death intensities unchanged. Tests cover
+selection, separate authentication, unknown states, renewal,
+switching effects and impact preemption. No crush effect yet:
+behaviour 17 has a different conditional tree. No default/merge.

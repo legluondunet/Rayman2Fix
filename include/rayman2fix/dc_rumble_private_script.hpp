@@ -24,6 +24,16 @@ constexpr bool authenticate_dc_helicopter(const DcHelicopterOriginal& source) no
         if(!fp.add(n.value,n.depth,n.type)) return false;
     return fp.matched();
 }
+// Independently measured from FIX.DAT and the owner's retail Fix.sna:
+// electric behaviour 39, PC 112 nodes, DC 120 after two literal calls.
+// Reuse the read-only hash algorithm, never publish another script.
+using DcElectricOriginal=std::array<DcPcScriptNode,112>;
+constexpr bool authenticate_dc_electric(const DcElectricOriginal& source) noexcept {
+    HelicopterRuleFingerprint fp{};
+    for(const auto& n:source)
+        if(!fp.add(n.value,n.depth,n.type))return false;
+    return fp.complete && fp.nodes==112u && fp.shape==0x5f36c85au && fp.scalar==0x5c342255u;
+}
 namespace dc_rumble_detail {
 // Only called for an authenticated source in production. Pure helper
 // deliberately separate so tests need no proprietary script fixtures.
