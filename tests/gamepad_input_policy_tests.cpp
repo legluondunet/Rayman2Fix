@@ -28,6 +28,21 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        DcRumbleRoute route{};
+        check(route.update(true,1,2) && route.armed,"initial route arms with reset");
+        check(!route.update(true,1,2),"stable route retains fresh commands");
+        check(route.update(false,0,2) && !route.armed,"loading cancels route");
+        check(route.update(true,2,2) && route.armed && route.scene==2,
+              "persistent authenticated script rearms in next scene");
+        check(!route.update(true,2,2),"next scene stable");
+        check(route.update(true,3,2) && route.scene==3,"direct scene change resets");
+        check(route.update(true,3,1) && route.device==1,"controller switch resets");
+        check(route.update(false,3,1) && !route.armed,"changed actor/model/rule refuses output");
+        check(route.update(true,0,1) && !route.armed,"invalid scene refused");
+        check(route.update(true,3,0) && !route.armed,"invalid device refused");
+        check(route.update(true,3,1) && route.armed,"verified route can rearm");
+    }
+    {
         constexpr auto weak=translate_dc_rumble({50,1,0});
         constexpr auto strong=translate_dc_rumble({50,3,0});
         constexpr auto stop=translate_dc_rumble({40,2,1});

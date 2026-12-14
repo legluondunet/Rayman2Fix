@@ -22,6 +22,23 @@ struct DcRumbleBatch {
         return stop && !fresh(now);
     }
 };
+// A scene ID describes delivery, not the lifetime of the authenticated
+// private rule. Re-arm only if the caller has verified the current actor,
+// model and rule pointer; never carry commands across a boundary.
+struct DcRumbleRoute {
+    std::uint32_t scene=0, device=0;
+    bool armed=false;
+    // True means that queued requests and motor state must be discarded.
+    constexpr bool update(bool verified,std::uint32_t next_scene,
+                          std::uint32_t next_device) noexcept {
+        const bool live=verified && next_scene && next_device;
+        const bool boundary=!live || !armed || scene!=next_scene || device!=next_device;
+        armed=live;
+        scene=live?next_scene:0;
+        device=live?next_device:0;
+        return boundary;
+    }
+};
 class DcRumbleRenewal {
     DcRumbleOutput previous_{};
     std::uint32_t at_=0;

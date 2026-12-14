@@ -129,3 +129,21 @@ when a later start has become stale. Context/scene/device loss still
 cancels independently. Tests cover repeated stop/start pairs across
 a full renewal interval, terminal stop, stale restart and empty batches.
 One private rule per process remains the current scope.
+
+## Mode 9: persistent rule across level boundaries
+
+Owner build 2246 log Rayman2Fix(20261214-200930).log: installed in
+scene 1 (line 462); gameplay scene 2 (line 739); native start/stop
+commands still executed in scene 2 (835-865, 1024), but zero motor
+output records on either controller. The installation-scene equality
+guard prevented delivery. The revised route authenticates the current
+Rayman actor, original model identity, 46-behavior IDs and exact
+private rule pointer on each eligible poll. The scene and controller
+are delivery boundaries, not immutable installation properties.
+On any boundary cancel output, drop pending commands, clear renewal,
+and require new commands after rearming. Route logs report authentication
+and rearming. Tests cover persistent rule across loading and direct
+scene changes, controller changes, invalid IDs and lost authentication.
+This does not reinstall a script whose actor/model/rule was replaced.
+The single private allocation remains process-lifetime; no stale slot
+is written. Motor strengths and coalescing unchanged.

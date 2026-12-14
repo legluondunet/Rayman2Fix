@@ -7041,8 +7041,9 @@ struct DcHelicoTrace {
     DWORD owner=0;
     std::uint32_t actor=0,model=0,slot=0,scene=0;
     bool attempted=false;
-    bool motor_mode=false, motor_armed=false;
-    std::uint32_t motor_device=0;
+    bool motor_mode=false;
+    r2fix::DcRumbleRoute motor_route{};
+    unsigned route_reports=0;
     r2fix::DcRumbleBatch pending{};
     r2fix::DcRumbleRenewal renewal{};
     unsigned motor_reports=0;
@@ -7094,7 +7095,7 @@ void* __cdecl dc_trace_type4(void* actor,void* tree,void* output) {
                 log_line("RUNTIME-SDL3-RUMBLE-DC: private-command-refused diagnostic-only=1");
             t.last_site=271u;
         } else {
-            if(t.motor_mode && t.motor_armed) t.pending.push(cmd.output,GetTickCount());
+            if(t.motor_mode && t.motor_route.armed) t.pending.push(cmd.output,GetTickCount());
             const auto n=++t.count[s];
             if(t.last_site!=i || n<=2 || n%128==0) {
                 const auto& req=r2fix::dc_helicopter_sites[s].request;
@@ -7197,17 +7198,31 @@ void deliver_dc_helicopter(bool foreground,r2fix::PadContext context,
     std::uint32_t ray=0,nodes=0;
     Jail20TraceActor actor{};
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    const bool live=foreground && context==r2fix::PadContext::gameplay &&
-        scene==t.scene && sample.connected && sample.device_id &&
-        base && read_u32(base+kRaymanSuperObjectRva,ray) && ray==t.actor &&
-        jail20_actor(ray,actor) && actor.model==t.model &&
-        jail20_rule(actor,4,0,nodes) &&
+    const bool eligible=foreground && context==r2fix::PadContext::gameplay &&
+        scene && sample.connected && sample.device_id;
+    const bool actor_ok=eligible && base &&
+        read_u32(base+kRaymanSuperObjectRva,ray) && ray==t.actor &&
+        jail20_actor(ray,actor);
+    const bool model_ok=actor_ok && actor.model==t.model &&
+        actor.count==46 && jail20_ids(actor,0,0,0);
+    const bool rule_ok=model_ok && jail20_rule(actor,4,0,nodes) &&
         nodes==reinterpret_cast<std::uintptr_t>(t.copy.data());
-    if(!live || !t.motor_armed || t.motor_device!=sample.device_id) {
+    // The global Rayman rule may remain loaded across a level transition.
+    // Authenticate the current live references, not the installation scene.
+    // No new private copy is built, and a replaced actor/model/rule is refused.
+    const auto previous=t.motor_route;
+    if(t.motor_route.update(rule_ok,scene,sample.device_id)) {
         pads.cancel_rumble();
         t.pending={}; t.renewal.reset();
-        t.motor_armed=live;
-        t.motor_device=live?sample.device_id:0;
+        if(t.route_reports<80u && (previous.armed || t.motor_route.armed)) {
+            ++t.route_reports;
+            char msg[256]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-DC-ROUTE: armed=%u scene=%u previous_scene=%u device=%u actor=%u model=%u rule=%u",
+                unsigned(t.motor_route.armed),unsigned(scene),unsigned(previous.scene),
+                unsigned(sample.device_id),unsigned(actor_ok),unsigned(model_ok),unsigned(rule_ok));
+            log_line(msg);
+        }
         return;
     }
     const auto pending=t.pending;
