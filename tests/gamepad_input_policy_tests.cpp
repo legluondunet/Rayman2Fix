@@ -28,6 +28,45 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        const auto weak=translate_dc_rumble({50,1,0});
+        const auto strong=translate_dc_rumble({50,3,0});
+        DcHelicopterReference ref{};
+        auto a=ref.update(true,2,1,2,weak,100);
+        check(!a.start && !a.stop,"reference ignores non-helicopter");
+        a=ref.update(true,2,1,4,weak,120);
+        check(a.start && !a.stop,"reference starts on helicopter entry");
+        ref.attempted(weak,120,true);
+        a=ref.update(true,2,1,4,weak,719);
+        check(!a.start && !a.stop,"reference sustains without repeated requests");
+        a=ref.update(true,2,1,4,weak,720);
+        check(a.start && !a.stop,"reference renews during helicopter");
+        ref.attempted(weak,720,true);
+        a=ref.update(true,2,1,2,weak,730);
+        check(a.stop && !a.start,"reference stops on exit");
+        a=ref.update(true,2,1,4,strong,740);
+        check(a.start && !a.stop,"reference starts next flight without input condition");
+        ref.attempted(strong,740,true);
+        a=ref.update(false,2,1,4,strong,750);
+        check(a.stop && !a.start,"reference cancels on context loss");
+        a=ref.update(true,2,1,4,strong,760);
+        check(a.start && !a.stop,"reference rearms verified context");
+        ref.attempted(strong,760,false);
+        a=ref.update(true,2,1,4,strong,859);
+        check(!a.start,"reference failure retry bounded");
+        a=ref.update(true,2,1,4,strong,860);
+        check(a.start,"reference failure retry");
+        ref.attempted(strong,860,true);
+        a=ref.update(true,2,2,4,strong,870);
+        check(a.stop && a.start,"reference device change resets delivery");
+        ref.attempted(strong,870,true);
+        a=ref.update(true,3,2,4,strong,880);
+        check(a.stop && a.start,"reference scene change resets delivery");
+        a=ref.update(false,3,2,-1,strong,890);
+        check(a.stop && !a.start,"reference authentication loss stops");
+        a=ref.update(false,3,2,-1,strong,900);
+        check(!a.start && !a.stop,"reference idle after cancellation");
+    }
+    {
         DcRumbleRoute route{};
         check(route.update(true,1,2) && route.armed,"initial route arms with reset");
         check(!route.update(true,1,2),"stable route retains fresh commands");

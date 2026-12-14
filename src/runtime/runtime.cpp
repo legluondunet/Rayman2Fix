@@ -7027,6 +7027,73 @@ void observe_rumble_helicopter_rule(bool foreground,r2fix::PadContext context,
     previous=current;
 }
 
+// Modes 10/11: read-only behaviour reference. Never install the private
+// script or change the native interpreter. Use the same SDL delivery path
+// and original low/strong amplitudes to isolate branch selection from
+// actuator repeatability. Do not enable by default.
+void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
+                                  std::uint32_t scene,const r2fix::PadSample& sample,
+                                  r2fix::SdlGamepads& pads,bool strong) noexcept {
+    static r2fix::DcHelicopterReference reference{};
+    static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0;
+    static bool matched=false;
+    static unsigned reports=0;
+    std::uint32_t ray=0,nodes=0;
+    Jail20TraceActor actor{};
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const bool live=foreground && context==r2fix::PadContext::gameplay &&
+        scene && sample.connected && sample.device_id &&
+        base && read_u32(base+kRaymanSuperObjectRva,ray) &&
+        jail20_actor(ray,actor) && actor.count==46 && jail20_ids(actor,0,0,0) &&
+        jail20_rule(actor,4,0,nodes) && nodes && nodes<=0xffffffffu-254u*8u;
+    if(!live) {
+        last_scene=last_ray=last_model=last_nodes=0;
+        matched=false;
+    } else if(scene!=last_scene || ray!=last_ray || actor.model!=last_model || nodes!=last_nodes) {
+        last_scene=scene;last_ray=ray;last_model=actor.model;last_nodes=nodes;
+        r2fix::DcHelicopterOriginal source{};
+        SIZE_T got=0;
+        matched=ReadProcessMemory(GetCurrentProcess(),
+            reinterpret_cast<const void*>(std::uintptr_t(nodes)),source.data(),sizeof(source),&got) &&
+            got==sizeof(source) && r2fix::authenticate_dc_helicopter(source);
+        if(g_log && reports<240u) {
+            ++reports;
+            char msg[180]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-HELICO-REFERENCE: matched=%u scene=%u device=%u mode=%u diagnostic-only=1",
+                unsigned(matched),unsigned(scene),unsigned(sample.device_id),strong?11u:10u);
+            log_line(msg);
+        }
+    }
+    const int behaviour=live && matched?jail20_behaviour(actor):-1;
+    const auto output=r2fix::translate_dc_rumble({50,strong?3:1,0});
+    const auto now=std::uint32_t(GetTickCount());
+    const auto action=reference.update(live && matched,scene,sample.device_id,behaviour,output,now);
+    if(action.stop) {
+        pads.cancel_rumble();
+        if(g_log && reports<240u) {
+            ++reports;
+            char msg[220]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-HELICO-REFERENCE: action=stop t_ms=%u scene=%u device=%u behaviour=%d mode=%u",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),behaviour,strong?11u:10u);
+            log_line(msg);
+        }
+    }
+    if(!action.start)return;
+    const bool ok=pads.rumble_dc(output.low,output.high);
+    reference.attempted(output,now,ok);
+    if(g_log && reports<240u) {
+        ++reports;
+        char msg[260]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-HELICO-REFERENCE: action=start result=%s t_ms=%u scene=%u device=%u behaviour=%d mode=%u low=%u high=%u duration_ms=750",
+            ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+            behaviour,strong?11u:10u,unsigned(output.low),unsigned(output.high));
+        log_line(msg);
+    }
+}
+
 // Mode 8: one authenticated private helicopter rule per process, trace only.
 // The original type-4 wrapper is forwarded for every non-private node.
 // The private buffer is never reused/freed while native references may exist.
@@ -7377,7 +7444,10 @@ void poll_sdl3_native() noexcept {
     // effect: a jump command is merely the operator's test trigger.
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
-        if(GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4)!=1) return 0u;
+        const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
+        if(length==2 && value[0]==L'1' && (value[1]==L'0' || value[1]==L'1'))
+            return value[1]==L'0'?10u:11u;
+        if(length!=1)return 0u;
         return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:value[0]==L'9'?9u:0u;
     }();
     if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
@@ -7389,6 +7459,8 @@ void poll_sdl3_native() noexcept {
         install_dc_helicopter_trace(foreground,context,scene,sample,rumble_probe==9u);
     if(rumble_probe==9u)
         deliver_dc_helicopter(foreground,context,scene,sample,pads);
+    if(rumble_probe==10u || rumble_probe==11u)
+        observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
     static bool rumble_tested=false;
     if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
        context==r2fix::PadContext::gameplay && transitions.eligible &&

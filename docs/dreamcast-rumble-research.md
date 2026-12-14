@@ -164,3 +164,19 @@ may follow execution of the first/last script command; do not treat
 it as exact per-flight attribution. This change is diagnostic only;
 no new motor effects, amplitude, timing or gating changes. Compare
 repeated long helicopter flights in one level on one controller first.
+
+## Independent helicopter reference (modes 10 and 11)
+
+The owner reports that the held/released-button comparison still works
+poorly. Keep mode 9 unchanged and unvalidated. Modes 10 and 11 are
+explicit diagnostic alternatives, with no private rule or dispatch hook
+installed. Authenticate the live original 254-node helicopter rule and
+Rayman model, then sustain the same SDL output whenever sampled native
+behavior is 4. Mode 10 uses the existing Dreamcast power-1 translation;
+mode 11 uses power 3. These bypass the original conditional branches
+for comparison, and do not claim exact Dreamcast semantics. Renew every
+600 ms with a 750 ms watchdog; stop on behavior exit or invalid route.
+Mode changes require a process restart. Record starts, stops, matched
+fingerprints and timestamps. Automated policy tests cover entry, exit,
+renewal, failure, reentry, scene/device and authentication boundaries.
+No default settings or main merge.

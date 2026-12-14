@@ -56,4 +56,25 @@ public:
         previous_=v;at_=now;accepted_=accepted;
     }
 };
+// Diagnostic reference only: a verified native behaviour drives output,
+// independently of the restored Dreamcast conditional command branches.
+struct DcHelicopterReferenceDecision { bool stop=false, start=false; };
+class DcHelicopterReference {
+    DcRumbleRoute route_{};
+    DcRumbleRenewal renewal_{};
+    bool active_=false;
+public:
+    constexpr DcHelicopterReferenceDecision update(bool verified,std::uint32_t scene,
+        std::uint32_t device,int behaviour,DcRumbleOutput output,std::uint32_t now) noexcept {
+        const bool boundary=route_.update(verified,scene,device);
+        const bool active=route_.armed && behaviour==4 && output.valid && !output.stopped();
+        const bool stop=active_ && (boundary || !active);
+        if(boundary || !active)renewal_.reset();
+        active_=active;
+        return {stop,active && renewal_.due(output,now)};
+    }
+    constexpr void attempted(DcRumbleOutput output,std::uint32_t now,bool accepted) noexcept {
+        renewal_.attempted(output,now,accepted);
+    }
+};
 } // namespace r2fix
