@@ -29,6 +29,24 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        constexpr auto crush=r2fix::select_dc_reference(17,false,false,true,false,true);
+        static_assert(crush.behaviour==17 && crush.output.valid &&
+            crush.output.low==35577 && crush.output.high==29958 && crush.output.duration_ms==750);
+        static_assert(r2fix::select_dc_reference(17,true,true,true,false).behaviour==-1);
+        static_assert(r2fix::select_dc_reference(17,true,true,true,true,true).behaviour==-1);
+        static_assert(r2fix::select_dc_reference(39,false,true,true,false,true).output.high==65535);
+        static_assert(r2fix::select_dc_reference(4,true,true,true,false,true).output.low==15247);
+        static_assert(!r2fix::authenticate_dc_crush(r2fix::DcCrushOriginal{}));
+        r2fix::DcHelicopterReference ref{};
+        auto decision=ref.update(true,8,1,17,crush.output,100,17);
+        check(decision.start && !decision.stop,"crush entry");
+        ref.attempted(crush.output,100,true);
+        check(!ref.update(true,8,1,17,crush.output,699,17).start,"crush renewal bounded");
+        check(ref.update(true,8,1,17,crush.output,700,17).start,"crush renewal");
+        check(ref.update(true,8,1,0,{},701,-1).stop,"crush exit stops");
+        check(!ref.update(false,8,1,17,crush.output,702,17).start,"crush unauthenticated");
+    }
+    {
         check(direct_level_name("Bast_22")=="bast_22","direct map canonicalization");
         check(direct_level_name("bast_20")=="bast_20","direct map section 3");
         check(direct_level_name("../bast_22").empty(),"path rejected");

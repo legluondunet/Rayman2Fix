@@ -69,7 +69,7 @@ public:
         int target_behaviour=4) noexcept {
         const bool boundary=route_.update(verified,scene,device);
         const bool active=route_.armed && behaviour==target_behaviour &&
-            (target_behaviour==4 || target_behaviour==39) && output.valid && !output.stopped();
+            (target_behaviour==4 || target_behaviour==39 || target_behaviour==17) && output.valid && !output.stopped();
         const bool stop=active_ && (boundary || !active);
         if(boundary || !active)renewal_.reset();
         active_=active;

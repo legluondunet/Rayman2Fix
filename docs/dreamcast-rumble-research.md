@@ -234,3 +234,19 @@ not exact execution of the two script sites. Mode 13 leaves mode
 selection, separate authentication, unknown states, renewal,
 switching effects and impact preemption. No crush effect yet:
 behaviour 17 has a different conditional tree. No default/merge.
+
+## Crush reference (mode 14)
+
+Owner validated electric feedback and intensity on DS4 and Xbox 360
+under Windows, with direct bast_22 launch. Preserve mode 13. Reopened
+owner's FIX.DAT, Learn_10 INFO.LOG and decoded retail Fix.sna. Behaviour
+17 CHG_RayPafEcrase: PC rule at 0x6B9D61 (30 nodes, shape FNV-1a
+0xE288F94F, scalar 0xFDFAD167), DC FIX.DAT at 0x87E4C (39 nodes).
+DC node 19 calls (50,7,1), node 25 calls (50,7,0). After removing
+the two 4-node calls and the extra Else keyword at DC node 24, all
+30 depth/type pairs match the PC rule. The DC start is inside Else,
+so the behaviour-based reference is an approximation, not the exact
+conditional script execution. Mode 14 requires separate authentication
+of the PC crush rule and uses the existing 750ms watchdog, 600ms
+renewal and finite impact priority. Motor split low=35577 high=29958.
+Existing modes and amplitudes unchanged. No default changes or merge.

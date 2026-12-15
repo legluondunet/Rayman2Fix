@@ -34,6 +34,15 @@ constexpr bool authenticate_dc_electric(const DcElectricOriginal& source) noexce
         if(!fp.add(n.value,n.depth,n.type))return false;
     return fp.complete && fp.nodes==112u && fp.shape==0x5f36c85au && fp.scalar==0x5c342255u;
 }
+// Retail PC crush rule 17: 30 nodes. DC has 39 nodes, including
+// two literal rumble calls and an additional Else keyword.
+using DcCrushOriginal=std::array<DcPcScriptNode,30>;
+constexpr bool authenticate_dc_crush(const DcCrushOriginal& source) noexcept {
+    HelicopterRuleFingerprint fp{};
+    for(const auto& n:source)
+        if(!fp.add(n.value,n.depth,n.type))return false;
+    return fp.complete && fp.nodes==30u && fp.shape==0xe288f94fu && fp.scalar==0xfdfad167u;
+}
 namespace dc_rumble_detail {
 // Only called for an authenticated source in production. Pure helper
 // deliberately separate so tests need no proprietary script fixtures.
