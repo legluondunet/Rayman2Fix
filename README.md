@@ -238,3 +238,20 @@ No copyrighted game assets, commercial executables or private patch
 payloads are distributed in the public build.
 
 Maintained by legluondunet, assisted by ChatGPT (OpenAI).
+
+### Experimental direct-map testing
+
+For development and reproducing a gameplay issue, use the normal verified
+launcher with `--level bast_22` (case-insensitive map ID). On Wine:
+`wine Rayman2Fix.exe --level bast_22`. Run `--list-levels` for the
+supported PC map IDs. The first playable map (`learn_10`, special story
+handover) and the balloon cinematic (`ball`) are excluded. This starts
+a fresh test session and requests the map once from the authenticated
+native main menu after its initialization. It uses the existing deferred
+native level-change API, never edits original game assets or save files,
+and refuses unknown executable fingerprints. Do not save an experimental
+session over a normal game: skipped earlier story events may leave game
+progress incomplete. This does not load an existing save or teleport to
+arbitrary coordinates inside a map. Arrival is logged in the runtime log.
+Only the native request function has been statically verified; actual
+map entry and playability still require Windows/Wine tests.

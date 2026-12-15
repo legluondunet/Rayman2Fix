@@ -27,6 +27,7 @@
 #endif
 #include "rayman2fix/game_window_icon.hpp"
 #include "rayman2fix/render_poll_gate.hpp"
+#include "rayman2fix/direct_level_policy.hpp"
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 #include "rayman2fix/sdl_gamepads.hpp"
 #include "rayman2fix/murfy_prompt_device.hpp"
@@ -5372,6 +5373,96 @@ int intro_next_level_status(std::uintptr_t base) {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 std::uint32_t sdl_fresh_actions(r2fix::PadContext expected) noexcept;
 #endif
+// Explicit one-shot test route. RequestLevel is the same deferred
+// engine API used by the existing intro transition. No direct writes to
+// engine state, no save-file edits, and no retry on failed acknowledgement.
+bool poll_direct_level_launch() noexcept {
+    static const std::string_view target=[]() noexcept -> std::string_view {
+        wchar_t raw[30]{};
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_DIRECT_LEVEL",raw,30);
+        if(!n || n>=30)return {};
+        char ascii[30]{};
+        for(DWORD i=0;i<n;++i) {
+            if(raw[i]>127)return {};
+            ascii[i]=char(raw[i]);
+        }
+        return r2fix::direct_level_name(std::string_view(ascii,n));
+    }();
+    if(target.empty())return false;
+    static r2fix::DirectLevelGate gate{};
+    static bool sent=false,finished=false,reported=false;
+    static DWORD sent_at=0;
+    if(finished)return false;
+    const auto now=GetTickCount();
+    const auto base=intro_game_base();
+    if(!base || g_game_camera_thread_id.load(std::memory_order_acquire)!=GetCurrentThreadId())return false;
+    const auto mode=intro_native_engine_mode(base);
+    char current[30]{};
+    SIZE_T got=0;
+    const bool current_ok=ReadProcessMemory(GetCurrentProcess(),
+        reinterpret_cast<const void*>(base+kLevelNameRva),current,sizeof(current),&got) &&
+        got==sizeof(current) && std::memchr(current,0,sizeof(current));
+    if(sent) {
+        if(current_ok && r2fix::pad_scene_equal(current,target) && mode==int(kIntroEnginePlaying)) {
+            finished=true;
+            log_line("RUNTIME-DIRECT-LEVEL: reached requested map in native Playing");
+        } else if(DWORD(now-sent_at)>=20000u) {
+            finished=true;
+            log_line("RUNTIME-DIRECT-LEVEL: arrival not confirmed; no retry");
+        }
+        return false;
+    }
+    if(!reported) {
+        reported=true;
+        char msg[100]{};
+        std::snprintf(msg,sizeof(msg),"RUNTIME-DIRECT-LEVEL: armed target=%s",target.data());
+        log_line(msg);
+    }
+    bool menu_ready=false;
+#if defined(RAYMAN2FIX_GRAPHICS_MENU_TRACE) && RAYMAN2FIX_GRAPHICS_MENU_TRACE
+    if(current_ok && _stricmp(current,"menu")==0 &&
+       mode==int(kIntroEnginePlaying) && game_window_is_foreground() &&
+       intro_next_level_status(base)==0) {
+        r2fix::MenuAiModel model{};
+        r2fix::MenuAiState state{};
+        menu_ready=r2fix::get_verified_menu_controller(model,state) && state.normal==6 && state.reflex>=0;
+    }
+#endif
+    if(!gate.update(menu_ready,now))return false;
+    // Verify the exact x86 request function through its native mode-6
+    // branch and return. Independently measured from the owner's CD EXE:
+    // RVA 54D0..557C inclusive (173 bytes), FNV-1a DBEA3CAD.
+    BYTE code[173]{};
+    SIZE_T count=0;
+    std::uint32_t hash=2166136261u;
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused PE layout");return false;
+    }
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.SizeOfImage<kIntroNextLevelRva+30u ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(base+kRequestLevelRva),code,sizeof(code),&count) ||
+       count!=sizeof(code)) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused executable layout");return false;
+    }
+    for(auto byte:code)hash=(hash^byte)*16777619u;
+    if(hash!=0xDBEA3CADu) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused native function fingerprint");return false;
+    }
+    if(intro_native_engine_mode(base)!=int(kIntroEnginePlaying) ||
+       intro_next_level_status(base)!=0) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused concurrent transition");return false;
+    }
+    sent=true;sent_at=now;
+    reinterpret_cast<RequestLevel>(base+kRequestLevelRva)(target.data(),0);
+    char msg[180]{};
+    std::snprintf(msg,sizeof(msg),"RUNTIME-DIRECT-LEVEL: dispatched target=%s mode_after=%d; await native arrival",
+        target.data(),intro_native_engine_mode(base));
+    log_line(msg);
+    return true;
+}
 // Read-only Jail_20 command-chain diagnostic. GOG data fingerprints,
 // never an input override, scene function call, or write to game memory.
 // Pointers are only cached while the same level is in native Playing.
@@ -7732,6 +7823,7 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
     poll_learn10_extra_cinematics();
 #endif
+    if(poll_direct_level_launch())return;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
     poll_sdl3_native();
 #endif

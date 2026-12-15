@@ -48,6 +48,7 @@ struct ChildDisplayOptions {
     std::uint32_t loading_transition_duration = 2400; // nominal ms; 0 disables extra pacing
     std::string loading_image_filter = "Lanczos3";
     bool vsync = true; // WGL swap interval 1; independent of FPS cap
+    std::string direct_level; // opt-in, verified-launch-only map ID
 };
 
 // An external PMv2 activation manifest does not change the user's

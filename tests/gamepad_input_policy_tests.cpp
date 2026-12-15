@@ -1,3 +1,4 @@
+#include "rayman2fix/direct_level_policy.hpp"
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -27,6 +28,20 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        check(direct_level_name("Bast_22")=="bast_22","direct map canonicalization");
+        check(direct_level_name("bast_20")=="bast_20","direct map section 3");
+        check(direct_level_name("../bast_22").empty(),"path rejected");
+        check(direct_level_name("unknown").empty(),"unknown map rejected");
+        check(direct_level_name("learn_10").empty() && direct_level_name("ball").empty(),"special maps excluded");
+        DirectLevelGate gate{};
+        check(!gate.update(false,0) && !gate.update(true,10) && !gate.update(true,509),"wait stable menu");
+        check(!gate.update(false,510) && !gate.update(true,520),"lost eligibility resets timer");
+        check(!gate.update(true,1019) && gate.update(true,1020),"one verified dispatch");
+        check(!gate.update(false,1021) && !gate.update(true,2021),"never replay direct launch");
+        DirectLevelGate wrap{};
+        check(!wrap.update(true,0xffffff00u) && wrap.update(true,244u),"stable tick wrap");
+    }
     {
         check(!authenticate_dc_electric(DcElectricOriginal{}),"empty electric rule refused");
         auto e=select_dc_reference(39,true,false,true,false);

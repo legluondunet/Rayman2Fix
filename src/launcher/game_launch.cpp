@@ -1,4 +1,5 @@
 #include "rayman2fix/game_launch.hpp"
+#include "rayman2fix/direct_level_policy.hpp"
 #include "rayman2fix/install_layout.hpp"
 #include "rayman2fix/gog_offline.hpp"
 #include "rayman2fix/gog_hook_diagnostics.hpp"
@@ -231,6 +232,13 @@ ChildProcessResult run_child_process(
 
     // GameFrame uses GLIDE_SIZE for physical output and our pinned-source
     // extension RAYMAN2FIX_FPS_LIMIT for producer-side grBufferSwap pacing.
+    ScopedChildEnvironment direct_map(L"RAYMAN2FIX_DIRECT_LEVEL");
+    if(!display.direct_level.empty()) {
+        if(display.skip_executable_precheck || r2fix::direct_level_name(display.direct_level)!=std::string_view(display.direct_level))
+            return {false,0,ERROR_INVALID_PARAMETER};
+        if(!direct_map.set(std::wstring(display.direct_level.begin(),display.direct_level.end())))
+            return {false,0,direct_map.error()};
+    } else if(!direct_map.set(L""))return {false,0,direct_map.error()};
     ScopedChildEnvironment glide_size(L"GLIDE_SIZE");
     ScopedChildEnvironment fps_limit(L"RAYMAN2FIX_FPS_LIMIT");
     ScopedChildEnvironment vsync(L"RAYMAN2FIX_VSYNC");
@@ -276,6 +284,7 @@ ChildProcessResult run_child_process(
                                         nullptr, nullptr, FALSE, 0, nullptr,
                                         cwd.c_str(), &startup, &raw);
     const DWORD spawn_error = created ? 0 : GetLastError();
+    direct_map.restore();
     cinematic_probe.restore();
     glide_probe.restore();
     loading_duration.restore();
@@ -398,6 +407,11 @@ int launch_verified_game(Startup& startup, bool verify) {
         configured_loading_transition_duration(startup.ini_path());
     display.loading_image_filter = unchecked_without_ini ? "Lanczos3" : configured_loading_image_filter(startup.ini_path());
     display.skip_executable_precheck = !verify;
+    if(verify)display.direct_level=startup.direct_level();
+    if(!display.direct_level.empty()) {
+        startup.log("DIRECT-LEVEL: experimental target="+display.direct_level+"; fresh session, no save edits by launcher");
+        std::cout << "Direct map test: " << display.direct_level << "\n" << std::flush;
+    }
     display.log_enabled = startup.logging_enabled();
     if (verify) ensure_rayman2_dpi_manifest(root);
     const auto aspect = static_cast<double>(content.first) /
