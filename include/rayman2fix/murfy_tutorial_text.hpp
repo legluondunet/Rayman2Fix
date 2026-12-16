@@ -23,6 +23,7 @@ inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
     {466,"j", {{{71,0x93b57bb036869ac1ULL},{72,0x4dfad432f5841462ULL},{69,0x59413811f76b0726ULL},{68,0x6fb9a39ef90cd64fULL},{69,0x593e3def56f55f95ULL}}}},
     {467,"A", {{{39,0x63e8159b6850f99fULL},{40,0x42f313964f10d06dULL},{40,0x4570a35a040419bfULL},{40,0x87eb42439d50707aULL},{42,0x927f0e3cbd1121e3ULL}}}},
     {470,"jA", {{{72,0xb0b6d67e241d844cULL},{81,0x1d552fed0617448dULL},{73,0xe73eea5882d45a83ULL},{72,0x7e4a21a0febaa827ULL},{79,0xefd467ea57aeb097ULL}}}},
+    {471,"BA", {}}, // French visible-source pilot; other locales fail closed.
     {474,"j", {{{92,0xb48ef1eb7b2ac321ULL},{87,0x0e837ec72762b38fULL},{88,0xeb9c7ab3e953d575ULL},{88,0xcf260e386b6d588dULL},{89,0x6d51247968fb17daULL}}}},
     {475,"AB", {{{95,0x472a12352848757dULL},{98,0xe18bd80abb92b103ULL},{105,0x434521cdb1a04165ULL},{98,0xb063fc11ebe82159ULL},{102,0xe0134b57cb93ddb4ULL}}}},
     {478,"A", {{{84,0xd3cf525cc6757205ULL},{93,0x972cd3becd8d00c1ULL},{94,0xfea03312ae62d666ULL},{90,0x9a768969f58fd6ebULL},{96,0x0c0d51bb79cfe308ULL}}}},
@@ -40,6 +41,7 @@ inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
     {530,"jLA", {{{103,0xeb2265b24d844504ULL},{114,0x535c8fffd73aef43ULL},{114,0x6bdca80dbca23766ULL},{94,0xd50861b75b8885acULL},{118,0x6a7b9c1d007c1680ULL}}}},
     {554,"A", {{{63,0x9321409272f09138ULL},{56,0xc3cbf5cb9621b39cULL},{65,0x52d5201755936d7fULL},{68,0x6f7c26b173c6a0d5ULL},{60,0x12c27943af1bd672ULL}}}},
     {555,"B", {{{68,0x45d32d559b3bc5bfULL},{61,0xf9d0cc6a08f9ec12ULL},{70,0x657b2bc68757e3e6ULL},{70,0xa874b07934bbd305ULL},{62,0xd9a3b4ca15810397ULL}}}},
+    {561,"BA", {}}, // French visible-source pilot; other locales fail closed.
     {565,"A", {{{64,0x2c8a68a32de613a9ULL},{54,0x67e2a017caca6c68ULL},{56,0xb94aeaaddfaae2d8ULL},{64,0xa4ef58b5729b228eULL},{60,0x12c27943af1bd672ULL}}}},
     {566,"B", {{{61,0xa7d897d09133326cULL},{62,0x20f0b52c163253fcULL},{62,0xf0da753dcf7f1e76ULL},{68,0x7943765ab212b807ULL},{62,0x2a767618bd1b5277ULL}}}},
     {571,"B", {{{88,0x88166fe8e52f133bULL},{89,0x6076b9a80fdf723dULL},{81,0x1c5e05c33aeb246bULL},{87,0x209beb10ef2f1457ULL},{91,0xc7c88f1aa3cac5d8ULL}}}},
@@ -57,11 +59,42 @@ constexpr std::uint64_t murfy_tutorial_hash(std::string_view source) noexcept {
     for(char c:source) {hash^=static_cast<unsigned char>(c);hash*=1099511628211ULL;}
     return hash;
 }
+// The vehicle pilot uses the exact visible French sentence from the owner's
+// screenshot, not a guessed raw localization fingerprint. Ignore only known
+// formatting tags, punctuation and case/accent presentation differences.
+// The raw key spans are independently validated by rewrite_murfy_key_spans.
+constexpr std::uint64_t murfy_visible_identity(std::string_view source) noexcept {
+    std::uint64_t hash=14695981039346656037ULL;
+    for(std::size_t i=0;i<source.size();++i) {
+        auto c=static_cast<unsigned char>(source[i]);
+        if(c=='/') {
+            const auto end=source.find(':',i+1);
+            if(end==std::string_view::npos)return 0;
+            const auto tag=source.substr(i+1,end-i-1);
+            if(tag!="L" && tag!="l" && tag!="o200" && tag!="o400")return 0;
+            i=end;continue;
+        }
+        if(c>='A' && c<='Z')c=static_cast<unsigned char>(c-'A'+'a');
+        if(c==0xc9 || c==0xc8 || c==0xca || c==0xcb ||
+           c==0xe9 || c==0xe8 || c==0xea || c==0xeb)c='e';
+        if(c>='a' && c<='z') {hash^=c;hash*=1099511628211ULL;continue;}
+        if(c==' ' || c=='\r' || c=='\n' || c=='\t' || c=='\'' ||
+           c==0x92 || c=='.' || c==':' || c==',' || c=='!')continue;
+        return 0;
+    }
+    return hash;
+}
+constexpr bool murfy_shell_french_candidate(const MurfyTutorialPlan& plan,
+                                             std::string_view source) noexcept {
+    return (plan.handle==471u || plan.handle==561u) && plan.glyphs=="BA" &&
+           murfy_visible_identity(source)==0x3d1c95b067c4a7d4ULL;
+}
 constexpr int murfy_tutorial_locale(const MurfyTutorialPlan& plan,std::string_view source) noexcept {
     if(source.empty() || source.size()>=kMurfyTutorialBufferSize)return -1;
     const auto hash=murfy_tutorial_hash(source);
     for(std::size_t i=0;i<plan.identities.size();++i)
         if(plan.identities[i].length==source.size() && plan.identities[i].hash==hash)return int(i);
+    if(murfy_shell_french_candidate(plan,source))return 4;
     return -1;
 }
 struct MurfyTutorialText {
@@ -106,7 +139,7 @@ constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
         if(trimmed==std::string_view::npos)return {};
         const auto core=key.substr(0,trimmed+1);
         const bool expected=(action=='A'&&(core=="A"||core=="Q")) ||
-            (action=='B'&&(core=="Space"||core=="Spazio")) || (action=='D'&&core=="F1") ||
+            (action=='B'&&(core=="Space"||core=="SPACE"||core=="Spazio")) || (action=='D'&&core=="F1") ||
             (action=='L'&&(core=="W"||core=="Z"||core=="Y")) ||
             (action=='T'&&core=="Ctrl") || (action=='u'&&(core=="J"||core=="F1"));
         const char glyph=action=='T'?'L':action;

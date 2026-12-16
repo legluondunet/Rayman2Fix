@@ -134,3 +134,8 @@ of logging; preserve existing log files. No mandatory traversal of all
 ## Preserve prompt device across transitions (16 December 2026)
 
 Owner log 20261216-203445 (559e0672) shows repeated PlayStation-to-keyboard resets at inactive context during native reloads and tutorial restoration before the next pad activity. Keep the last selected family when outside the authenticated prompt input scope; rearm activity edges on reentry. A real foreground gameplay/world-map keyboard edge or a disconnected scoped sample still selects the original keyboard text. Initial idle attachment remains keyboard. The existing 27 exact tutorial plans and all native input mappings are unchanged. Vehicle-specific instructions, including shell acceleration/exit, remain outside the authenticated catalog pending exact source and mapping verification. The helicopter comparison remains independently opt-in via mode 17.
+
+
+## Shell tutorial French pilot
+
+Owner log 20261216-204810 (build 2258) shows a single device change 0->2 and all 27 previous plans in gamepad mode. The missing vehicle text is independent of the inactive-context fix. Add the previously inventoried shell handles 471 and 561, permitting only the exact normalized visible French sentence from the screenshot and the two native highlighted key spans in order: Space (fire, B/Circle), Q (jump, A/Cross). Preserve markup and keyboard restoration. Other locales, other vehicle sentences and mismatches remain untouched; log bounded source identity for both candidate handles. The raw original localization fingerprint still needs confirmation. Also allow accepted activity in verified menu/pause contexts to establish the family before the first tutorial; no change to gameplay input delivery. No merge to main.

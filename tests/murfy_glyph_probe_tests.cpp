@@ -64,7 +64,20 @@ static_assert(!rewrite_murfy_key_spans("/o200:Ly/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q/o400:/o200:Q/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q","A").valid);
 static_assert(!adapt_murfy_tutorial(kMurfyTutorialPlans[0],"/o200:Q/o400:").valid);
-static_assert(kMurfyTutorialPlanCount==27);
+static_assert(kMurfyTutorialPlanCount==29);
+// Reconstructed visible sentence from the owner screenshot; this is not
+// a dump of the original localization bytes.
+constexpr MurfyTutorialPlan shell_plan{561,"BA",{}};
+constexpr std::string_view shell_demo="/o400:Presse /o200:Space/o400: pour accelerer/L:et /o200:Q/o400: pour quitter l'obus.:";
+static_assert(murfy_tutorial_locale(shell_plan,shell_demo)==4);
+constexpr auto shell_adapted=adapt_murfy_tutorial(shell_plan,shell_demo,2);
+static_assert(shell_adapted.valid);
+static_assert(shell_adapted.view().find("/o800:B/o400:")!=std::string_view::npos);
+static_assert(shell_adapted.view().find("/o800:A/o400:")!=std::string_view::npos);
+static_assert(!adapt_murfy_tutorial(MurfyTutorialPlan{560,"BA",{}},shell_demo,2).valid);
+static_assert(!adapt_murfy_tutorial(shell_plan,"/o400:Presse /o200:Space/o400: pour accelerer et /o200:Q/o400: pour quitter le jeu.",2).valid);
+static_assert(!adapt_murfy_tutorial(shell_plan,"/o400:Presse Space pour accelerer et Q pour quitter l'obus.",2).valid);
+
 constexpr auto charge_demo=rewrite_murfy_charged_shot("/o200:Ly/o400: /o200:Space/o400:/E5:/E4:/E1:",258);
 static_assert(charge_demo.valid && charge_demo.view()=="/o200:Ly/o400: /o800:B/o400:/E5:/E4:/E1:");
 constexpr auto charge_reply=rewrite_murfy_charged_shot("/o0:/o200:Spazio/o0:/p500: /d0:OK !/d1:/E1:",259);
@@ -108,8 +121,8 @@ static_assert(murfy_tutorial_slot_count()==572u);
 static_assert(murfy_prompt_scope(true,PadContext::gameplay));
 static_assert(murfy_prompt_scope(true,PadContext::world_map));
 static_assert(!murfy_prompt_scope(false,PadContext::world_map));
-static_assert(!murfy_prompt_scope(true,PadContext::menu));
-static_assert(!murfy_prompt_scope(true,PadContext::pause_menu));
+static_assert(murfy_prompt_scope(true,PadContext::menu));
+static_assert(murfy_prompt_scope(true,PadContext::pause_menu));
 static_assert(!murfy_prompt_scope(true,PadContext::cinematic));
 bool tutorial_storage_test() {
     constexpr std::string_view source="/o400:Example /o200:Q/o400:";

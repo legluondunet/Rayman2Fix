@@ -3,7 +3,8 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
 namespace r2fix {
 constexpr bool murfy_prompt_scope(bool foreground,PadContext context) noexcept {
-    return foreground && (context==PadContext::gameplay || context==PadContext::world_map);
+    return foreground && (context==PadContext::gameplay || context==PadContext::world_map ||
+                          context==PadContext::menu || context==PadContext::pause_menu);
 }
 // Diagnostic input-family selection only. Neutral/connected is not activity.
 // No control mapping or input delivery is modified.

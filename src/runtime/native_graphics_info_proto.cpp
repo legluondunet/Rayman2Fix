@@ -1176,6 +1176,7 @@ void murfy_tutorial_at_flip(bool diagnostic) noexcept {
     const bool pad=device==1u || device==2u;
     static std::array<std::array<MurfyTutorialVariant,5>,kMurfyTutorialPlanCount> variants{};
     static unsigned reports=0;
+    static std::array<std::uint64_t,2> shell_reported{};
     for(std::size_t i=0;i<kMurfyTutorialPlanCount;++i) {
         const auto& plan=kMurfyTutorialPlans[i];
         const auto slot=table+plan.handle*4u;
@@ -1214,6 +1215,18 @@ void murfy_tutorial_at_flip(bool diagnostic) noexcept {
             }
             const std::string_view original(source,length);
             locale=murfy_tutorial_locale(plan,original);
+            if(plan.handle==471u || plan.handle==561u) {
+                const auto hash=murfy_tutorial_hash(original);
+                auto& reported=shell_reported[plan.handle==471u?0u:1u];
+                if(hash!=reported) {
+                    reported=hash;
+                    char line[192]{};
+                    std::snprintf(line,sizeof(line),"RUNTIME-MURFY-SHELL-TEXT: handle=%u bytes=%u hash=%016llx visible-match=%u locale=%d",
+                        plan.handle,unsigned(original.size()),static_cast<unsigned long long>(hash),
+                        unsigned(murfy_shell_french_candidate(plan,original)),locale);
+                    if(g_logger)g_logger(line);
+                }
+            }
             if(locale<0)continue;
             auto& candidate=variants[i][std::size_t(locale)];
             if(!candidate.prepare(plan,original))continue;

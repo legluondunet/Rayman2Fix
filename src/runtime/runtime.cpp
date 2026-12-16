@@ -6259,6 +6259,10 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
     if(scope)for(int key:{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_SPACE,VK_CONTROL,
                          int('A'),int('Q'),int('Z'),int('W')})
         if(GetAsyncKeyState(key)&0x8000){keyboard=true;break;}
+    // Confirm/cancel/navigation in the verified menus also establish the
+    // prompt family before the first tutorial on direct map entry.
+    if(scope && (sample.context==r2fix::PadContext::menu || sample.context==r2fix::PadContext::pause_menu))
+        keyboard=keyboard || (GetAsyncKeyState(VK_RETURN)&0x8000) || (GetAsyncKeyState(VK_ESCAPE)&0x8000);
     const bool active=transitions.held!=0 ||
         transitions.movement.x!=0 || transitions.movement.y!=0;
     const D type=family==r2fix::PadLabelFamily::playstation?D::playstation:
