@@ -316,3 +316,8 @@ Perso references in either direction and no destruction state sampled.
 Insufficient evidence yet for reliable shell ownership; no shell output.
 Screenshot also shows the French SPACE/Q tutorial still unconverted;
 track separately, not altered by this comparison. Physical retest pending.
+
+
+## Prioritized shell trace after mode 17 validation
+
+Owner confirmed the reduced helicopter amplitude and the French DS4 shell tutorial visually on 16 Dec 2026 (runtime 062ef482). Keep mode 17 motor behavior unchanged. The last three owner logs contain respectively 300, 133 and 300 shell state records. Only the earliest log captured ride behaviour 5 with Rayman behaviour 9 and shell flags 0x08000120. No destruction behaviour 11 or positive scalar Perso reference was observed in those records. The latest 300-record cap can suppress all later observations. Sample the already authenticated shell every 20 ms rather than 50 ms, keep a separate 120-record SHELL-EDGE budget for entering/leaving ride, destruction or candidate Rayman state 9, and continue tracking state after the ordinary 300-record budget is exhausted. Include current physical South/East states and matched actor count. This is still read-only; state 9 is a correlation, not an authenticated mounting condition. No new shell output and no changes to any existing motor amplitude. Focused test: direct rodeo_10, mount, ride, accelerate, dismount/remount, optionally collide. Capture one Log=1 session in mode 17.

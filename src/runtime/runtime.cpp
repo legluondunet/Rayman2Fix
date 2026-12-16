@@ -7231,7 +7231,7 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
                               std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
     static std::array<ShellTraceCandidate,8> candidates{};
     static std::uint32_t scene_before=0,device_before=0,last_scan=0,last_sample=0;
-    static unsigned count=0,reports=0,scan_reports=0;
+    static unsigned count=0,reports=0,scan_reports=0,edge_reports=0;
     static bool scanned=false;
     const bool live=g_log && foreground && context==r2fix::PadContext::gameplay &&
         scene==r2fix::pad_playable_scene_id("rodeo_10") && sample.connected && sample.device_id;
@@ -7239,9 +7239,9 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
         count=0;scanned=false;last_sample=0;
     }
     scene_before=live?scene:0;device_before=live?sample.device_id:0;
-    if(!live || reports>=300u)return;
+    if(!live || (reports>=300u && edge_reports>=120u))return;
     const auto now=std::uint32_t(GetTickCount());
-    if(last_sample && std::uint32_t(now-last_sample)<50u)return;
+    if(last_sample && std::uint32_t(now-last_sample)<20u)return;
     last_sample=now;
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     std::uint32_t ray=0,ray_flags=0;
@@ -7275,7 +7275,7 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
     }
     const int rb=jail20_behaviour(player);
     if(rb<0)return;
-    for(unsigned i=0;i<count && reports<300u;++i) {
+    for(unsigned i=0;i<count;++i) {
         auto& e=candidates[i];
         Jail20TraceActor a{};
         std::uint32_t family=0,model=0,personal=0,flags=0;
@@ -7291,6 +7291,25 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
         if(e.seen && e.behaviour==b && e.ray_behaviour==rb && e.flags==flags &&
            e.ray_flags==ray_flags && e.to_ray.first==to_ray.first && e.to_ray.count==to_ray.count &&
            e.to_shell.first==to_shell.first && e.to_shell.count==to_shell.count)continue;
+        // Reserve a separate budget for entry/exit of the authenticated
+        // ride/destroy states and the candidate player ride behaviour.
+        // Ordinary flag/animation noise must never consume this budget.
+        const bool ride_now=b==e.ride, destroy_now=b==e.destroy, rider_now=rb==9;
+        const bool critical=e.seen?
+            (ride_now!=(e.behaviour==e.ride) ||
+             destroy_now!=(e.behaviour==e.destroy) ||
+             rider_now!=(e.ray_behaviour==9)):
+            (ride_now || destroy_now || rider_now);
+        if(critical && edge_reports<120u) {
+            ++edge_reports;
+            char edge[330]{};
+            std::snprintf(edge,sizeof(edge),
+                "RUNTIME-SDL3-RUMBLE-SHELL-EDGE: t_ms=%u scene=%u device=%u previous=%d behaviour=%d ride=%d destroy=%d ray_previous=%d ray_behaviour=%d flags=0x%08X ray_flags=0x%08X south=%u east=%u matched_actors=%u read-only=1",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),e.seen?e.behaviour:-1,b,e.ride,e.destroy,
+                e.seen?e.ray_behaviour:-1,rb,unsigned(flags),unsigned(ray_flags),unsigned(sample.south),unsigned(sample.east),count);
+            log_line(edge);
+        }
+        if(reports<300u) {
         ++reports;
         char msg[420]{};
         std::snprintf(msg,sizeof(msg),
@@ -7299,6 +7318,7 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
             unsigned(personal),b,e.ride,e.destroy,rb,unsigned(flags),unsigned(ray_flags),
             to_ray.first,to_ray.count,to_shell.first,to_shell.count);
         log_line(msg);
+        }
         e.seen=true;e.behaviour=b;e.ray_behaviour=rb;e.flags=flags;e.ray_flags=ray_flags;
         e.to_ray=to_ray;e.to_shell=to_shell;
     }
