@@ -52,6 +52,24 @@ constexpr bool authenticate_dc_rocket(const DcRocketOriginal& source) noexcept {
         if(!fp.add(n.value,n.depth,n.type))return false;
     return fp.complete && fp.nodes==87u && fp.shape==0x45707651u && fp.scalar==0xb73ac253u;
 }
+// Independently matched PC rodeo_10.sna rules: the DC counterparts
+// each add a single four-node command, without altering the shape.
+using DcShellRideOriginal=std::array<DcPcScriptNode,179>;
+using DcShellDestroyOriginal=std::array<DcPcScriptNode,108>;
+template<std::size_t N>
+constexpr bool authenticate_shell_rule(const std::array<DcPcScriptNode,N>& source,
+                                        std::uint32_t shape,std::uint32_t scalar) noexcept {
+    HelicopterRuleFingerprint fp{};
+    for(const auto& n:source)
+        if(!fp.add(n.value,n.depth,n.type))return false;
+    return fp.complete && fp.nodes==N && fp.shape==shape && fp.scalar==scalar;
+}
+constexpr bool authenticate_dc_shell_ride(const DcShellRideOriginal& source) noexcept {
+    return authenticate_shell_rule(source,0x186381a7u,0x7d015becu);
+}
+constexpr bool authenticate_dc_shell_destroy(const DcShellDestroyOriginal& source) noexcept {
+    return authenticate_shell_rule(source,0xc0317072u,0xe819fb56u);
+}
 namespace dc_rumble_detail {
 // Only called for an authenticated source in production. Pure helper
 // deliberately separate so tests need no proprietary script fixtures.

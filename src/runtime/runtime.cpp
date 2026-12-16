@@ -7127,6 +7127,178 @@ void observe_rumble_helicopter_rule(bool foreground,r2fix::PadContext context,
 // script or change the native interpreter. Use the same SDL delivery path
 // and original low/strong amplitudes to isolate branch selection from
 // actuator repeatability. Do not enable by default.
+// Mode 16: read-only discovery in the owner-supplied rodeo_10 scene.
+// A matching Perso variable is a correlation, not yet rider ownership.
+// Do not modify the shell or issue any shell motor command.
+template<std::size_t N>
+bool read_shell_rule(std::uint32_t nodes,std::array<r2fix::DcPcScriptNode,N>& out) noexcept {
+    SIZE_T got=0;
+    return nodes>=0x10000u && nodes<=0xffffffffu-sizeof(out) &&
+        ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(nodes)),
+                          out.data(),sizeof(out),&got) && got==sizeof(out);
+}
+bool authenticate_shell_model(const Jail20TraceActor& a,int& ride,int& destroy) noexcept {
+    ride=destroy=-1;
+    if(a.count!=21u)return false;
+    for(unsigned b=0;b<a.count;++b) {
+        std::uint32_t n=0;
+        if(!jail20_rule(a,b,0,n))continue;
+        if(n<=0xffffffffu-179u*8u &&
+           jail20_node(n,178,0,0,8)) {
+            r2fix::DcShellRideOriginal source{};
+            if(read_shell_rule(n,source) && r2fix::authenticate_dc_shell_ride(source)) {
+                if(ride>=0)return false;
+                ride=int(b);
+            }
+        }
+        if(n<=0xffffffffu-108u*8u &&
+           jail20_node(n,0,11,1,2) && jail20_node(n,107,0,0,8)) {
+            r2fix::DcShellDestroyOriginal source{};
+            if(read_shell_rule(n,source) && r2fix::authenticate_dc_shell_destroy(source)) {
+                if(destroy>=0)return false;
+                destroy=int(b);
+            }
+        }
+    }
+    return ride>=0 && destroy>=0 && ride!=destroy;
+}
+struct ShellLinkSummary {
+    int first=-1,count=-1;
+};
+ShellLinkSummary shell_perso_links(const Jail20TraceActor& a,std::uint32_t target) noexcept {
+    std::uint32_t mem=0,ref=0,decl=0,infos=0,bytes=0,buffer=0;
+    std::uint8_t count=0;
+    if(!target || !jail20_field(a.mind,12,mem) ||
+       !jail20_field(mem,0,ref) || !jail20_field(ref,0,decl) ||
+       !jail20_field(decl,4,infos) || !jail20_field(decl,8,bytes) ||
+       decl>0xffffffffu-12u || !read_u8(std::uintptr_t(decl)+12,count) ||
+       !count || count>160u || !bytes || bytes>65536u ||
+       !jail20_field(mem,8,buffer) || buffer<0x10000u || buffer>0xffffffffu-bytes)
+        return {};
+    ShellLinkSummary result{-1,0};
+    for(unsigned i=0;i<count;++i) {
+        std::uint32_t kind=0,off=0,value=0;
+        if(!jail20_field(infos,i*16u+4u,kind))return {};
+        if(kind!=9u)continue;
+        if(!jail20_field(infos,i*16u,off) || off>bytes || bytes-off<4u ||
+           !read_u32(std::uintptr_t(buffer)+off,value))return {};
+        if(value==target) {
+            if(result.first<0)result.first=int(i);
+            ++result.count;
+        }
+    }
+    return result;
+}
+struct ShellTraceCandidate {
+    Jail20TraceActor actor{};
+    int ride=-1,destroy=-1,behaviour=-2,ray_behaviour=-2;
+    ShellLinkSummary to_ray{},to_shell{};
+    std::uint32_t flags=0,ray_flags=0;
+    bool seen=false;
+};
+bool find_shell_trace_candidates(std::uintptr_t base,
+                                  std::array<ShellTraceCandidate,8>& out,
+                                  unsigned& count) noexcept {
+    count=0;
+    for(const auto rva:{0x100FD0u,0x100FC4u}) {
+        std::uint32_t root=0,child=0,prev=0;
+        if(!read_u32(base+rva,root) || !jail20_field(root,8,child))return false;
+        unsigned n=0;
+        for(;child && n<4096u;++n) {
+            std::uint32_t type=0,next=0,parent=0,back=0;
+            if(!jail20_field(child,0,type) || !jail20_field(child,20,next) ||
+               !jail20_field(child,24,back) || back!=prev ||
+               !jail20_field(child,28,parent) || parent!=root || next==child)return false;
+            if(type==2u) {
+                Jail20TraceActor a{};
+                int ride=-1,destroy=-1;
+                if(jail20_actor(child,a) && authenticate_shell_model(a,ride,destroy)) {
+                    if(count>=out.size())return false;
+                    out[count++]={a,ride,destroy};
+                }
+            }
+            prev=child;child=next;
+        }
+        if(child)return false;
+    }
+    return true;
+}
+void observe_shell_reference(bool foreground,r2fix::PadContext context,
+                              std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
+    static std::array<ShellTraceCandidate,8> candidates{};
+    static std::uint32_t scene_before=0,device_before=0,last_scan=0,last_sample=0;
+    static unsigned count=0,reports=0,scan_reports=0;
+    static bool scanned=false;
+    const bool live=g_log && foreground && context==r2fix::PadContext::gameplay &&
+        scene==r2fix::pad_playable_scene_id("rodeo_10") && sample.connected && sample.device_id;
+    if(!live || scene!=scene_before || sample.device_id!=device_before) {
+        count=0;scanned=false;last_sample=0;
+    }
+    scene_before=live?scene:0;device_before=live?sample.device_id:0;
+    if(!live || reports>=300u)return;
+    const auto now=std::uint32_t(GetTickCount());
+    if(last_sample && std::uint32_t(now-last_sample)<50u)return;
+    last_sample=now;
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    std::uint32_t ray=0,ray_flags=0;
+    Jail20TraceActor player{};
+    if(!base || !read_u32(base+kRaymanSuperObjectRva,ray) || !jail20_actor(ray,player) ||
+       player.count!=46u || !jail20_ids(player,0,0,0) ||
+       !jail20_field(player.standard,0x24u,ray_flags))return;
+    if(!scanned || std::uint32_t(now-last_scan)>=1000u) {
+        scanned=true;last_scan=now;
+        std::array<ShellTraceCandidate,8> fresh{};
+        unsigned found=0;
+        const bool ok=find_shell_trace_candidates(base,fresh,found);
+        if(ok) {
+            for(unsigned i=0;i<found;++i)
+                for(unsigned j=0;j<count;++j)
+                    if(fresh[i].actor.so==candidates[j].actor.so &&
+                       fresh[i].actor.model==candidates[j].actor.model &&
+                       fresh[i].actor.mind==candidates[j].actor.mind &&
+                       fresh[i].actor.table==candidates[j].actor.table)
+                        fresh[i]=candidates[j];
+            candidates=fresh;count=found;
+        } else count=0;
+        if(scan_reports<12u) {
+            ++scan_reports;
+            char msg[180]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-SHELL-SCAN: t_ms=%u scene=%u complete=%u matched=%u mode=16 read-only=1",
+                unsigned(now),unsigned(scene),unsigned(ok),count);
+            log_line(msg);
+        }
+    }
+    const int rb=jail20_behaviour(player);
+    if(rb<0)return;
+    for(unsigned i=0;i<count && reports<300u;++i) {
+        auto& e=candidates[i];
+        Jail20TraceActor a{};
+        std::uint32_t family=0,model=0,personal=0,flags=0;
+        if(!jail20_actor(e.actor.so,a) || a.model!=e.actor.model ||
+           a.mind!=e.actor.mind || a.table!=e.actor.table || a.count!=21u ||
+           !jail20_field(a.standard,0,family) || !jail20_field(a.standard,4,model) ||
+           !jail20_field(a.standard,8,personal) || !jail20_field(a.standard,0x24u,flags)) {
+            e.seen=false;continue;
+        }
+        const int b=jail20_behaviour(a);
+        if(b<0)continue;
+        const auto to_ray=shell_perso_links(a,ray),to_shell=shell_perso_links(player,a.so);
+        if(e.seen && e.behaviour==b && e.ray_behaviour==rb && e.flags==flags &&
+           e.ray_flags==ray_flags && e.to_ray.first==to_ray.first && e.to_ray.count==to_ray.count &&
+           e.to_shell.first==to_shell.first && e.to_shell.count==to_shell.count)continue;
+        ++reports;
+        char msg[420]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-SHELL-STATE: t_ms=%u scene=%u device=%u family=%u model=%u personal=%u behaviour=%d ride=%d destroy=%d ray_behaviour=%d flags=0x%08X ray_flags=0x%08X shell_to_ray_first=%d shell_to_ray_count=%d ray_to_shell_first=%d ray_to_shell_count=%d mode=16 read-only=1",
+            unsigned(now),unsigned(scene),unsigned(sample.device_id),unsigned(family),unsigned(model),
+            unsigned(personal),b,e.ride,e.destroy,rb,unsigned(flags),unsigned(ray_flags),
+            to_ray.first,to_ray.count,to_shell.first,to_shell.count);
+        log_line(msg);
+        e.seen=true;e.behaviour=b;e.ray_behaviour=rb;e.flags=flags;e.ray_flags=ray_flags;
+        e.to_ray=to_ray;e.to_shell=to_shell;
+    }
+}
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
                                   r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false) noexcept {
@@ -7615,7 +7787,7 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
-        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'5')
+        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'6')
             return 10u+unsigned(value[1]-L'0');
         if(length!=1)return 0u;
         return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:value[0]==L'9'?9u:0u;
@@ -7631,7 +7803,7 @@ void poll_sdl3_native() noexcept {
         deliver_dc_helicopter(foreground,context,scene,sample,pads);
     if(rumble_probe==10u || rumble_probe==11u)
         observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
-    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u) {
+    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u || rumble_probe==16u) {
         static r2fix::RumbleImpactPriority priority{};
         RumbleImpactRequest impact{};
         observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact);
@@ -7642,7 +7814,8 @@ void poll_sdl3_native() noexcept {
         // Do not renew the continuous effect while the finite pulse owns
         // the motors. The original modes keep their independent paths.
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
-            blocked || impact.requested,rumble_probe>=13u,rumble_probe>=14u,rumble_probe==15u);
+            blocked || impact.requested,rumble_probe>=13u,rumble_probe>=14u,rumble_probe>=15u);
+        if(rumble_probe==16u)observe_shell_reference(foreground,context,scene,sample);
         if(impact.requested && emit_rumble_impact(impact,pads))
             priority.begin(scene,sample.device_id,now,impact.duration());
     }

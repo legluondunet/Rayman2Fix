@@ -269,3 +269,33 @@ Modes 12–14 and their amplitudes unchanged. Crush remains unvalidated.
 Direct map access remains independent of diagnostic rumble mode.
 Tests cover rocket selection, invalid authentication, renewal and stop.
 No default/merge. Physical test pending.
+
+## Rideable shell: PC evidence and read-only mode 16
+
+Owner supplied retail rodeo_10.sna (792987 bytes), plus .dsb, .gpt,
+.ptx and .snd. Decoded with the existing SNA mask algorithm. The
+following exact depth/type matches in the PC level data were measured
+against DC RODEO_10.DAT after removing one literal procedure 527 call:
+
+| Rule | PC decoded offset | PC nodes | Shape FNV-1a | Scalar FNV-1a | DC start | DC call | Args |
+|---|---:|---:|---|---|---:|---:|---|
+| LeRodeo | 0x948FF | 179 | 186381A7 | 7D015BEC | 0x2B2558 | 0 | 30,2,0 |
+| Destruction | 0x95B1B | 108 | C0317072 | E819FB56 | 0x2B4014 | 59 | 40,5,0 |
+| Rodeo macro | 0x97B4B | 32 | 23A54DC4 | F3A253D6 | 0x2B7334 | 12 | 40,3,0 |
+| Shared macro | 0x97C5F | 11 | A62291B4 | E56531FF | 0x2B74EC | 2 | 30,4,0 |
+| Conditional stop macro | 0x98713 | 190 | D70E3F04 | 7B8C9C15 | 0x2B8438 | 101 | 60,1,1 |
+
+DC Plane rule has further differences and has no exact match from
+simple removal of the rumble subtree. Do not invent its fingerprint.
+DC model MIC_Obus_Complexe has 21 normal behaviors, with LeRodeo index 5
+and Destruction index 11. PC live indices and actor ownership are not
+yet validated. Mode 16 retains all mode 15 motor outputs; the new shell
+path is read-only, scoped initially to rodeo_10. Discover top-level
+actors using the already verified world traversal and authenticate BOTH
+retail shell fingerprints, logging the actual behavior indices. Observe
+candidate behavior changes and Rayman behavior, standard flags and
+scalar Perso reference indices in both directions. References alone
+are NOT proof of mounting. No shell motor command until the live rider
+relationship is established. Discovery and output budgets are bounded.
+No merge or default change. User should approach shell, mount, ride,
+jump off and remount, and if possible crash; provide Log=1 output.

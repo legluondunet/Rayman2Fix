@@ -29,6 +29,17 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        static_assert(!r2fix::authenticate_dc_shell_ride(r2fix::DcShellRideOriginal{}));
+        static_assert(!r2fix::authenticate_dc_shell_destroy(r2fix::DcShellDestroyOriginal{}));
+        constexpr std::array<r2fix::DcPcScriptNode,2> synthetic{{{11,0,1,4},{0,0,0,8}}};
+        constexpr auto fingerprint=[] {
+            r2fix::HelicopterRuleFingerprint fp{};
+            fp.add(11,1,4);fp.add(0,0,8);return fp;
+        }();
+        static_assert(r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar));
+        static_assert(!r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar^1u));
+    }
+    {
         constexpr auto rocket=r2fix::select_dc_reference(19,false,false,true,false,false,true);
         static_assert(rocket.behaviour==19 && rocket.output.valid &&
             rocket.output.low==11770 && rocket.output.high==6954 && rocket.output.duration_ms==750);
