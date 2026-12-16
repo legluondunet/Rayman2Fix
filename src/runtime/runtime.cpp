@@ -7129,13 +7129,13 @@ void observe_rumble_helicopter_rule(bool foreground,r2fix::PadContext context,
 // actuator repeatability. Do not enable by default.
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
-                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false) noexcept {
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false) noexcept {
     static r2fix::DcHelicopterReference reference{};
-    static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0;
-    static bool matched=false,electric_matched=false,crush_matched=false;
+    static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0,last_rocket_nodes=0;
+    static bool matched=false,electric_matched=false,crush_matched=false,rocket_matched=false;
     static int previous_effect=-1;
-    static unsigned reports=0,electric_reports=0,crush_reports=0;
-    std::uint32_t ray=0,nodes=0,electric_nodes=0,crush_nodes=0;
+    static unsigned reports=0,electric_reports=0,crush_reports=0,rocket_reports=0;
+    std::uint32_t ray=0,nodes=0,electric_nodes=0,crush_nodes=0,rocket_nodes=0;
     Jail20TraceActor actor{};
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     const bool live=foreground && context==r2fix::PadContext::gameplay &&
@@ -7149,13 +7149,32 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     const bool crush_live=live && crush_enabled &&
         jail20_rule(actor,17,0,crush_nodes) && crush_nodes &&
         crush_nodes<=0xffffffffu-30u*8u;
+    const bool rocket_live=live && rocket_enabled &&
+        jail20_rule(actor,19,0,rocket_nodes) && rocket_nodes &&
+        rocket_nodes<=0xffffffffu-87u*8u;
     if(!live) {
-        last_scene=last_ray=last_model=last_nodes=last_electric_nodes=last_crush_nodes=0;
-        matched=electric_matched=crush_matched=false;
+        last_scene=last_ray=last_model=last_nodes=last_electric_nodes=last_crush_nodes=last_rocket_nodes=0;
+        matched=electric_matched=crush_matched=rocket_matched=false;
     } else if(scene!=last_scene || ray!=last_ray || actor.model!=last_model || nodes!=last_nodes ||
-              electric_nodes!=last_electric_nodes || crush_nodes!=last_crush_nodes) {
+              electric_nodes!=last_electric_nodes || crush_nodes!=last_crush_nodes || rocket_nodes!=last_rocket_nodes) {
         last_scene=scene;last_ray=ray;last_model=actor.model;last_nodes=nodes;
-        last_electric_nodes=electric_nodes;last_crush_nodes=crush_nodes;
+        last_electric_nodes=electric_nodes;last_crush_nodes=crush_nodes;last_rocket_nodes=rocket_nodes;
+        rocket_matched=false;
+        if(rocket_live) {
+            r2fix::DcRocketOriginal rocket{};
+            SIZE_T got_rocket=0;
+            rocket_matched=ReadProcessMemory(GetCurrentProcess(),
+                reinterpret_cast<const void*>(std::uintptr_t(rocket_nodes)),rocket.data(),sizeof(rocket),&got_rocket) &&
+                got_rocket==sizeof(rocket) && r2fix::authenticate_dc_rocket(rocket);
+        }
+        if(rocket_enabled && g_log && rocket_reports<120u) {
+            ++rocket_reports;
+            char msg[200]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-ROCKET-REFERENCE: matched=%u scene=%u device=%u nodes=%u mode=15 diagnostic-only=1",
+                unsigned(rocket_matched),unsigned(scene),unsigned(sample.device_id),rocket_live?87u:0u);
+            log_line(msg);
+        }
         crush_matched=false;
         if(crush_live) {
             r2fix::DcCrushOriginal crush{};
@@ -7204,26 +7223,28 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     }
     const int behaviour=live?jail20_behaviour(actor):-1;
     const auto selection=r2fix::select_dc_reference(behaviour,live && matched,
-        electric_live && electric_matched,strong,suppress,crush_live && crush_matched);
+        electric_live && electric_matched,strong,suppress,crush_live && crush_matched,rocket_live && rocket_matched);
     const auto output=selection.output;
     const auto now=std::uint32_t(GetTickCount());
-    const auto action=reference.update(live && (matched || (electric_live && electric_matched) || (crush_live && crush_matched)),
+    const auto action=reference.update(live && (matched || (electric_live && electric_matched) || (crush_live && crush_matched) || (rocket_live && rocket_matched)),
         scene,sample.device_id,behaviour,output,now,selection.behaviour);
     const bool was_electric=previous_effect==39;
     const bool is_electric=selection.behaviour==39;
     const bool was_crush=previous_effect==17;
     const bool is_crush=selection.behaviour==17;
-    const unsigned mode=crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
+    const bool was_rocket=previous_effect==19;
+    const bool is_rocket=selection.behaviour==19;
+    const unsigned mode=rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
     previous_effect=selection.behaviour;
     if(action.stop) {
         pads.cancel_rumble();
-        auto& budget=was_crush?crush_reports:was_electric?electric_reports:reports;
-        if(g_log && budget<((was_electric || was_crush)?120u:240u)) {
+        auto& budget=was_rocket?rocket_reports:was_crush?crush_reports:was_electric?electric_reports:reports;
+        if(g_log && budget<((was_electric || was_crush || was_rocket)?120u:240u)) {
             ++budget;
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
                 "RUNTIME-SDL3-RUMBLE-%s-REFERENCE: action=stop t_ms=%u scene=%u device=%u behaviour=%d mode=%u",
-                was_crush?"CRUSH":was_electric?"ELECTRIC":"HELICO",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+                was_rocket?"ROCKET":was_crush?"CRUSH":was_electric?"ELECTRIC":"HELICO",unsigned(now),unsigned(scene),unsigned(sample.device_id),
                 behaviour,mode);
             log_line(msg);
         }
@@ -7231,13 +7252,13 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     if(!action.start)return;
     const bool ok=pads.rumble_dc(output.low,output.high);
     reference.attempted(output,now,ok);
-    auto& budget=is_crush?crush_reports:is_electric?electric_reports:reports;
-    if(g_log && budget<((is_electric || is_crush)?120u:240u)) {
+    auto& budget=is_rocket?rocket_reports:is_crush?crush_reports:is_electric?electric_reports:reports;
+    if(g_log && budget<((is_electric || is_crush || is_rocket)?120u:240u)) {
         ++budget;
         char msg[280]{};
         std::snprintf(msg,sizeof(msg),
             "RUNTIME-SDL3-RUMBLE-%s-REFERENCE: action=start result=%s t_ms=%u scene=%u device=%u behaviour=%d mode=%u low=%u high=%u duration_ms=750",
-            is_crush?"CRUSH":is_electric?"ELECTRIC":"HELICO",ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+            is_rocket?"ROCKET":is_crush?"CRUSH":is_electric?"ELECTRIC":"HELICO",ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
             behaviour,mode,unsigned(output.low),unsigned(output.high));
         log_line(msg);
     }
@@ -7594,7 +7615,7 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
-        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'4')
+        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'5')
             return 10u+unsigned(value[1]-L'0');
         if(length!=1)return 0u;
         return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:value[0]==L'9'?9u:0u;
@@ -7610,7 +7631,7 @@ void poll_sdl3_native() noexcept {
         deliver_dc_helicopter(foreground,context,scene,sample,pads);
     if(rumble_probe==10u || rumble_probe==11u)
         observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
-    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u) {
+    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u) {
         static r2fix::RumbleImpactPriority priority{};
         RumbleImpactRequest impact{};
         observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact);
@@ -7621,7 +7642,7 @@ void poll_sdl3_native() noexcept {
         // Do not renew the continuous effect while the finite pulse owns
         // the motors. The original modes keep their independent paths.
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
-            blocked || impact.requested,rumble_probe>=13u,rumble_probe==14u);
+            blocked || impact.requested,rumble_probe>=13u,rumble_probe>=14u,rumble_probe==15u);
         if(impact.requested && emit_rumble_impact(impact,pads))
             priority.begin(scene,sample.device_id,now,impact.duration());
     }

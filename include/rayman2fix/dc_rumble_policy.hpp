@@ -50,8 +50,10 @@ struct DcReferenceSelection {
     DcRumbleOutput output{};
 };
 constexpr DcReferenceSelection select_dc_reference(int behaviour,bool helicopter_verified,
-        bool electric_verified,bool strong,bool suppressed,bool crush_verified=false) noexcept {
+        bool electric_verified,bool strong,bool suppressed,bool crush_verified=false,bool rocket_verified=false) noexcept {
     if(suppressed)return {};
+    if(behaviour==19 && rocket_verified)
+        return {19,translate_dc_rumble({45,2,0})};
     if(behaviour==17 && crush_verified)
         return {17,translate_dc_rumble({50,7,0})};
     if(behaviour==39 && electric_verified)

@@ -43,6 +43,15 @@ constexpr bool authenticate_dc_crush(const DcCrushOriginal& source) noexcept {
         if(!fp.add(n.value,n.depth,n.type))return false;
     return fp.complete && fp.nodes==30u && fp.shape==0xe288f94fu && fp.scalar==0xfdfad167u;
 }
+// Retail PC rocket-barrel rule 19, 87 nodes. DC 92 nodes:
+// one extra Else followed by a four-node literal command.
+using DcRocketOriginal=std::array<DcPcScriptNode,87>;
+constexpr bool authenticate_dc_rocket(const DcRocketOriginal& source) noexcept {
+    HelicopterRuleFingerprint fp{};
+    for(const auto& n:source)
+        if(!fp.add(n.value,n.depth,n.type))return false;
+    return fp.complete && fp.nodes==87u && fp.shape==0x45707651u && fp.scalar==0xb73ac253u;
+}
 namespace dc_rumble_detail {
 // Only called for an authenticated source in production. Pure helper
 // deliberately separate so tests need no proprietary script fixtures.

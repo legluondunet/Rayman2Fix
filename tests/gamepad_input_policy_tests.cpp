@@ -29,6 +29,22 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        constexpr auto rocket=r2fix::select_dc_reference(19,false,false,true,false,false,true);
+        static_assert(rocket.behaviour==19 && rocket.output.valid &&
+            rocket.output.low==11770 && rocket.output.high==6954 && rocket.output.duration_ms==750);
+        static_assert(!r2fix::select_dc_reference(19,true,true,true,false,true).output.valid);
+        static_assert(!r2fix::select_dc_reference(19,true,true,true,true,true,true).output.valid);
+        static_assert(!r2fix::authenticate_dc_rocket(r2fix::DcRocketOriginal{}));
+        r2fix::DcHelicopterReference ref{};
+        auto decision=ref.update(true,31,1,19,rocket.output,100,19);
+        check(decision.start && !decision.stop,"rocket entry");
+        ref.attempted(rocket.output,100,true);
+        check(!ref.update(true,31,1,19,rocket.output,699,19).start,"rocket renewal bounded");
+        check(ref.update(true,31,1,19,rocket.output,700,19).start,"rocket renewal");
+        check(ref.update(true,31,1,0,{},701,-1).stop,"rocket exit stops");
+        check(!ref.update(false,31,1,19,rocket.output,702,19).start,"rocket unauthenticated");
+    }
+    {
         constexpr auto crush=r2fix::select_dc_reference(17,false,false,true,false,true);
         static_assert(crush.behaviour==17 && crush.output.valid &&
             crush.output.low==35577 && crush.output.high==29958 && crush.output.duration_ms==750);

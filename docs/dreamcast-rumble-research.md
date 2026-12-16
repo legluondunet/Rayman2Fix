@@ -250,3 +250,22 @@ conditional script execution. Mode 14 requires separate authentication
 of the PC crush rule and uses the existing 750ms watchdog, 600ms
 renewal and finite impact priority. Motor split low=35577 high=29958.
 Existing modes and amplitudes unchanged. No default changes or merge.
+
+## Rocket barrel reference (mode 15)
+
+Owner's PC Fix.sna independently decoded and the DC FIX.DAT and
+Learn_10 INFO.LOG reread. YLT_TonneauFuseeComport is behavior 19
+(DC behavior descriptor 0x8cd61574, index 19 relative to 0x8cd61444).
+PC rule at decoded offset 0x6BA021: 87 nodes, shape FNV-1a 0x45707651,
+scalar 0xB73AC253. DC rule at 0x882BC: 92 nodes. Removing extra Else
+keyword (node 15) and literal procedure 527 subtree (nodes 16–19,
+request 45,2,0) yields 87 matching depth/type pairs in order.
+The preceding conditional tests and their exact native evaluation are
+not restored; mode 15 is a behavior-based approximation, not an exact
+script-site replay. It authenticates the loaded PC rule separately,
+then sustains the translated output low=11770 high=6954 for behavior 19,
+with the existing 750ms watchdog, 600ms renewal and impact priority.
+Modes 12–14 and their amplitudes unchanged. Crush remains unvalidated.
+Direct map access remains independent of diagnostic rumble mode.
+Tests cover rocket selection, invalid authentication, renewal and stop.
+No default/merge. Physical test pending.
