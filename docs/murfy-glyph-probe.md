@@ -129,3 +129,8 @@ again. Verify correct art and no unrelated UI changes. Repeat with Log=0
 only if needed to establish that normal feature operation is independent
 of logging; preserve existing log files. No mandatory traversal of all
 27 dialogues, no speculative vehicle prompts, no merge until validation.
+
+
+## Preserve prompt device across transitions (16 December 2026)
+
+Owner log 20261216-203445 (559e0672) shows repeated PlayStation-to-keyboard resets at inactive context during native reloads and tutorial restoration before the next pad activity. Keep the last selected family when outside the authenticated prompt input scope; rearm activity edges on reentry. A real foreground gameplay/world-map keyboard edge or a disconnected scoped sample still selects the original keyboard text. Initial idle attachment remains keyboard. The existing 27 exact tutorial plans and all native input mappings are unchanged. Vehicle-specific instructions, including shell acceleration/exit, remain outside the authenticated catalog pending exact source and mapping verification. The helicopter comparison remains independently opt-in via mode 17.

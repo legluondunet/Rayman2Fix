@@ -16,8 +16,10 @@ struct MurfyPromptSelection {
     constexpr MurfyPromptDevice update(bool scope,bool connected,std::uint32_t id,
         MurfyPromptDevice family,bool pad_active,bool keyboard_active) noexcept {
         if(!scope) {
-            device=MurfyPromptDevice::keyboard;
-            owner=0;pad_was_active=false;keyboard_was_active=false;
+            // Loading, respawn, menus and focus loss are not keyboard input.
+            // Retain the last selected family; rearm activity edges for the
+            // next authenticated gameplay/world-map sample.
+            pad_was_active=false;keyboard_was_active=false;
             return device;
         }
         const bool keyboard_edge=keyboard_active&&!keyboard_was_active;

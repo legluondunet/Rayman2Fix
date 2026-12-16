@@ -44,7 +44,15 @@ constexpr bool device_policy_test() {
     if(s.update(true,true,1,D::playstation,true,false)!=D::playstation)return false;
     if(s.update(true,false,0,D::generic,false,false)!=D::keyboard)return false;
     if(s.update(true,true,1,D::playstation,true,false)!=D::playstation)return false;
-    if(s.update(false,true,1,D::playstation,true,false)!=D::keyboard)return false;
+    // Inactive/scene reload and transient loss of a sample must not
+    // restore keyboard prompts while the player still uses the controller.
+    if(s.update(false,true,1,D::playstation,true,false)!=D::playstation)return false;
+    if(s.update(false,false,0,D::generic,false,false)!=D::playstation)return false;
+    if(s.update(true,true,1,D::playstation,false,false)!=D::playstation)return false;
+    if(s.update(true,true,1,D::playstation,false,true)!=D::keyboard)return false;
+    if(s.update(false,true,1,D::playstation,false,false)!=D::keyboard)return false;
+    if(s.update(true,true,1,D::playstation,true,false)!=D::playstation)return false;
+    if(s.update(true,false,0,D::generic,false,false)!=D::keyboard)return false;
     return true;
 }
 static_assert(device_policy_test());
