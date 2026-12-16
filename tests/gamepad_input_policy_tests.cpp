@@ -29,6 +29,17 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        constexpr auto softer=r2fix::select_dc_reference(4,true,true,true,false,true,true,true);
+        static_assert(softer.behaviour==4 && softer.output.low==10165 && softer.output.high==8559 &&
+                      softer.output.duration_ms==750);
+        static_assert(r2fix::select_dc_reference(4,true,true,true,false,true,true).output.low==15247);
+        static_assert(!r2fix::select_dc_reference(4,false,true,true,false,true,true,true).output.valid);
+        static_assert(!r2fix::select_dc_reference(4,true,true,true,true,true,true,true).output.valid);
+        static_assert(r2fix::select_dc_reference(19,true,true,true,false,true,true,true).output.low==11770);
+        static_assert(r2fix::select_dc_reference(39,true,true,true,false,true,true,true).output.high==65535);
+        static_assert(r2fix::select_dc_reference(17,true,true,true,false,true,true,true).output.low==35577);
+    }
+    {
         static_assert(!r2fix::authenticate_dc_shell_ride(r2fix::DcShellRideOriginal{}));
         static_assert(!r2fix::authenticate_dc_shell_destroy(r2fix::DcShellDestroyOriginal{}));
         constexpr std::array<r2fix::DcPcScriptNode,2> synthetic{{{11,0,1,4},{0,0,0,8}}};

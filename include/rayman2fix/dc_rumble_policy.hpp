@@ -50,7 +50,7 @@ struct DcReferenceSelection {
     DcRumbleOutput output{};
 };
 constexpr DcReferenceSelection select_dc_reference(int behaviour,bool helicopter_verified,
-        bool electric_verified,bool strong,bool suppressed,bool crush_verified=false,bool rocket_verified=false) noexcept {
+        bool electric_verified,bool strong,bool suppressed,bool crush_verified=false,bool rocket_verified=false,bool softer_helicopter=false) noexcept {
     if(suppressed)return {};
     if(behaviour==19 && rocket_verified)
         return {19,translate_dc_rumble({45,2,0})};
@@ -59,7 +59,7 @@ constexpr DcReferenceSelection select_dc_reference(int behaviour,bool helicopter
     if(behaviour==39 && electric_verified)
         return {39,translate_dc_rumble({79,7,0})};
     if(behaviour==4 && helicopter_verified)
-        return {4,translate_dc_rumble({50,strong?3:1,0})};
+        return {4,translate_dc_rumble({50,softer_helicopter?2:strong?3:1,0})};
     return {};
 }
 } // namespace r2fix

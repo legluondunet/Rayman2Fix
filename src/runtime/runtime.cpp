@@ -7301,7 +7301,7 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
 }
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
-                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false) noexcept {
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false) noexcept {
     static r2fix::DcHelicopterReference reference{};
     static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0,last_rocket_nodes=0;
     static bool matched=false,electric_matched=false,crush_matched=false,rocket_matched=false;
@@ -7395,7 +7395,7 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     }
     const int behaviour=live?jail20_behaviour(actor):-1;
     const auto selection=r2fix::select_dc_reference(behaviour,live && matched,
-        electric_live && electric_matched,strong,suppress,crush_live && crush_matched,rocket_live && rocket_matched);
+        electric_live && electric_matched,strong,suppress,crush_live && crush_matched,rocket_live && rocket_matched,softer_helicopter);
     const auto output=selection.output;
     const auto now=std::uint32_t(GetTickCount());
     const auto action=reference.update(live && (matched || (electric_live && electric_matched) || (crush_live && crush_matched) || (rocket_live && rocket_matched)),
@@ -7406,7 +7406,7 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     const bool is_crush=selection.behaviour==17;
     const bool was_rocket=previous_effect==19;
     const bool is_rocket=selection.behaviour==19;
-    const unsigned mode=rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
+    const unsigned mode=softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
     previous_effect=selection.behaviour;
     if(action.stop) {
         pads.cancel_rumble();
@@ -7787,7 +7787,7 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
-        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'6')
+        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'7')
             return 10u+unsigned(value[1]-L'0');
         if(length!=1)return 0u;
         return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:value[0]==L'9'?9u:0u;
@@ -7803,7 +7803,7 @@ void poll_sdl3_native() noexcept {
         deliver_dc_helicopter(foreground,context,scene,sample,pads);
     if(rumble_probe==10u || rumble_probe==11u)
         observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
-    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u || rumble_probe==16u) {
+    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u || rumble_probe==16u || rumble_probe==17u) {
         static r2fix::RumbleImpactPriority priority{};
         RumbleImpactRequest impact{};
         observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact);
@@ -7814,8 +7814,8 @@ void poll_sdl3_native() noexcept {
         // Do not renew the continuous effect while the finite pulse owns
         // the motors. The original modes keep their independent paths.
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
-            blocked || impact.requested,rumble_probe>=13u,rumble_probe>=14u,rumble_probe>=15u);
-        if(rumble_probe==16u)observe_shell_reference(foreground,context,scene,sample);
+            blocked || impact.requested,rumble_probe>=13u,rumble_probe>=14u,rumble_probe>=15u,rumble_probe==17u);
+        if(rumble_probe>=16u)observe_shell_reference(foreground,context,scene,sample);
         if(impact.requested && emit_rumble_impact(impact,pads))
             priority.begin(scene,sample.device_id,now,impact.duration());
     }

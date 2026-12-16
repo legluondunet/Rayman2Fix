@@ -299,3 +299,20 @@ are NOT proof of mounting. No shell motor command until the live rider
 relationship is established. Discovery and output budgets are bounded.
 No merge or default change. User should approach shell, mount, ride,
 jump off and remount, and if possible crash; provide Log=1 output.
+
+## Mode 17: softer helicopter comparison
+
+Owner requested a slightly softer helicopter after mode 16 test under
+Wine (Rayman2Fix(20261216-203101).log). Six accepted starts/renewals,
+two stops; existing amplitude low15247/high12839. Mode 17 uses an
+intermediate raw power 2 (not an original helicopter start-site value),
+frequency 50, low10165/high8559, about one third less nominal strength.
+Modes 10–16 unchanged; same watchdog, renewal, authentication and impact
+priority. All other effects and mode 16 read-only shell trace retained.
+Shell trace: one authenticated actor family13/model18/personal18, ride5,
+destroy11, 300 state records (cap reached). One ride state at line1121
+with Rayman behavior9 and shell flags 0x08000120; no positive scalar
+Perso references in either direction and no destruction state sampled.
+Insufficient evidence yet for reliable shell ownership; no shell output.
+Screenshot also shows the French SPACE/Q tutorial still unconverted;
+track separately, not altered by this comparison. Physical retest pending.
