@@ -79,6 +79,32 @@ public:
         renewal_.attempted(output,now,accepted);
     }
 };
+// Mode 19: correlate the last verified riding HP with an immediate
+// return to the verified Rayman actor. The shell's own max-max byte is
+// zero, so do not feed it into the general Rayman health gate.
+struct DcShellExitImpact {
+    int before=-1,after=-1;
+    constexpr bool requested() const noexcept {return after>0 && before>after;}
+};
+class DcShellExitGate {
+    std::uint32_t scene_=0,device_=0,actor_=0,at_=0;
+    int hp_=-1,max_=-1;
+public:
+    constexpr void reset() noexcept {scene_=device_=actor_=at_=0;hp_=max_=-1;}
+    constexpr DcShellExitImpact update(bool eligible,std::uint32_t scene,std::uint32_t device,
+        std::uint32_t actor,bool shell,bool rayman,int behaviour,int hp,int max,std::uint32_t now) noexcept {
+        if(!eligible || !scene || !device || !actor || max<=0 || hp<0 || hp>max) {reset();return {};}
+        if(scene_!=scene || device_!=device)reset();
+        if(shell && behaviour==5 && hp>0) {
+            scene_=scene;device_=device;actor_=actor;at_=now;hp_=hp;max_=max;return {};
+        }
+        if(hp_<0 || std::uint32_t(now-at_)>150u || max!=max_) {reset();return {};}
+        if(shell && actor==actor_ && behaviour==19)return {};
+        const DcShellExitImpact impact=rayman && actor!=actor_ && behaviour==10 && hp>0 && hp<hp_?
+            DcShellExitImpact{hp_,hp}:DcShellExitImpact{};
+        reset();return impact;
+    }
+};
 // Finite impact priority window; never carry it across route boundaries.
 class RumbleImpactPriority {
     std::uint32_t scene_=0,device_=0,at_=0,duration_=0;

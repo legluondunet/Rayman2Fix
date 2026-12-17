@@ -29,6 +29,26 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        static_assert([] {
+            r2fix::DcShellExitGate gate{};
+            if(gate.update(true,18,3,111,true,false,5,12,30,100).requested())return false;
+            if(gate.update(true,18,3,111,true,false,19,12,30,117).requested())return false;
+            const auto hit=gate.update(true,18,3,222,false,true,10,9,30,133);
+            if(!hit.requested() || hit.before!=12 || hit.after!=9)return false;
+            if(gate.update(true,18,3,222,false,true,10,9,30,150).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,200);
+            if(gate.update(true,18,3,222,false,true,10,12,30,217).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,300);
+            if(gate.update(true,18,4,222,false,true,10,9,30,317).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,400);
+            if(gate.update(true,18,3,222,false,true,10,9,30,551).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,600);
+            gate.update(false,18,3,111,true,false,5,12,30,617);
+            if(gate.update(true,18,3,222,false,true,10,9,30,633).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,700);
+            if(gate.update(true,18,3,222,false,true,0,9,30,717).requested())return false;
+            return true;
+        }());
         constexpr auto shell=r2fix::select_dc_shell_reference(5,true,false);
         static_assert(shell.behaviour==5 && shell.output.low==17120 && shell.output.high==1604 && shell.output.duration_ms==750);
         static_assert(!r2fix::select_dc_shell_reference(5,false,false).output.valid);
