@@ -49,6 +49,27 @@ int main() {
             if(gate.update(true,18,3,222,false,true,0,9,30,717).requested())return false;
             return true;
         }());
+        static_assert([] {
+            r2fix::DcShellExitGate gate{};
+            gate.update(true,18,3,111,true,false,5,2,30,100,true);
+            if(gate.update(true,18,3,111,true,false,19,2,30,117,true).requested())return false;
+            const auto fatal=gate.update(true,18,3,222,false,true,21,0,30,133,true);
+            if(!fatal.death() || fatal.before!=2 || fatal.after!=0)return false;
+            if(gate.update(true,18,3,222,false,true,21,0,30,150,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,200);
+            if(gate.update(true,18,3,222,false,true,21,0,30,217).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,300,true);
+            if(gate.update(true,18,4,222,false,true,21,0,30,317,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,400,true);
+            if(gate.update(true,18,3,222,false,true,21,0,30,551,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,600,true);
+            if(gate.update(true,18,3,222,false,true,10,0,30,617,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,700,true);
+            if(gate.update(true,18,3,222,false,true,21,1,30,717,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,800,true);
+            gate.update(false,18,3,111,true,false,5,2,30,817,true);
+            return !gate.update(true,18,3,222,false,true,21,0,30,833,true).requested();
+        }());
         constexpr auto boost=r2fix::select_dc_shell_reference(5,true,false,true);
         static_assert(boost.behaviour==5 && boost.output.low==20062 && boost.output.high==8024 && boost.output.duration_ms==750);
         static_assert(!r2fix::select_dc_shell_reference(5,false,false,true).output.valid);

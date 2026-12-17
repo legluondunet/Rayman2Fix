@@ -84,7 +84,8 @@ public:
 // zero, so do not feed it into the general Rayman health gate.
 struct DcShellExitImpact {
     int before=-1,after=-1;
-    constexpr bool requested() const noexcept {return after>0 && before>after;}
+    constexpr bool requested() const noexcept {return after>=0 && before>after;}
+    constexpr bool death() const noexcept {return requested() && after==0;}
 };
 class DcShellExitGate {
     std::uint32_t scene_=0,device_=0,actor_=0,at_=0;
@@ -92,7 +93,7 @@ class DcShellExitGate {
 public:
     constexpr void reset() noexcept {scene_=device_=actor_=at_=0;hp_=max_=-1;}
     constexpr DcShellExitImpact update(bool eligible,std::uint32_t scene,std::uint32_t device,
-        std::uint32_t actor,bool shell,bool rayman,int behaviour,int hp,int max,std::uint32_t now) noexcept {
+        std::uint32_t actor,bool shell,bool rayman,int behaviour,int hp,int max,std::uint32_t now,bool include_death=false) noexcept {
         if(!eligible || !scene || !device || !actor || max<=0 || hp<0 || hp>max) {reset();return {};}
         if(scene_!=scene || device_!=device)reset();
         if(shell && behaviour==5 && hp>0) {
@@ -100,7 +101,9 @@ public:
         }
         if(hp_<0 || std::uint32_t(now-at_)>150u || max!=max_) {reset();return {};}
         if(shell && actor==actor_ && behaviour==19)return {};
-        const DcShellExitImpact impact=rayman && actor!=actor_ && behaviour==10 && hp>0 && hp<hp_?
+        const bool damaged=behaviour==10 && hp>0 && hp<hp_;
+        const bool fatal=include_death && behaviour==21 && hp==0 && hp_>0;
+        const DcShellExitImpact impact=rayman && actor!=actor_ && (damaged || fatal)?
             DcShellExitImpact{hp_,hp}:DcShellExitImpact{};
         reset();return impact;
     }

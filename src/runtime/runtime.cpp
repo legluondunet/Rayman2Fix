@@ -7355,7 +7355,7 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
 }
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
-                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false) noexcept {
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false) noexcept {
     static r2fix::DcHelicopterReference reference{};
     static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0,last_rocket_nodes=0;
     static bool matched=false,electric_matched=false,crush_matched=false,rocket_matched=false;
@@ -7475,7 +7475,7 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
             read_u8(std::uintptr_t(actor.standard)+0x21u,hp) &&
             read_u8(std::uintptr_t(actor.standard)+0x22u,max_hp);
         *shell_exit=shell_exit_gate.update(valid,scene,sample.device_id,ray,
-            shell_live && shell_matched,live,behaviour,int(hp),int(max_hp),std::uint32_t(GetTickCount()));
+            shell_live && shell_matched,live,behaviour,int(hp),int(max_hp),std::uint32_t(GetTickCount()),shell_death_enabled);
         suppress=suppress || shell_exit->requested();
     }
     const bool shell_accelerating=shell_accel_enabled && shell_live && shell_matched && behaviour==5 && sample.east;
@@ -7494,7 +7494,7 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     const bool is_rocket=selection.behaviour==19;
     const bool was_shell=previous_effect==5;
     const bool is_shell=selection.behaviour==5;
-    const unsigned mode=shell_accel_enabled?20u:shell_exit?19u:shell_enabled?18u:softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
+    const unsigned mode=shell_death_enabled?21u:shell_accel_enabled?20u:shell_exit?19u:shell_enabled?18u:softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
     previous_effect=selection.behaviour;
     if(action.stop) {
         pads.cancel_rumble();
@@ -7875,7 +7875,7 @@ void poll_sdl3_native() noexcept {
     static const unsigned rumble_probe=[] {
         wchar_t value[4]{};
         const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
-        if(length==2 && value[0]==L'2' && value[1]==L'0')return 20u;
+        if(length==2 && value[0]==L'2' && (value[1]==L'0' || value[1]==L'1'))return 20u+unsigned(value[1]-L'0');
         if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'9')
             return 10u+unsigned(value[1]-L'0');
         if(length!=1)return 0u;
@@ -7892,7 +7892,7 @@ void poll_sdl3_native() noexcept {
         deliver_dc_helicopter(foreground,context,scene,sample,pads);
     if(rumble_probe==10u || rumble_probe==11u)
         observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
-    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u || rumble_probe==16u || rumble_probe==17u || rumble_probe==18u || rumble_probe==19u || rumble_probe==20u) {
+    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u || rumble_probe==16u || rumble_probe==17u || rumble_probe==18u || rumble_probe==19u || rumble_probe==20u || rumble_probe==21u) {
         static r2fix::RumbleImpactPriority priority{};
         RumbleImpactRequest impact{};
         observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact);
@@ -7905,11 +7905,17 @@ void poll_sdl3_native() noexcept {
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
             blocked || impact.requested,rumble_probe>=13u,rumble_probe>=14u,rumble_probe>=15u,rumble_probe>=17u,rumble_probe>=18u,
-            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe==20u);
+            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe==21u);
         if(rumble_probe>=16u)observe_shell_reference(foreground,context,scene,sample);
+        // A confirmed fatal shell exit supersedes a nonfatal impact;
+        // reuse the existing death pulse, including its delivery policy.
+        if(shell_exit.death() && !impact.death) {
+            impact={true,true,sample.device_id,scene,0u,21};
+            if(g_log)log_line("RUNTIME-SDL3-RUMBLE-SHELL-DEATH: source=verified-fatal-exit mode=21");
+        }
         if(impact.requested && emit_rumble_impact(impact,pads))
             priority.begin(scene,sample.device_id,now,impact.duration());
-        else if(!impact.requested && !blocked && shell_exit.requested()) {
+        else if(!impact.requested && !blocked && shell_exit.requested() && !shell_exit.death()) {
             // Damage on ejection, not an authenticated DC Destruction
             // invocation. Borrow its original amplitude for a finite pilot.
             constexpr auto output=r2fix::translate_dc_rumble({40,5,0});
