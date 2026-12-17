@@ -247,11 +247,15 @@ bool SdlGamepads::rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms,b
     return true;
 }
 
-bool SdlGamepads::rumble_dc(std::uint16_t low,std::uint16_t high) noexcept {
+bool SdlGamepads::rumble_dc(std::uint16_t low,std::uint16_t high,bool force_refresh) noexcept {
     if (!api_ || owner_ != GetCurrentThreadId() || !api_->rumble ||
         !rumble_eligible_ || !pad_ || !api_->connected(pad_) || (!low && !high)) return false;
     constexpr std::uint32_t duration=750u;
-    if(rumble_pad_ && rumble_pad_!=pad_) stop_rumble();
+    // The previous mode extends the SDL deadline, but the owner reports
+    // that the physical Xbox 360 vibration stops after the first onset.
+    // Match the explicit reset already used by the finite-pulse path.
+    // Keep scope to the requested pilot, with the original watchdog.
+    if(rumble_pad_ && (rumble_pad_!=pad_ || force_refresh)) stop_rumble();
     if(!api_->rumble(pad_,low,high,duration)) {
         stop_rumble();
         return false;
