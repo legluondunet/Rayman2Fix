@@ -7231,15 +7231,21 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
                               std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
     static std::array<ShellTraceCandidate,8> candidates{};
     static std::uint32_t scene_before=0,device_before=0,last_scan=0,last_sample=0;
-    static unsigned count=0,reports=0,scan_reports=0,edge_reports=0;
+    static unsigned count=0,reports=0,scan_reports=0,edge_reports=0,owner_reports=0;
+    static std::uint32_t last_owner=0;
+    static int last_owner_behaviour=-2;
+    static bool last_owner_shell=false;
     static bool scanned=false;
     const bool live=g_log && foreground && context==r2fix::PadContext::gameplay &&
-        scene==r2fix::pad_playable_scene_id("rodeo_10") && sample.connected && sample.device_id;
+        (scene==r2fix::pad_playable_scene_id("rodeo_10") ||
+         scene==r2fix::pad_playable_scene_id("rodeo_40") ||
+         scene==r2fix::pad_playable_scene_id("rodeo_60")) && sample.connected && sample.device_id;
     if(!live || scene!=scene_before || sample.device_id!=device_before) {
         count=0;scanned=false;last_sample=0;
+        last_owner=0;last_owner_behaviour=-2;last_owner_shell=false;
     }
     scene_before=live?scene:0;device_before=live?sample.device_id:0;
-    if(!live || (reports>=300u && edge_reports>=120u))return;
+    if(!live || (reports>=300u && edge_reports>=120u && owner_reports>=120u))return;
     const auto now=std::uint32_t(GetTickCount());
     if(last_sample && std::uint32_t(now-last_sample)<20u)return;
     last_sample=now;
@@ -7247,8 +7253,32 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
     std::uint32_t ray=0,ray_flags=0;
     Jail20TraceActor player{};
     if(!base || !read_u32(base+kRaymanSuperObjectRva,ray) || !jail20_actor(ray,player) ||
-       player.count!=46u || !jail20_ids(player,0,0,0) ||
        !jail20_field(player.standard,0x24u,ray_flags))return;
+    const bool player_is_rayman=player.count==46u && jail20_ids(player,0,0,0);
+    // The global actor slot is transiently occupied by shell-model actors.
+    // Observe those samples before the old Rayman-only guard drops them.
+    const int owner_b=jail20_behaviour(player);
+    if(owner_b<0)return;
+    const bool owner_changed=ray!=last_owner;
+    int owner_ride=-1,owner_destroy=-1;
+    const bool owner_shell=player.count==21u && authenticate_shell_model(player,owner_ride,owner_destroy);
+    if((owner_changed || owner_shell!=last_owner_shell ||
+        (owner_shell && owner_b!=last_owner_behaviour)) && owner_reports<120u) {
+        ++owner_reports;
+        std::uint32_t family=0,model=0,personal=0;
+        if(jail20_field(player.standard,0,family) && jail20_field(player.standard,4,model) &&
+           jail20_field(player.standard,8,personal)) {
+            char msg[350]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-SHELL-OWNER: t_ms=%u scene=%u device=%u changed=%u rayman=%u shell_matched=%u family=%u model=%u personal=%u behaviours=%u behaviour=%d ride=%d destroy=%d flags=0x%08X south=%u east=%u read-only=1",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),unsigned(owner_changed),
+                unsigned(player_is_rayman),unsigned(owner_shell),unsigned(family),unsigned(model),unsigned(personal),
+                unsigned(player.count),owner_b,owner_ride,owner_destroy,unsigned(ray_flags),unsigned(sample.south),unsigned(sample.east));
+            log_line(msg);
+        }
+    }
+    last_owner=ray;last_owner_behaviour=owner_b;last_owner_shell=owner_shell;
+    if(!player_is_rayman)return;
     if(!scanned || std::uint32_t(now-last_scan)>=1000u) {
         scanned=true;last_scan=now;
         std::array<ShellTraceCandidate,8> fresh{};
