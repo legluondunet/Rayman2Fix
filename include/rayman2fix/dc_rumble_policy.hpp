@@ -62,4 +62,10 @@ constexpr DcReferenceSelection select_dc_reference(int behaviour,bool helicopter
         return {4,translate_dc_rumble({50,softer_helicopter?2:strong?3:1,0})};
     return {};
 }
+// Mode 18: authenticated active shell actor, native LeRodeo behaviour.
+// Reuse the original DC request; no guessed collision or acceleration rule.
+constexpr DcReferenceSelection select_dc_shell_reference(int behaviour,bool verified,bool suppressed) noexcept {
+    if(!verified || suppressed || behaviour!=5)return {};
+    return {5,translate_dc_rumble({30,2,0})};
+}
 } // namespace r2fix

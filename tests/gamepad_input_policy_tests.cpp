@@ -29,6 +29,23 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        constexpr auto shell=r2fix::select_dc_shell_reference(5,true,false);
+        static_assert(shell.behaviour==5 && shell.output.low==17120 && shell.output.high==1604 && shell.output.duration_ms==750);
+        static_assert(!r2fix::select_dc_shell_reference(5,false,false).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(5,true,true).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(17,true,false).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(19,true,false).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(11,true,false).output.valid);
+        static_assert([] {
+            r2fix::DcHelicopterReference ref{};
+            const auto o=r2fix::select_dc_shell_reference(5,true,false).output;
+            if(!ref.update(true,18,2,5,o,100,5).start)return false;
+            ref.attempted(o,100,true);
+            if(ref.update(true,18,2,5,o,699,5).start)return false;
+            if(!ref.update(true,18,2,5,o,700,5).start)return false;
+            ref.attempted(o,700,true);
+            return ref.update(false,18,2,19,{},733,5).stop;
+        }());
         constexpr auto softer=r2fix::select_dc_reference(4,true,true,true,false,true,true,true);
         static_assert(softer.behaviour==4 && softer.output.low==10165 && softer.output.high==8559 &&
                       softer.output.duration_ms==750);
