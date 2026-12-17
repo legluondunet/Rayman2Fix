@@ -49,6 +49,23 @@ int main() {
             if(gate.update(true,18,3,222,false,true,0,9,30,717).requested())return false;
             return true;
         }());
+        constexpr auto boost=r2fix::select_dc_shell_reference(5,true,false,true);
+        static_assert(boost.behaviour==5 && boost.output.low==20062 && boost.output.high==8024 && boost.output.duration_ms==750);
+        static_assert(!r2fix::select_dc_shell_reference(5,false,false,true).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(5,true,true,true).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(19,true,false,true).output.valid);
+        static_assert([] {
+            r2fix::DcHelicopterReference ref{};
+            const auto normal=r2fix::select_dc_shell_reference(5,true,false).output;
+            const auto fast=r2fix::select_dc_shell_reference(5,true,false,true).output;
+            if(!ref.update(true,18,3,5,normal,100,5).start)return false;
+            ref.attempted(normal,100,true);
+            if(!ref.update(true,18,3,5,fast,117,5).start)return false;
+            ref.attempted(fast,117,true);
+            if(!ref.update(true,18,3,5,normal,134,5).start)return false;
+            ref.attempted(normal,134,true);
+            return ref.update(true,18,3,5,{},151,5).stop;
+        }());
         constexpr auto shell=r2fix::select_dc_shell_reference(5,true,false);
         static_assert(shell.behaviour==5 && shell.output.low==17120 && shell.output.high==1604 && shell.output.duration_ms==750);
         static_assert(!r2fix::select_dc_shell_reference(5,false,false).output.valid);

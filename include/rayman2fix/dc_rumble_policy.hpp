@@ -64,8 +64,10 @@ constexpr DcReferenceSelection select_dc_reference(int behaviour,bool helicopter
 }
 // Mode 18: authenticated active shell actor, native LeRodeo behaviour.
 // Reuse the original DC request; no guessed collision or acceleration rule.
-constexpr DcReferenceSelection select_dc_shell_reference(int behaviour,bool verified,bool suppressed) noexcept {
+constexpr DcReferenceSelection select_dc_shell_reference(int behaviour,bool verified,bool suppressed,bool acceleration=false) noexcept {
     if(!verified || suppressed || behaviour!=5)return {};
-    return {5,translate_dc_rumble({30,2,0})};
+    // Mode 20 comparison: the authenticated Rodeo macro has a (40,3,0)
+    // request. The input-based condition is a pilot, not script parity.
+    return {5,translate_dc_rumble(acceleration?DcRumbleRequest{40,3,0}:DcRumbleRequest{30,2,0})};
 }
 } // namespace r2fix
