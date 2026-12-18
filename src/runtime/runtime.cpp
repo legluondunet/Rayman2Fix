@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <intrin.h>
 #include "rayman2fix/fov_math.hpp"
+#include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/options_parser_policy.hpp"
 #include "rayman2fix/sha256.hpp"
 #include "rayman2fix/hud_math.hpp"
@@ -118,7 +119,6 @@
 
 namespace {
 constexpr bool kResearchProbes=RAYMAN2FIX_RESEARCH_PROBES != 0;
-constexpr DWORD kConfigMagic = 0x32584652; // "RFX2" in little endian
 constexpr DWORD kOriginalTimestamp = 0x3807B68B;
 // Verified by the owner's CD runtime byte fingerprint (12 November 2026):
 // 0x4710C0 starts with two complete x86 instructions (3+4 bytes);
@@ -328,6 +328,7 @@ float g_hud_scale = 1.0f;
 bool g_skip_cinematics = false;
 bool g_remove_dialogue_backgrounds = false;
 bool g_remove_cinematic_bars = false;
+bool g_gamepad_vibration = false; // initialized from the verified launcher payload
 std::atomic<unsigned> g_hidden_dialogue_frames{0};
 std::atomic<unsigned> g_hidden_cinematic_bars{0};
 // Native GLI viewport masks are a separate producer from 2D percent quads.
@@ -494,21 +495,6 @@ std::atomic<bool> g_uv_corrected{false};
 std::atomic<bool> g_color_corrected{false};
 volatile LONG g_hud_worker_started = 0;
 
-struct RuntimeOptions {
-    DWORD size;
-    DWORD magic;
-    DWORD output_width;
-    DWORD output_height;
-    DWORD logging;
-    DWORD skip_cinematics;
-    DWORD remove_dialogue_backgrounds;
-    DWORD remove_cinematic_bars;
-    DWORD music_in_pause_menu;
-    DWORD skip_learn10;
-    DWORD classic_4_3;
-};
-static_assert(sizeof(RuntimeOptions)==44u,
-              "Rayman2Fix x86 runtime ABI size mismatch");
 
 bool valid_angle(float v) {
     return std::isfinite(v) && v > 0.05f && v < 3.0f;
@@ -7878,13 +7864,14 @@ void poll_sdl3_native() noexcept {
         SetLastError(ERROR_SUCCESS);
         const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
         const bool present=length!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
-        const auto selected=r2fix::select_rumble_mode(present,
+        const auto selected=r2fix::select_rumble_mode(g_gamepad_vibration,present,
             length<4u?std::wstring_view(value,length):std::wstring_view{});
         if(g_log) {
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s shell_scan=%u crush=%u rocket=%u",
-                selected.mode,selected.explicit_probe?"override":"default",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u",
+                selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
+                unsigned(g_gamepad_vibration),
                 unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()));
             log_line(msg);
         }
@@ -11310,7 +11297,7 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyPromptDevi
 #endif
 }
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {
-    return 2;
+    return r2fix::kRuntimeApiVersion;
 }
 extern "C" __declspec(dllexport) const char* __cdecl Rayman2Fix_RuntimeStatus() {
     return "Rayman2Fix x86 Hor+ camera, 4:3 HUD and scoped native introduction skips";
@@ -11322,9 +11309,10 @@ extern "C" __declspec(dllexport) const char* __cdecl Rayman2Fix_RuntimeStatus() 
 extern "C" __declspec(dllexport)
 DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     if (!input) return 5;
-    const auto* settings = static_cast<const RuntimeOptions*>(input);
-    if (settings->size != sizeof(RuntimeOptions) ||
-        settings->magic != kConfigMagic ||
+    const auto* settings = static_cast<const r2fix::RuntimeOptions*>(input);
+    if (!r2fix::runtime_options_size_supported(settings->size) ||
+        settings->magic != r2fix::kRuntimeConfigMagic ||
+        !r2fix::runtime_vibration_flag_valid(*settings) ||
         settings->output_width < 640 || settings->output_width > 16384 ||
         settings->output_height < 480 || settings->output_height > 8640 ||
         settings->classic_4_3>1u)
@@ -11336,6 +11324,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     g_hud_scale = r2fix::hud_4_3_scale(settings->output_width,
                                       settings->output_height);
     g_log = settings->logging != 0;
+    g_gamepad_vibration=r2fix::runtime_vibration_enabled(*settings);
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
     g_f248_enabled.store(
         r2fix::learn10_f248_enabled_for_ini(settings->skip_cinematics,
@@ -11409,10 +11398,11 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     if(g_log) {
         char features[224]{};
         std::snprintf(features,sizeof(features),
-            "RUNTIME-CONFIG: build=%s RemoveDialogueBackgrounds=%u RemoveCinematicBars=%u (launcher-supplied options)",
+            "RUNTIME-CONFIG: build=%s RemoveDialogueBackgrounds=%u RemoveCinematicBars=%u GamepadVibration=%u (launcher-supplied options)",
             RAYMAN2FIX_BUILD_COMMIT,
             unsigned(g_remove_dialogue_backgrounds),
-            unsigned(g_remove_cinematic_bars));
+            unsigned(g_remove_cinematic_bars),
+            unsigned(g_gamepad_vibration));
         log_line(features);
     }
     if(g_remove_dialogue_backgrounds)

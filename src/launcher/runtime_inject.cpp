@@ -1,4 +1,5 @@
 #include "rayman2fix/runtime_inject.hpp"
+#include "rayman2fix/runtime_options.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -96,12 +97,6 @@ bool remote_call(HANDLE process, void* routine, void* parameter,
     }
     return true;
 }
-struct Init {
-    DWORD size, magic, width, height, logging, skip_cinematics,
-          remove_dialogue_backgrounds, remove_cinematic_bars, music_in_pause_menu,
-          skip_learn10, classic_4_3;
-};
-static_assert(sizeof(Init)==44u, "Rayman2Fix x86 launcher ABI size mismatch");
 #endif
 } // namespace
 
@@ -110,7 +105,7 @@ FovHookResult initialize_game_fov(
     const fs::path& dll, std::uint32_t width, std::uint32_t height,
     bool log_enabled, bool skip_cinematics, bool skip_learn10, bool remove_dialogue_backgrounds,
     bool remove_cinematic_bars, bool music_in_pause_menu,
-    bool classic_4_3) {
+    bool classic_4_3, bool gamepad_vibration) {
     FovHookResult result{};
 #ifdef _WIN32
     result.attempted = true;
@@ -167,12 +162,12 @@ FovHookResult initialize_game_fov(
     FreeLibrary(local);
     if (!entry) { result.win32_error = ERROR_PROC_NOT_FOUND; return result; }
 
-    const Init options{sizeof(Init), 0x32584652u, width, height,
+    const RuntimeOptions options{sizeof(RuntimeOptions), kRuntimeConfigMagic, width, height,
                        log_enabled ? 1u : 0u, skip_cinematics ? 1u : 0u,
                        remove_dialogue_backgrounds ? 1u : 0u,
                        remove_cinematic_bars ? 1u : 0u,
                        music_in_pause_menu ? 1u : 0u, skip_learn10 ? 1u : 0u,
-                       classic_4_3 ? 1u : 0u};
+                       classic_4_3 ? 1u : 0u, gamepad_vibration ? 1u : 0u};
     RemoteData arguments(process, &options, sizeof(options));
     if (!arguments.memory) {
         result.win32_error = GetLastError();
@@ -199,6 +194,7 @@ FovHookResult initialize_game_fov(
     (void)remove_cinematic_bars;
     (void)music_in_pause_menu;
     (void)classic_4_3;
+    (void)gamepad_vibration;
 #endif
     return result;
 }

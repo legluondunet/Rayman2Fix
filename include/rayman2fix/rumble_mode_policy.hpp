@@ -21,7 +21,9 @@ struct RumbleModeSelection {
     }
 };
 
-constexpr RumbleModeSelection select_rumble_mode(bool present,std::wstring_view value) noexcept {
+constexpr RumbleModeSelection select_rumble_mode(bool enabled,bool present,std::wstring_view value) noexcept {
+    // The user's INI opt-out is authoritative, including explicit hardware probes.
+    if(!enabled)return {0u,present};
     if(!present)return {22u,false};
     // An explicit zero, empty or malformed override keeps the motors disabled.
     if(value.size()==1u && value[0]>=L'1' && value[0]<=L'9')

@@ -2,6 +2,7 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_mode_policy.hpp"
+#include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_policy.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
@@ -31,21 +32,44 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
-        constexpr auto normal=select_rumble_mode(false,L"");
+        constexpr auto disabled=select_rumble_mode(false,false,L"");
+        static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
+                      !disabled.rocket_enabled(), "disabled INI blocks normal vibration");
+        constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && !normal.crush_enabled() &&
                       !normal.rocket_enabled(), "normal mode uses validated effects, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
-            const auto selected=select_rumble_mode(true,std::to_wstring(mode));
+            const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u),
                   "unvalidated references retain only explicit mode behavior");
+            const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
+            check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
+                  !disabled.rocket_enabled(), "INI opt-out blocks all explicit probes");
         }
         for(const auto invalid:{L"",L"0",L"00",L"23",L"99",L"222",L" 22",L"22x",L"abc"}) {
-            const auto selected=select_rumble_mode(true,invalid);
+            const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe, "invalid and disabled overrides fail closed");
         }
+    }
+    {
+        RuntimeOptions options{};
+        options.size=kLegacyRuntimeOptionsSize;
+        options.gamepad_vibration=2u; // not part of the old payload, must not be used
+        check(runtime_options_size_supported(options.size) && runtime_vibration_flag_valid(options) &&
+              runtime_vibration_enabled(options), "legacy launcher payload defaults to enabled");
+        options.size=sizeof(RuntimeOptions);
+        check(runtime_options_size_supported(options.size) && !runtime_vibration_flag_valid(options) &&
+              !runtime_vibration_enabled(options), "new payload rejects invalid vibration flag");
+        options.gamepad_vibration=0u;
+        check(runtime_vibration_flag_valid(options) && !runtime_vibration_enabled(options), "new payload disables motors");
+        options.gamepad_vibration=1u;
+        check(runtime_vibration_flag_valid(options) && runtime_vibration_enabled(options), "new payload enables motors");
+        options.size=40u;
+        check(!runtime_options_size_supported(options.size) && !runtime_vibration_flag_valid(options) &&
+              !runtime_vibration_enabled(options), "unsupported payload fails closed");
     }
     {
         static_assert([] {

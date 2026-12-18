@@ -375,3 +375,13 @@ references remain explicit-probe-only, preserving all historical modes
 effective rumble mode and source independently of the general
 research_probes and launcher build fields. This is a candidate for
 owner testing without an environment override, not a main merge.
+
+
+## Persistent vibration preference
+
+`[Features] GamepadVibration=1` is generated and migrated for older INIs.
+An explicit 0 disables all gameplay and diagnostic rumble, even with an
+explicit RAYMAN2FIX_RUMBLE_PROBE value, without affecting input. With
+1, existing normal and explicit modes remain unchanged. The launcher
+passes the boolean through the shared runtime ABI; old 44-byte launcher
+payloads default to 1. Restart the game after editing the INI.

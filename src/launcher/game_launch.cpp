@@ -303,7 +303,7 @@ ChildProcessResult run_child_process(
             display.output_width, display.output_height, display.log_enabled,
             display.skip_cinematics, display.skip_learn10, display.remove_dialogue_backgrounds,
             display.remove_cinematic_bars, display.music_in_pause_menu,
-            display.classic_4_3);
+            display.classic_4_3, display.gamepad_vibration);
     }
 
     if (display.borderless) {
@@ -399,6 +399,8 @@ int launch_verified_game(Startup& startup, bool verify) {
         configured_remove_cinematic_bars(startup.ini_path());
     display.music_in_pause_menu = !unchecked_without_ini &&
         configured_music_in_pause_menu(startup.ini_path());
+    display.gamepad_vibration = unchecked_without_ini ||
+        configured_gamepad_vibration(startup.ini_path());
     display.enable_fov = true;
     display.fps_limit = unchecked_without_ini
         ? 60u : configured_fps_limit(startup.ini_path());
@@ -451,6 +453,7 @@ int launch_verified_game(Startup& startup, bool verify) {
                 (display.remove_dialogue_backgrounds ? "1 (verified native dialogue filter)" : "0"));
     startup.log(std::string("FEATURES: RemoveCinematicBars=") +
                 (display.remove_cinematic_bars ? "1 (experimental GLI letterbox filter)" : "0"));
+    startup.log(std::string("FEATURES: GamepadVibration=")+(display.gamepad_vibration?"1":"0"));
     startup.log("GRAPHICS: LoadingImageFilter="+display.loading_image_filter);
     startup.log("FEATURES: LoadingTransitionDuration=" + std::to_string(display.loading_transition_duration) + " ms (nominal loading cadence; 0 disables extra pacing)");
     startup.log(std::string("VSYNC: requested=")+(display.vsync?"1":"0")+" (GameFrame WGL swap interval)");

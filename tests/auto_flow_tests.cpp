@@ -335,8 +335,9 @@ int main() {
               contents(root / "Rayman2Fix.ini").find("RemoveDialogueBackgrounds=1") != std::string::npos &&
               contents(root / "Rayman2Fix.ini").find("RemoveCinematicBars=1") != std::string::npos &&
               contents(root / "Rayman2Fix.ini").find("MusicInPauseMenu=1") != std::string::npos &&
+              contents(root / "Rayman2Fix.ini").find("GamepadVibration=1") != std::string::npos &&
               contents(root / "Rayman2Fix.ini").find("Resolution=") == std::string::npos,
-              "bootstrap has no Resolution setting and four enabled-by-default feature flags");
+              "bootstrap has no Resolution setting and five enabled-by-default feature flags");
         write(root / "game" / "fix.dll", "BOOTSTRAP");
         write(root / "Rayman2Fix.ini",
               "[Debug]\nLog=1\n\n[Graphics]\n");
@@ -371,6 +372,27 @@ int main() {
               "both visual filters default to enabled when absent");
         check(r2fix::configured_music_in_pause_menu(user_ini),
               "ESC menu music defaults to enabled when absent");
+        check(r2fix::configured_gamepad_vibration(user_ini),
+              "gamepad vibration defaults to enabled when absent");
+        write(user_ini,"[Features]\nGamepadVibration=1\n");
+        check(r2fix::configured_gamepad_vibration(user_ini),"explicit vibration enable works");
+        write(user_ini,"[Features]\ngamepadvibration=0\n[Personal]\nName=kept\n");
+        check(!r2fix::configured_gamepad_vibration(user_ini),"case-insensitive vibration opt-out works");
+        r2fix::ensure_rayman2fix_ini_options(user_ini);
+        const auto vibration_opt_out=contents(user_ini);
+        check(vibration_opt_out.find("gamepadvibration=0")!=std::string::npos &&
+              vibration_opt_out.find("GamepadVibration=1")==std::string::npos &&
+              vibration_opt_out.find("Name=kept")!=std::string::npos,
+              "upgrade preserves explicit vibration opt-out and unrelated settings");
+        r2fix::ensure_rayman2fix_ini_options(user_ini);
+        check(contents(user_ini)==vibration_opt_out,"vibration opt-out migration is idempotent");
+        write(user_ini,"[Features]\nMusicInPauseMenu=1\n");
+        r2fix::ensure_rayman2fix_ini_options(user_ini);
+        const auto vibration_migrated=contents(user_ini);
+        check(vibration_migrated.find("GamepadVibration=1")!=std::string::npos &&
+              r2fix::configured_gamepad_vibration(user_ini),"missing vibration option is migrated to default 1");
+        r2fix::ensure_rayman2fix_ini_options(user_ini);
+        check(contents(user_ini)==vibration_migrated,"vibration default migration is idempotent");
         write(user_ini,"[Features]\nMusicInPauseMenu=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\n");
         check(r2fix::configured_music_in_pause_menu(user_ini) &&
               r2fix::configured_remove_dialogue_backgrounds(user_ini) &&
@@ -447,6 +469,17 @@ int main() {
             try{(void)r2fix::configured_music_in_pause_menu(user_ini);}
             catch(const std::exception&){refused=true;}
             check(refused,"invalid ESC music flag rejected");
+            const auto invalid_vibration=std::string("[Features]\nGamepadVibration=")+bad+"\n";
+            write(user_ini,invalid_vibration);
+            refused=false;
+            try{(void)r2fix::configured_gamepad_vibration(user_ini);}
+            catch(const std::exception&){refused=true;}
+            check(refused,"invalid vibration flag rejected");
+            refused=false;
+            try{r2fix::ensure_rayman2fix_ini_options(user_ini);}
+            catch(const std::exception&){refused=true;}
+            check(refused && contents(user_ini)==invalid_vibration,
+                  "invalid vibration flag is rejected before rewriting the INI");
         }
         const std::string bom="\xef\xbb\xbf";
         write(user_ini,bom+"[Debug]\r\nLog=0\r\n"
@@ -463,7 +496,8 @@ int main() {
               migrated.find("SkipCinematics=1\r\n")!=std::string::npos &&
               migrated.find("RemoveDialogueBackgrounds=1\r\n")!=std::string::npos &&
               migrated.find("RemoveCinematicBars=1\r\n")!=std::string::npos &&
-              migrated.find("MusicInPauseMenu=1\r\n")!=std::string::npos,
+              migrated.find("MusicInPauseMenu=1\r\n")!=std::string::npos &&
+              migrated.find("GamepadVibration=1\r\n")!=std::string::npos,
               "existing INI migration retains BOM, CRLF, custom values");
         r2fix::ensure_rayman2fix_ini_options(user_ini);
         check(contents(user_ini)==migrated,"migration is idempotent");
