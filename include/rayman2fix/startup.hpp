@@ -21,6 +21,8 @@ public:
     // A direct unchecked launch must not deploy/repair DLLs or create config files.
     void initialize(bool provision_files = true);
     void set_verbose(bool enabled) noexcept { verbose_ = enabled; }
+    void set_direct_level(const std::string& value) { direct_level_=value; }
+    const std::string& direct_level() const noexcept { return direct_level_; }
     void log(const std::string& line);
     // Reset the dedicated DLL/game log just before an approved game launch.
     void prepare_runtime_log();
@@ -29,6 +31,7 @@ public:
 private:
     std::filesystem::path root_, game_dir_, ini_path_, log_path_, runtime_log_path_;
     std::ofstream log_stream_;
+    std::string direct_level_;
     bool logging_enabled_ = true;
     bool verbose_ = false;
 };

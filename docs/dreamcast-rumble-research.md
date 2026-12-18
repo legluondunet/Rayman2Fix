@@ -1,0 +1,387 @@
+# Dreamcast vibration restoration — helicopter research
+
+Status: read-only native rule probe validated by owner, conversion and private-copy construction policies implemented. No live script changes or motor dispatch are enabled.
+
+## Original data evidence
+
+Owner-provided NTSC-U Dreamcast FIX.DAT and retail PC Fix.sna:
+the PC helicopter rule has 254 8-byte nodes including EndTree;
+the DC rule has 270 12-byte nodes. Removing exactly four 4-node procedure
+527 subtrees from the DC rule leaves the same 254 depth/type pairs in order.
+The PC rule starts at decoded file offset 0x6B43C5; the DC rule starts at
+0x7F5C8. The PC shape and scalar hashes were independently confirmed in
+build 2241 at runtime, including after a controller change.
+
+| PC insertion (before node) | DC call index | Depth | Raw frequency | Power | Stop |
+|---:|---:|---:|---:|---:|---:|
+| 35 | 35 | 2 | 45 | 2 | 1 |
+| 73 | 77 | 5 | 40 | 2 | 1 |
+| 104 | 112 | 4 | 50 | 3 | 0 |
+| 121 | 133 | 2 | 50 | 1 | 0 |
+
+An insertion index is not evidence that the branch has executed. In
+particular, the two start sites must remain under their original branch
+conditions, not be triggered solely by the behaviour number. The PC/DC
+non-vibration scalar operands are not all identical. Do not copy entire
+Dreamcast rules over PC ones.
+
+## Translation
+
+The independently implemented pure policy maps console frequency and
+power to a linear SDL low/high motor split, with the console's upper
+clamps and 750 ms auto-stop interval. This is an approximation: modern
+two-motor controllers do not accept a commanded physical motor frequency.
+A stop flag or zero power gives zero motors. Invalid signed arguments are
+rejected. Tests cover both helicopter intensities and stops, endpoints,
+clamping and all 560 legal positive-power frequency combinations.
+
+Frequency scaling and watchdog semantics cross-reference the published
+inventory (not copied implementation):
+https://github.com/Torisutan/rayman2-pc-sdl/blob/889950e35dd0d968e76615415a8aaaec2b8778ee/docs/PLAN.md
+
+## Remaining runtime work
+
+Authenticate the native PC procedure dispatcher and ABI before selecting
+a safe way to issue an additional command in a private script copy.
+The existing F248 function hook and superimposed procedures 409-413
+are separate, limited paths; neither is evidence of a general spare
+procedure slot. The original executable and data on disk must not change.
+Preserve context, owner-thread and disconnect guards. Keep an explicit
+stop and a bounded renewal policy without restarting an identical pulse
+on every frame. The old health-edge test remains opt-in and separate.
+No game assets or third-party implementation are distributed.
+
+## Private-copy construction and command decoding
+
+The 8-byte node representation preserves every original value, depth and
+type; the private 270-node result resets cached skips and inserts four
+literal command subtrees only after both source fingerprints match.
+The command decoder accepts exactly the four inserted indices, with
+all opcode, type, depth and literal checks, and returns the next index
+without changing the original. No source data is embedded in the code.
+Synthetic tests exercise insertion positions, preservation, rejection of
+changed literals/types/depths and invalid indices. This is not a native
+hook: runtime must additionally authenticate the live allocation, actor,
+scene, thread, and script slot before using these helpers.
+
+## Native dispatch finding
+
+The owner executable (SHA-256
+82e56041bde6b135a29af70ec213d716ef9d3253d46fa2c893bd25a6cff7f891)
+has a type-4 wrapper at 0x480900. Its direct call at 0x480909 to
+0x482690 resolves a procedure ID to a cdecl function of two arguments
+(actor, first child). The wrapper itself resets native status, calls
+the returned function, reads status, writes the native output type/value
+and returns the next node. The resolver is an unchecked indexed lookup
+at 0x4A43E0, and 527 is outside the native table. Prefer intercepting
+that specific lookup for our private command instead of reimplementing
+the wrapper or extending the table in place. All original IDs must
+forward to the unmodified resolver. No interception has been installed.
+Before publishing the copy, prove the return-node and cache behavior
+and safe lifetime across scene reloads. Unknown private calls must not
+reach the unchecked native lookup. Keep motor output disabled until a
+trace-only branch test succeeds.
+
+## Mode 8: native trace pilot
+
+Opt-in `RAYMAN2FIX_RUMBLE_PROBE=8` with logging enabled. After validating
+the retail wrapper bytes and status setter, writable dispatch and rule
+slots, actor identity and both rule fingerprints, publish one private
+rule per process using compare/exchange. The type-4 table entry is
+intercepted instead of modifying the resolver call instruction:
+the original wrapper is forwarded unchanged for all non-private nodes.
+Only exact private command indices are consumed; the wrapper's verified
+status-reset and output layout are reproduced for these trace-only
+commands. No motor requests. The static copy is retained until process
+exit and never reused with stale relocation operands; no write to a stale
+rule slot on scene reload. Test first in one playable level and restart
+the process to repeat with another controller. This pilot is not yet a
+general restoration across scene reloads. Log entries report executed
+site indices and arguments, not just behaviour edges.
+
+## Mode 9: first physical helicopter test
+
+Use RAYMAN2FIX_RUMBLE_PROBE=9 with Log=1. Mode 8 is unchanged.
+The validated private command decoder queues a one-poll batch on the
+game/SDL owner thread. A stop clears prior starts; a later start can
+follow the stop. After polling, the motor path requires live gameplay,
+foreground, same scene, actor/model/private rule and same controller.
+Changes of these boundaries drop pending requests and cancel output.
+New requests renew identical pulses only at 600 ms; each SDL command
+has a 750 ms watchdog, and no new request means no renewal. Intensity
+changes are immediate at the next poll. Stale requests older than 100
+ms are discarded; failures are retried no faster than 100 ms. Existing
+250/500 ms damage/death pilots are unchanged. This first mode is limited
+to the one private rule per process, as in mode 8. Test within one
+playable level; physical behavior and the high-power site remain
+unverified. No default setting, merge, or original asset change.
+
+## Mode 9: coalesced motor requests
+
+Owner confirmed the DualShock 4 physical helicopter vibration in build
+2245 was perceptible and continuous. Xbox 360 physical feedback remains
+unconfirmed (SDL accepted one command). Do not alter the strength mapping.
+The same-cycle stop/start pairs in the log formerly reset the renewal
+gate and issued unnecessary motor cancellations. Now a fresh final start
+supersedes earlier stops in that poll interval and goes through the
+unchanged 600 ms renewal gate. A terminal stop still cancels, including
+when a later start has become stale. Context/scene/device loss still
+cancels independently. Tests cover repeated stop/start pairs across
+a full renewal interval, terminal stop, stale restart and empty batches.
+One private rule per process remains the current scope.
+
+## Mode 9: persistent rule across level boundaries
+
+Owner build 2246 log Rayman2Fix(20261214-200930).log: installed in
+scene 1 (line 462); gameplay scene 2 (line 739); native start/stop
+commands still executed in scene 2 (835-865, 1024), but zero motor
+output records on either controller. The installation-scene equality
+guard prevented delivery. The revised route authenticates the current
+Rayman actor, original model identity, 46-behavior IDs and exact
+private rule pointer on each eligible poll. The scene and controller
+are delivery boundaries, not immutable installation properties.
+On any boundary cancel output, drop pending commands, clear renewal,
+and require new commands after rearming. Route logs report authentication
+and rearming. Tests cover persistent rule across loading and direct
+scene changes, controller changes, invalid IDs and lost authentication.
+This does not reinstall a script whose actor/model/rule was replaced.
+The single private allocation remains process-lifetime; no stale slot
+is written. Motor strengths and coalescing unchanged.
+
+## Intermittent physical output investigation
+
+Owner reports build 2247 helicopter vibration is intermittent, felt
+roughly once every three or four attempts or not at all. Do not mark
+physical behavior validated. The corresponding log 20261214-204353
+contains 17 accepted starts, 51 delivered stop commands (including
+idle stops), no refused starts, and no observed high-power site 112.
+The log contains jump inputs followed only by stop commands, but does
+not establish which jumps actually entered native helicopter behavior.
+Add bounded sampled behavior-4 entry/exit records with cumulative
+counts of all four original call sites, output attempts and terminal
+stops, plus tick/scene/device on output records. A sampled transition
+may follow execution of the first/last script command; do not treat
+it as exact per-flight attribution. This change is diagnostic only;
+no new motor effects, amplitude, timing or gating changes. Compare
+repeated long helicopter flights in one level on one controller first.
+
+## Independent helicopter reference (modes 10 and 11)
+
+The owner reports that the held/released-button comparison still works
+poorly. Keep mode 9 unchanged and unvalidated. Modes 10 and 11 are
+explicit diagnostic alternatives, with no private rule or dispatch hook
+installed. Authenticate the live original 254-node helicopter rule and
+Rayman model, then sustain the same SDL output whenever sampled native
+behavior is 4. Mode 10 uses the existing Dreamcast power-1 translation;
+mode 11 uses power 3. These bypass the original conditional branches
+for comparison, and do not claim exact Dreamcast semantics. Renew every
+600 ms with a 750 ms watchdog; stop on behavior exit or invalid route.
+Mode changes require a process restart. Record starts, stops, matched
+fingerprints and timestamps. Automated policy tests cover entry, exit,
+renewal, failure, reentry, scene/device and authentication boundaries.
+No default settings or main merge.
+
+## Combined pilot (mode 12)
+
+Owner build 2249 log 20261214-221736 confirms mode 11 on DS4:
+14 completed helicopter intervals, 37 accepted start/renew commands,
+14 accepted motor stops, no failed requests. Owner reports every jump
+in this test vibrated. Damage/death silence is expected: mode 11
+does not run the earlier HP-edge pilot. Mode 12 combines the same
+strong reference helicopter (power 3) with the mode 6 impact policy
+(damage 250 ms, death 500 ms). Defer impact delivery until the
+continuous helicopter effect is stopped, then suppress helicopter
+renewals for the finite accepted impact pulse. Scene/device/context
+boundaries discard priority. Existing separate modes are preserved.
+This is a combined experimental reference, not a reconstruction of
+all Dreamcast command semantics. No default changes or main merge.
+
+## Build 2250 fatal edge regression
+
+Owner log 20261214-230107: mode 12 runs the combined pilot (helicopter
+records still label the power-3 reference mode 11). 94 accepted
+helicopter start/renew requests (DS4 id1:23; Xbox id2:42; Xbox id3:29),
+36 helicopter stop requests and 9 accepted damage pulses; no death
+requests. At lines 1055-1056 HP 1 -> 0 occurs in native behaviour 14
+at tick 1230711602, followed by behaviour 21 at tick 1230711618.
+The previous gate required both events in the same poll. Latch only
+the verified positive-to-zero HP edge in behaviour 14, confirm on
+transition to 21 without a repeated HP loss, clear on other states,
+healing or identity/context/device changes. Retry and zero-HP
+baselines remain silent. Do not treat other behaviour-21 transitions
+with positive HP as death. Tests reproduce the exact sequence and
+negative cases. Physical perception still needs owner confirmation.
+
+## Electric reference (mode 13)
+
+Mode 12 physical validation: helicopter and damage on DS4 and Xbox 360
+(build 2250); death on PS3 (build 2251). Preserve mode 12.
+Independently re-read owner's FIX.DAT, Learn_10 INFO.LOG and decoded
+retail Fix.sna. Rayman behaviour 39 BNT_PafElectrique: PC rule at
+decoded offset 0x6C055D (112 nodes, shape FNV-1a 0x5F36C85A, scalar
+0x5C342255), DC FIX.DAT offset 0x91CD4 (120 nodes). Removing procedure
+527 calls at DC nodes 3 and 102 produces all 112 matching depth/type
+pairs. Stop (79,7,1) at PC insertion 3, depth 2; start (79,7,0) at
+PC insertion 98, depth 1. Scalar procedure/function IDs differ
+between platforms; do not copy the full rule. The reference mode
+independently authenticates the loaded electric rule and selects
+the original start intensity when native behaviour 39 is active.
+Existing 600 ms renewal, 750 ms watchdog and impact priority apply.
+In the SDL linear split this is low=0/high=65535; not physical
+Dreamcast frequency reproduction. This is a behaviour-based pilot,
+not exact execution of the two script sites. Mode 13 leaves mode
+12's helicopter, damage and death intensities unchanged. Tests cover
+selection, separate authentication, unknown states, renewal,
+switching effects and impact preemption. No crush effect yet:
+behaviour 17 has a different conditional tree. No default/merge.
+
+## Crush reference (mode 14)
+
+Owner validated electric feedback and intensity on DS4 and Xbox 360
+under Windows, with direct bast_22 launch. Preserve mode 13. Reopened
+owner's FIX.DAT, Learn_10 INFO.LOG and decoded retail Fix.sna. Behaviour
+17 CHG_RayPafEcrase: PC rule at 0x6B9D61 (30 nodes, shape FNV-1a
+0xE288F94F, scalar 0xFDFAD167), DC FIX.DAT at 0x87E4C (39 nodes).
+DC node 19 calls (50,7,1), node 25 calls (50,7,0). After removing
+the two 4-node calls and the extra Else keyword at DC node 24, all
+30 depth/type pairs match the PC rule. The DC start is inside Else,
+so the behaviour-based reference is an approximation, not the exact
+conditional script execution. Mode 14 requires separate authentication
+of the PC crush rule and uses the existing 750ms watchdog, 600ms
+renewal and finite impact priority. Motor split low=35577 high=29958.
+Existing modes and amplitudes unchanged. No default changes or merge.
+
+## Rocket barrel reference (mode 15)
+
+Owner's PC Fix.sna independently decoded and the DC FIX.DAT and
+Learn_10 INFO.LOG reread. YLT_TonneauFuseeComport is behavior 19
+(DC behavior descriptor 0x8cd61574, index 19 relative to 0x8cd61444).
+PC rule at decoded offset 0x6BA021: 87 nodes, shape FNV-1a 0x45707651,
+scalar 0xB73AC253. DC rule at 0x882BC: 92 nodes. Removing extra Else
+keyword (node 15) and literal procedure 527 subtree (nodes 16–19,
+request 45,2,0) yields 87 matching depth/type pairs in order.
+The preceding conditional tests and their exact native evaluation are
+not restored; mode 15 is a behavior-based approximation, not an exact
+script-site replay. It authenticates the loaded PC rule separately,
+then sustains the translated output low=11770 high=6954 for behavior 19,
+with the existing 750ms watchdog, 600ms renewal and impact priority.
+Modes 12–14 and their amplitudes unchanged. Crush remains unvalidated.
+Direct map access remains independent of diagnostic rumble mode.
+Tests cover rocket selection, invalid authentication, renewal and stop.
+No default/merge. Physical test pending.
+
+## Rideable shell: PC evidence and read-only mode 16
+
+Owner supplied retail rodeo_10.sna (792987 bytes), plus .dsb, .gpt,
+.ptx and .snd. Decoded with the existing SNA mask algorithm. The
+following exact depth/type matches in the PC level data were measured
+against DC RODEO_10.DAT after removing one literal procedure 527 call:
+
+| Rule | PC decoded offset | PC nodes | Shape FNV-1a | Scalar FNV-1a | DC start | DC call | Args |
+|---|---:|---:|---|---|---:|---:|---|
+| LeRodeo | 0x948FF | 179 | 186381A7 | 7D015BEC | 0x2B2558 | 0 | 30,2,0 |
+| Destruction | 0x95B1B | 108 | C0317072 | E819FB56 | 0x2B4014 | 59 | 40,5,0 |
+| Rodeo macro | 0x97B4B | 32 | 23A54DC4 | F3A253D6 | 0x2B7334 | 12 | 40,3,0 |
+| Shared macro | 0x97C5F | 11 | A62291B4 | E56531FF | 0x2B74EC | 2 | 30,4,0 |
+| Conditional stop macro | 0x98713 | 190 | D70E3F04 | 7B8C9C15 | 0x2B8438 | 101 | 60,1,1 |
+
+DC Plane rule has further differences and has no exact match from
+simple removal of the rumble subtree. Do not invent its fingerprint.
+DC model MIC_Obus_Complexe has 21 normal behaviors, with LeRodeo index 5
+and Destruction index 11. PC live indices and actor ownership are not
+yet validated. Mode 16 retains all mode 15 motor outputs; the new shell
+path is read-only, scoped initially to rodeo_10. Discover top-level
+actors using the already verified world traversal and authenticate BOTH
+retail shell fingerprints, logging the actual behavior indices. Observe
+candidate behavior changes and Rayman behavior, standard flags and
+scalar Perso reference indices in both directions. References alone
+are NOT proof of mounting. No shell motor command until the live rider
+relationship is established. Discovery and output budgets are bounded.
+No merge or default change. User should approach shell, mount, ride,
+jump off and remount, and if possible crash; provide Log=1 output.
+
+## Mode 17: softer helicopter comparison
+
+Owner requested a slightly softer helicopter after mode 16 test under
+Wine (Rayman2Fix(20261216-203101).log). Six accepted starts/renewals,
+two stops; existing amplitude low15247/high12839. Mode 17 uses an
+intermediate raw power 2 (not an original helicopter start-site value),
+frequency 50, low10165/high8559, about one third less nominal strength.
+Modes 10–16 unchanged; same watchdog, renewal, authentication and impact
+priority. All other effects and mode 16 read-only shell trace retained.
+Shell trace: one authenticated actor family13/model18/personal18, ride5,
+destroy11, 300 state records (cap reached). One ride state at line1121
+with Rayman behavior9 and shell flags 0x08000120; no positive scalar
+Perso references in either direction and no destruction state sampled.
+Insufficient evidence yet for reliable shell ownership; no shell output.
+Screenshot also shows the French SPACE/Q tutorial still unconverted;
+track separately, not altered by this comparison. Physical retest pending.
+
+
+## Prioritized shell trace after mode 17 validation
+
+Owner confirmed the reduced helicopter amplitude and the French DS4 shell tutorial visually on 16 Dec 2026 (runtime 062ef482). Keep mode 17 motor behavior unchanged. The last three owner logs contain respectively 300, 133 and 300 shell state records. Only the earliest log captured ride behaviour 5 with Rayman behaviour 9 and shell flags 0x08000120. No destruction behaviour 11 or positive scalar Perso reference was observed in those records. The latest 300-record cap can suppress all later observations. Sample the already authenticated shell every 20 ms rather than 50 ms, keep a separate 120-record SHELL-EDGE budget for entering/leaving ride, destruction or candidate Rayman state 9, and continue tracking state after the ordinary 300-record budget is exhausted. Include current physical South/East states and matched actor count. This is still read-only; state 9 is a correlation, not an authenticated mounting condition. No new shell output and no changes to any existing motor amplitude. Focused test: direct rodeo_10, mount, ride, accelerate, dismount/remount, optionally collide. Capture one Log=1 session in mode 17.
+
+
+## Global actor slot and later rodeo maps (17 Dec 2026)
+
+Owner log 20261217-051704, runtime 6ee95141: 87 ordinary shell samples and four priority edges, not a budget exhaustion. In rodeo_10 the authenticated actor enters behaviour 5 at t=835216 with Rayman behaviour 10 and flags 0x08000120, then changes to behaviour 19 at t=835283 (67 ms observed interval). At t=835233 the global actor slot used by the damage observer briefly resolves to family13/model18/personal18, 21 behaviours, behaviour5. The same slot also resolves to that model in behaviour17 at t=823749 and 855549. In rodeo_40, four samples resolve to family16/model22/personal33, 21 behaviours, behaviour17. This is stronger evidence of a transient actor identity switch but not yet proof that the slot is a persistent rider/controller reference. Do not equate state9 with mounting (it occurred while the shell was in state2). No destroy11 captured. Extend mode17 read-only shell observation to rodeo_40 and rodeo_60, authenticate shell rules in each scene, and record changes of global actor identity and behaviour before the old Rayman-only guard. No shell motor output; existing rumble unchanged. Owner can use direct rodeo_40 for a focused test rather than replaying the first map.
+
+
+## Mode 18: authenticated shell ride comparison
+
+Owner log 20261217-053204 (build d2ae41f5), rodeo_40: global actor slot points to the authenticated shell family16/model22/personal33 at t=2040652, behaviour17; at 2042485 same actor enters LeRodeo (5), at 2052319 enters 19, at 2052352 returns to Rayman. Observed ride interval 9834 ms. This supports an opt-in behaviour-based comparison, not exact restoration of the DC interpreter. Mode 18 extends mode 17 only: when the current active actor is a 21-behaviour shell in a rodeo map and both PC rule fingerprints authenticate at 5/11, select DC (30,2,0) only while behaviour5 is active. SDL low17120/high1604, 750ms watchdog, 600ms renewal. Same shared reference route and impact priority; stop when leaving behaviour, focus, scene or device. No vibration for states17/19 or destruction yet, no default change. Mode17 unchanged. Verify start/renewal/stop and physical sensation, particularly while walking off the shell. Unit cases cover selection and renewal.
+
+
+## Mode 19: damage on shell ejection pilot
+
+Owner log 20261217-054323 (build 58236255) contains 105 accepted mode18 starts/renewals and three stops on behaviour19. All three exits returned to verified Rayman behaviour10 17–33ms later with reduced HP compared with the last verified riding HP (12->9, 12->10, 30->27). The normal Rayman damage gate treats these as a new baseline, so no impact was emitted. No destruction11 was observed; do not identify behaviour19 alone as a collision or claim exact DC script execution. Mode19 preserves mode18 ride and mode17 helicopter. Only an authenticated shell behaviour5 followed by immediate verified Rayman behaviour10 in the same scene/device within 150ms, with equal maximum HP and a positive HP decrease, requests one 250ms pulse. The intervening shell behaviour19 is allowed but cannot renew the time window. Borrow DC destruction amplitude (40,5,0) as a comparison (low33436/high13374); duration is a PC pilot choice. Normal dismount without HP loss, scene/device/focus changes, stale transitions and other behaviours fail closed. Existing impact wins, no duplicate pulse. No acceleration-specific effect or exact destruction replay yet. Mode18 unchanged; no default change. Unit cases cover trigger, no repeat, no damage, device switch, stale, focus loss and incorrect return behaviour.
+
+
+## Mode 19 owner validation and mode 20 acceleration comparison
+
+Owner approved the collision pulse strength and duration on 17 Dec 2026 after build 067f4b4e (log 20261217-060609). Two accepted pulses at t=3931217 (12->10 HP) and 3995200 (30->27 HP), both device3 scene18, low33436/high13374, duration250. Preserve these values. Mode20 extends mode19: verified active shell behaviour5 and physical East (the SDL gameplay fire/Space mapping used for shell acceleration) selects the measured DC Rodeo macro request (40,3,0), low20062/high8024; release restores (30,2,0), low17120/high1604. This is a button-based comparison, NOT proof the DC macro is executed only during acceleration. Same shared reference and damage priority; no boost outside authenticated ride; mode19 unchanged. Tests check exact amplitude, suppression and transition renewal. Owner test: while riding hold and release Circle/B a few times, compare sensation, check collision remains unchanged. No default change.
+
+
+## Mode 20 owner validation and mode 21 fatal shell exit
+
+Owner approved acceleration comparison (3/7, frequency40) after runtime f8dcb2f6 on 17 Dec 2026. Log 20261217-062005: accepted normal and boost motor requests, nonfatal exit 12->9 at 4914613 accepted. Later shell ride with HP2 ends in behaviour19 at 4948463; Rayman returns at 4948479 with HP0, behaviour21, baseline1, death_requested=0. Existing general damage gate correctly refuses replay across actor identities; shell exit gate previously required HP>0 and behaviour10. Mode21 permits the same authenticated recent shell ride / immediate Rayman return, within the existing 150ms same scene/device/maxHP guard, with HP0 and confirmed death behaviour21. A fatal exit reuses the existing RumbleImpactRequest death pulse and priority, not the nonfatal shell collision pulse; it supersedes a nonfatal pending impact and avoids a second death request. Mode20 unchanged. Tests cover fatal transition, duplicate prevention, old mode, wrong owner, timeout, non-death state, positive HP, focus boundary. No default change. Verify by riding with low HP and colliding lethally; log must contain SHELL-DEATH and RUMBLE-DEATH accepted once, no replay after respawn.
+
+
+## Mode 22: explicit shell motor refresh comparison
+
+Owner log 20261217-111246 (runtime 3e1fcab2, mode21, Xbox 360 device3): 26 accepted shell starts/renewals at low17120/high1604 and two stops. First ride 22460763..22466746 (5983ms); second 22506313..22515813 (9500ms). Renewal interval about 600ms, watchdog750ms, no intervening stop within either ride. Owner reports physical vibration only at onset, not during ride. SDL acceptance is not evidence that the motors continue turning. The finite-pulse path already explicitly resets the prior request to avoid SDL's identical-request deadline-extension optimization; the continuous path does not. Mode22 compares explicit zero/stop then start at every due shell request, only for the authenticated shell effect. The reset occurs immediately before the new request on the same thread, with no delay. Existing stop logging makes the comparison observable. Keep normal/boost amplitudes, 600ms renewal, 750ms watchdog, impact/death priority, focus/scene/device guards and all other continuous effects unchanged. Mode21 remains a control. This is a delivery experiment, not yet a verified fix; low motor strength or device behavior could also explain the symptom. Two nonfatal shell impacts accepted in the log (5->3,15->12); ordinary death accepted, but no lethal shell exit observed, so mode21 fatal-shell path still needs gameplay validation. Test normal ride for several seconds, then acceleration, and whether the refresh causes perceptible pulses or gaps. No default change.
+
+
+## Default gameplay candidate after mode 22 hardware validation
+
+Owner log 20261218-001004 records 114 accepted shell start/refresh
+requests (device1 DS4:80, device2 PS3/XInput:16, device3 Xbox360:18),
+with explicit accepted stops between due renewals; 7 accepted shell
+impact requests, 4 boost requests and one ordinary death pulse.
+The owner confirmed sustained physical shell feedback on all three
+controllers and subsequently confirmed the fatal-shell and no-respawn
+feedback test. Fatal-shell validation is owner-reported; the supplied
+log does not independently record a fatal shell exit.
+
+With no RAYMAN2FIX_RUMBLE_PROBE override, select the combined mode-22
+delivery policy for normal gameplay: verified damage/death, softer
+helicopter, electric and authenticated shell ride/acceleration/impact
+with explicit shell refresh. Keep all amplitudes, timing, authentication,
+focus, scene, device, and impact priority guards unchanged. The expensive
+read-only shell discovery scan and currently unvalidated crush/rocket
+references remain explicit-probe-only, preserving all historical modes
+1–22; explicit 0 or invalid values disable motor output. Report the
+effective rumble mode and source independently of the general
+research_probes and launcher build fields. This is a candidate for
+owner testing without an environment override, not a main merge.
+
+
+## Persistent vibration preference
+
+`[Features] GamepadVibration=1` is generated and migrated for older INIs.
+An explicit 0 disables all gameplay and diagnostic rumble, even with an
+explicit RAYMAN2FIX_RUMBLE_PROBE value, without affecting input. With
+1, existing normal and explicit modes remain unchanged. The launcher
+passes the boolean through the shared runtime ABI; old 44-byte launcher
+payloads default to 1. Restart the game after editing the INI.

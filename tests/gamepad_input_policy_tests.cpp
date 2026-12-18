@@ -1,4 +1,12 @@
+#include "rayman2fix/direct_level_policy.hpp"
 #include "rayman2fix/gamepad_input_policy.hpp"
+#include "rayman2fix/rumble_damage_policy.hpp"
+#include "rayman2fix/rumble_mode_policy.hpp"
+#include "rayman2fix/runtime_options.hpp"
+#include "rayman2fix/rumble_helicopter_probe.hpp"
+#include "rayman2fix/dc_rumble_policy.hpp"
+#include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
 #include "rayman2fix/controller_info_layout.hpp"
@@ -12,6 +20,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 using namespace r2fix;
 void check(bool v, const char* msg) { if (!v) throw std::runtime_error(msg); }
@@ -22,6 +31,544 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        constexpr auto disabled=select_rumble_mode(false,false,L"");
+        static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
+                      !disabled.rocket_enabled(), "disabled INI blocks normal vibration");
+        constexpr auto normal=select_rumble_mode(true,false,L"");
+        static_assert(normal.mode==22u && !normal.explicit_probe &&
+                      !normal.shell_scan() && !normal.crush_enabled() &&
+                      !normal.rocket_enabled(), "normal mode uses validated effects, no research scan");
+        for(unsigned mode=1;mode<=22;++mode) {
+            const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
+            check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
+            check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
+            check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u),
+                  "unvalidated references retain only explicit mode behavior");
+            const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
+            check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
+                  !disabled.rocket_enabled(), "INI opt-out blocks all explicit probes");
+        }
+        for(const auto invalid:{L"",L"0",L"00",L"23",L"99",L"222",L" 22",L"22x",L"abc"}) {
+            const auto selected=select_rumble_mode(true,true,invalid);
+            check(selected.mode==0u && selected.explicit_probe, "invalid and disabled overrides fail closed");
+        }
+    }
+    {
+        RuntimeOptions options{};
+        options.size=kLegacyRuntimeOptionsSize;
+        options.gamepad_vibration=2u; // not part of the old payload, must not be used
+        check(runtime_options_size_supported(options.size) && runtime_vibration_flag_valid(options) &&
+              runtime_vibration_enabled(options), "legacy launcher payload defaults to enabled");
+        options.size=sizeof(RuntimeOptions);
+        check(runtime_options_size_supported(options.size) && !runtime_vibration_flag_valid(options) &&
+              !runtime_vibration_enabled(options), "new payload rejects invalid vibration flag");
+        options.gamepad_vibration=0u;
+        check(runtime_vibration_flag_valid(options) && !runtime_vibration_enabled(options), "new payload disables motors");
+        options.gamepad_vibration=1u;
+        check(runtime_vibration_flag_valid(options) && runtime_vibration_enabled(options), "new payload enables motors");
+        options.size=40u;
+        check(!runtime_options_size_supported(options.size) && !runtime_vibration_flag_valid(options) &&
+              !runtime_vibration_enabled(options), "unsupported payload fails closed");
+    }
+    {
+        static_assert([] {
+            r2fix::DcShellExitGate gate{};
+            if(gate.update(true,18,3,111,true,false,5,12,30,100).requested())return false;
+            if(gate.update(true,18,3,111,true,false,19,12,30,117).requested())return false;
+            const auto hit=gate.update(true,18,3,222,false,true,10,9,30,133);
+            if(!hit.requested() || hit.before!=12 || hit.after!=9)return false;
+            if(gate.update(true,18,3,222,false,true,10,9,30,150).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,200);
+            if(gate.update(true,18,3,222,false,true,10,12,30,217).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,300);
+            if(gate.update(true,18,4,222,false,true,10,9,30,317).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,400);
+            if(gate.update(true,18,3,222,false,true,10,9,30,551).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,600);
+            gate.update(false,18,3,111,true,false,5,12,30,617);
+            if(gate.update(true,18,3,222,false,true,10,9,30,633).requested())return false;
+            gate.update(true,18,3,111,true,false,5,12,30,700);
+            if(gate.update(true,18,3,222,false,true,0,9,30,717).requested())return false;
+            return true;
+        }());
+        static_assert([] {
+            r2fix::DcShellExitGate gate{};
+            gate.update(true,18,3,111,true,false,5,2,30,100,true);
+            if(gate.update(true,18,3,111,true,false,19,2,30,117,true).requested())return false;
+            const auto fatal=gate.update(true,18,3,222,false,true,21,0,30,133,true);
+            if(!fatal.death() || fatal.before!=2 || fatal.after!=0)return false;
+            if(gate.update(true,18,3,222,false,true,21,0,30,150,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,200);
+            if(gate.update(true,18,3,222,false,true,21,0,30,217).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,300,true);
+            if(gate.update(true,18,4,222,false,true,21,0,30,317,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,400,true);
+            if(gate.update(true,18,3,222,false,true,21,0,30,551,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,600,true);
+            if(gate.update(true,18,3,222,false,true,10,0,30,617,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,700,true);
+            if(gate.update(true,18,3,222,false,true,21,1,30,717,true).requested())return false;
+            gate.update(true,18,3,111,true,false,5,2,30,800,true);
+            gate.update(false,18,3,111,true,false,5,2,30,817,true);
+            return !gate.update(true,18,3,222,false,true,21,0,30,833,true).requested();
+        }());
+        constexpr auto boost=r2fix::select_dc_shell_reference(5,true,false,true);
+        static_assert(boost.behaviour==5 && boost.output.low==20062 && boost.output.high==8024 && boost.output.duration_ms==750);
+        static_assert(!r2fix::select_dc_shell_reference(5,false,false,true).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(5,true,true,true).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(19,true,false,true).output.valid);
+        static_assert([] {
+            r2fix::DcHelicopterReference ref{};
+            const auto normal=r2fix::select_dc_shell_reference(5,true,false).output;
+            const auto fast=r2fix::select_dc_shell_reference(5,true,false,true).output;
+            if(!ref.update(true,18,3,5,normal,100,5).start)return false;
+            ref.attempted(normal,100,true);
+            if(!ref.update(true,18,3,5,fast,117,5).start)return false;
+            ref.attempted(fast,117,true);
+            if(!ref.update(true,18,3,5,normal,134,5).start)return false;
+            ref.attempted(normal,134,true);
+            return ref.update(true,18,3,5,{},151,5).stop;
+        }());
+        constexpr auto shell=r2fix::select_dc_shell_reference(5,true,false);
+        static_assert(shell.behaviour==5 && shell.output.low==17120 && shell.output.high==1604 && shell.output.duration_ms==750);
+        static_assert(!r2fix::select_dc_shell_reference(5,false,false).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(5,true,true).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(17,true,false).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(19,true,false).output.valid);
+        static_assert(!r2fix::select_dc_shell_reference(11,true,false).output.valid);
+        static_assert([] {
+            r2fix::DcHelicopterReference ref{};
+            const auto o=r2fix::select_dc_shell_reference(5,true,false).output;
+            if(!ref.update(true,18,2,5,o,100,5).start)return false;
+            ref.attempted(o,100,true);
+            if(ref.update(true,18,2,5,o,699,5).start)return false;
+            if(!ref.update(true,18,2,5,o,700,5).start)return false;
+            ref.attempted(o,700,true);
+            return ref.update(false,18,2,19,{},733,5).stop;
+        }());
+        constexpr auto softer=r2fix::select_dc_reference(4,true,true,true,false,true,true,true);
+        static_assert(softer.behaviour==4 && softer.output.low==10165 && softer.output.high==8559 &&
+                      softer.output.duration_ms==750);
+        static_assert(r2fix::select_dc_reference(4,true,true,true,false,true,true).output.low==15247);
+        static_assert(!r2fix::select_dc_reference(4,false,true,true,false,true,true,true).output.valid);
+        static_assert(!r2fix::select_dc_reference(4,true,true,true,true,true,true,true).output.valid);
+        static_assert(r2fix::select_dc_reference(19,true,true,true,false,true,true,true).output.low==11770);
+        static_assert(r2fix::select_dc_reference(39,true,true,true,false,true,true,true).output.high==65535);
+        static_assert(r2fix::select_dc_reference(17,true,true,true,false,true,true,true).output.low==35577);
+    }
+    {
+        static_assert(!r2fix::authenticate_dc_shell_ride(r2fix::DcShellRideOriginal{}));
+        static_assert(!r2fix::authenticate_dc_shell_destroy(r2fix::DcShellDestroyOriginal{}));
+        constexpr std::array<r2fix::DcPcScriptNode,2> synthetic{{{11,0,1,4},{0,0,0,8}}};
+        constexpr auto fingerprint=[] {
+            r2fix::HelicopterRuleFingerprint fp{};
+            fp.add(11,1,4);fp.add(0,0,8);return fp;
+        }();
+        static_assert(r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar));
+        static_assert(!r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar^1u));
+    }
+    {
+        constexpr auto rocket=r2fix::select_dc_reference(19,false,false,true,false,false,true);
+        static_assert(rocket.behaviour==19 && rocket.output.valid &&
+            rocket.output.low==11770 && rocket.output.high==6954 && rocket.output.duration_ms==750);
+        static_assert(!r2fix::select_dc_reference(19,true,true,true,false,true).output.valid);
+        static_assert(!r2fix::select_dc_reference(19,true,true,true,true,true,true).output.valid);
+        static_assert(!r2fix::authenticate_dc_rocket(r2fix::DcRocketOriginal{}));
+        r2fix::DcHelicopterReference ref{};
+        auto decision=ref.update(true,31,1,19,rocket.output,100,19);
+        check(decision.start && !decision.stop,"rocket entry");
+        ref.attempted(rocket.output,100,true);
+        check(!ref.update(true,31,1,19,rocket.output,699,19).start,"rocket renewal bounded");
+        check(ref.update(true,31,1,19,rocket.output,700,19).start,"rocket renewal");
+        check(ref.update(true,31,1,0,{},701,-1).stop,"rocket exit stops");
+        check(!ref.update(false,31,1,19,rocket.output,702,19).start,"rocket unauthenticated");
+    }
+    {
+        constexpr auto crush=r2fix::select_dc_reference(17,false,false,true,false,true);
+        static_assert(crush.behaviour==17 && crush.output.valid &&
+            crush.output.low==35577 && crush.output.high==29958 && crush.output.duration_ms==750);
+        static_assert(r2fix::select_dc_reference(17,true,true,true,false).behaviour==-1);
+        static_assert(r2fix::select_dc_reference(17,true,true,true,true,true).behaviour==-1);
+        static_assert(r2fix::select_dc_reference(39,false,true,true,false,true).output.high==65535);
+        static_assert(r2fix::select_dc_reference(4,true,true,true,false,true).output.low==15247);
+        static_assert(!r2fix::authenticate_dc_crush(r2fix::DcCrushOriginal{}));
+        r2fix::DcHelicopterReference ref{};
+        auto decision=ref.update(true,8,1,17,crush.output,100,17);
+        check(decision.start && !decision.stop,"crush entry");
+        ref.attempted(crush.output,100,true);
+        check(!ref.update(true,8,1,17,crush.output,699,17).start,"crush renewal bounded");
+        check(ref.update(true,8,1,17,crush.output,700,17).start,"crush renewal");
+        check(ref.update(true,8,1,0,{},701,-1).stop,"crush exit stops");
+        check(!ref.update(false,8,1,17,crush.output,702,17).start,"crush unauthenticated");
+    }
+    {
+        check(direct_level_name("Bast_22")=="bast_22","direct map canonicalization");
+        check(direct_level_name("bast_20")=="bast_20","direct map section 3");
+        check(direct_level_name("../bast_22").empty(),"path rejected");
+        check(direct_level_name("unknown").empty(),"unknown map rejected");
+        check(direct_level_name("learn_10").empty() && direct_level_name("ball").empty(),"special maps excluded");
+        DirectLevelGate gate{};
+        check(!gate.update(false,0) && !gate.update(true,10) && !gate.update(true,509),"wait stable menu");
+        check(!gate.update(false,510) && !gate.update(true,520),"lost eligibility resets timer");
+        check(!gate.update(true,1019) && gate.update(true,1020),"one verified dispatch");
+        check(!gate.update(false,1021) && !gate.update(true,2021),"never replay direct launch");
+        DirectLevelGate wrap{};
+        check(!wrap.update(true,0xffffff00u) && wrap.update(true,244u),"stable tick wrap");
+    }
+    {
+        check(!authenticate_dc_electric(DcElectricOriginal{}),"empty electric rule refused");
+        auto e=select_dc_reference(39,true,false,true,false);
+        check(!e.output.valid && e.behaviour==-1,"electric requires own fingerprint");
+        e=select_dc_reference(39,false,true,true,false);
+        check(e.behaviour==39 && e.output.valid && e.output.low==0 &&
+              e.output.high==65535 && e.output.duration_ms==750,"original electric strength");
+        check(!select_dc_reference(39,true,true,true,true).output.valid,"impact suppresses electric");
+        check(!select_dc_reference(17,true,true,true,false).output.valid,"crush not yet enabled");
+        check(!select_dc_reference(21,true,true,true,false).output.valid,"death not a sustained effect");
+        auto h=select_dc_reference(4,true,true,true,false);
+        check(h.behaviour==4 && h.output.low==15247 && h.output.high==12839,"helicopter unchanged");
+        DcHelicopterReference ref{};
+        auto a=ref.update(true,2,1,39,e.output,100,39);
+        check(a.start && !a.stop,"electric entry");
+        ref.attempted(e.output,100,true);
+        a=ref.update(true,2,1,39,e.output,699,39);
+        check(!a.start && !a.stop,"electric no redundant renewal");
+        a=ref.update(true,2,1,39,e.output,700,39);
+        check(a.start,"electric renewal");
+        ref.attempted(e.output,700,true);
+        a=ref.update(true,2,1,4,h.output,710,4);
+        check(a.start,"continuous effect change replaces motor strength");
+        ref.attempted(h.output,710,true);
+        a=ref.update(true,2,1,21,{},720,-1);
+        check(a.stop && !a.start,"continuous effect stops before death");
+        a=ref.update(true,2,1,21,{},730,-1);
+        check(!a.stop && !a.start,"no stop during impact");
+    }
+    {
+        RumbleDamageGate gate{};
+        RumbleHealthSample h{2,100,200,1,1,30,110,2};
+        check(!gate.update(h,true),"fatal hit baseline");
+        h.hp=0;h.behaviour=14;
+        check(!gate.update(h,true),"fatal hit awaits death confirmation");
+        check(!gate.update(h,true),"continued fatal hit awaits confirmation");
+        h.behaviour=21;
+        check(gate.update(h,true) && !gate.update(h,true),"one death pulse on 14 to 21");
+        h.behaviour=43;
+        check(!gate.update(h,true),"retry silent");
+        h.hp=15;h.behaviour=0;
+        check(!gate.update(h,true),"respawn silent");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h,true),"damage after respawn");
+        h.hp=0;h.behaviour=14;
+        check(!gate.update(h,true),"second fatal hit");
+        h.device=2;h.behaviour=21;
+        check(!gate.update(h,true),"pending fatal hit cannot cross controller");
+        h.hp=1;h.behaviour=2;
+        check(!gate.update(h,true),"heal baseline");
+        h.hp=0;h.behaviour=14;
+        check(!gate.update(h,true),"fatal hit before context loss");
+        check(!gate.update({},true),"context loss clears pending death");
+        h.behaviour=21;
+        check(!gate.update(h,true),"no replay after context loss");
+        RumbleDamageGate zero{};
+        h.behaviour=14;
+        check(!zero.update(h,true),"zero HP initial baseline");
+        h.behaviour=21;
+        check(!zero.update(h,true),"zero HP baseline cannot arm death");
+        RumbleDamageGate unrelated{};
+        h.hp=1;h.behaviour=2;
+        check(!unrelated.update(h,true),"unrelated baseline");
+        h.hp=0;h.behaviour=14;
+        check(!unrelated.update(h,true),"pending fatal hit");
+        h.behaviour=43;
+        check(!unrelated.update(h,true),"unexpected behaviour clears pending");
+        h.behaviour=21;
+        check(!unrelated.update(h,true),"no late replay after unrelated state");
+    }
+    {
+        RumbleImpactPriority priority{};
+        check(!priority.blocks(true,2,1,100),"idle priority");
+        priority.begin(2,1,100,250);
+        check(priority.blocks(true,2,1,349),"damage owns motors");
+        check(!priority.blocks(true,2,1,350),"damage expires");
+        priority.begin(2,1,400,500);
+        check(priority.blocks(true,2,1,899),"death owns motors");
+        check(!priority.blocks(true,2,1,900),"death expires");
+        priority.begin(2,1,1000,500);
+        check(!priority.blocks(true,2,2,1001),"controller switch cancels priority");
+        priority.begin(2,1,1000,500);
+        check(!priority.blocks(true,3,1,1001),"scene switch cancels priority");
+        priority.begin(2,1,1000,500);
+        check(!priority.blocks(false,2,1,1001),"context loss cancels priority");
+        priority.begin(2,1,0xfffffff0u,250);
+        check(priority.blocks(true,2,1,0x10u),"priority tick wrap");
+        check(!priority.blocks(true,2,1,0xeau),"priority expiry after wrap");
+        DcHelicopterReference ref{};
+        const auto strong=translate_dc_rumble({50,3,0});
+        auto a=ref.update(true,2,1,4,strong,100);
+        check(a.start,"helicopter starts");
+        ref.attempted(strong,100,true);
+        a=ref.update(true,2,1,-1,strong,110);
+        check(a.stop && !a.start,"impact preempts helicopter before motor pulse");
+        a=ref.update(true,2,1,-1,strong,120);
+        check(!a.stop && !a.start,"no cancellation during impact");
+        a=ref.update(true,2,1,4,strong,360);
+        check(a.start && !a.stop,"helicopter resumes after impact");
+    }
+    {
+        const auto weak=translate_dc_rumble({50,1,0});
+        const auto strong=translate_dc_rumble({50,3,0});
+        DcHelicopterReference ref{};
+        auto a=ref.update(true,2,1,2,weak,100);
+        check(!a.start && !a.stop,"reference ignores non-helicopter");
+        a=ref.update(true,2,1,4,weak,120);
+        check(a.start && !a.stop,"reference starts on helicopter entry");
+        ref.attempted(weak,120,true);
+        a=ref.update(true,2,1,4,weak,719);
+        check(!a.start && !a.stop,"reference sustains without repeated requests");
+        a=ref.update(true,2,1,4,weak,720);
+        check(a.start && !a.stop,"reference renews during helicopter");
+        ref.attempted(weak,720,true);
+        a=ref.update(true,2,1,2,weak,730);
+        check(a.stop && !a.start,"reference stops on exit");
+        a=ref.update(true,2,1,4,strong,740);
+        check(a.start && !a.stop,"reference starts next flight without input condition");
+        ref.attempted(strong,740,true);
+        a=ref.update(false,2,1,4,strong,750);
+        check(a.stop && !a.start,"reference cancels on context loss");
+        a=ref.update(true,2,1,4,strong,760);
+        check(a.start && !a.stop,"reference rearms verified context");
+        ref.attempted(strong,760,false);
+        a=ref.update(true,2,1,4,strong,859);
+        check(!a.start,"reference failure retry bounded");
+        a=ref.update(true,2,1,4,strong,860);
+        check(a.start,"reference failure retry");
+        ref.attempted(strong,860,true);
+        a=ref.update(true,2,2,4,strong,870);
+        check(a.stop && a.start,"reference device change resets delivery");
+        ref.attempted(strong,870,true);
+        a=ref.update(true,3,2,4,strong,880);
+        check(a.stop && a.start,"reference scene change resets delivery");
+        a=ref.update(false,3,2,-1,strong,890);
+        check(a.stop && !a.start,"reference authentication loss stops");
+        a=ref.update(false,3,2,-1,strong,900);
+        check(!a.start && !a.stop,"reference idle after cancellation");
+    }
+    {
+        DcRumbleRoute route{};
+        check(route.update(true,1,2) && route.armed,"initial route arms with reset");
+        check(!route.update(true,1,2),"stable route retains fresh commands");
+        check(route.update(false,0,2) && !route.armed,"loading cancels route");
+        check(route.update(true,2,2) && route.armed && route.scene==2,
+              "persistent authenticated script rearms in next scene");
+        check(!route.update(true,2,2),"next scene stable");
+        check(route.update(true,3,2) && route.scene==3,"direct scene change resets");
+        check(route.update(true,3,1) && route.device==1,"controller switch resets");
+        check(route.update(false,3,1) && !route.armed,"changed actor/model/rule refuses output");
+        check(route.update(true,0,1) && !route.armed,"invalid scene refused");
+        check(route.update(true,3,0) && !route.armed,"invalid device refused");
+        check(route.update(true,3,1) && route.armed,"verified route can rearm");
+    }
+    {
+        constexpr auto weak=translate_dc_rumble({50,1,0});
+        constexpr auto strong=translate_dc_rumble({50,3,0});
+        constexpr auto stop=translate_dc_rumble({40,2,1});
+        DcRumbleBatch batch{};
+        batch.push(weak,100);
+        batch.push(stop,101);
+        check(batch.should_stop(102) && !batch.fresh(102),"stop overrides prior start");
+        batch.push(strong,102);
+        check(!batch.should_stop(103) && batch.fresh(103) && batch.start.low==strong.low,"fresh start supersedes stop");
+        check(!batch.fresh(203) && batch.should_stop(203),"stale restart retains safety stop");
+        batch={};batch.push(weak,0xfffffff0u);
+        check(batch.fresh(0x10u),"mailbox tick wrap");
+        DcRumbleRenewal gate;
+        check(gate.due(weak,100),"first start");
+        gate.attempted(weak,100,true);
+        // Reproduce repeated native stop/start pairs reported in build 2245.
+        for(std::uint32_t now=116;now<700;now+=16) {
+            DcRumbleBatch repeat{};
+            repeat.push(stop,now);
+            repeat.push(weak,now);
+            check(!repeat.should_stop(now) && repeat.fresh(now) &&
+                  !gate.due(repeat.start,now),"same-cycle stop/start must not interrupt motor");
+        }
+        check(!gate.due(weak,699) && gate.due(weak,700),"renew only after 600 ms");
+        DcRumbleBatch final{};
+        final.push(weak,701); final.push(stop,701);
+        check(final.should_stop(701) && !final.fresh(701),"terminal stop cancels");
+        DcRumbleBatch empty{};
+        check(!empty.should_stop(701) && !empty.fresh(701),"empty batch no action");
+        DcRumbleBatch stale{};
+        stale.push(weak,100);
+        check(!stale.should_stop(201) && !stale.fresh(201),"stale start alone no renewal");
+        check(gate.due(strong,101),"intensity changes immediately");
+        gate.attempted(strong,101,false);
+        check(!gate.due(strong,200) && gate.due(strong,201),"failed request retry bounded");
+        gate.reset();check(gate.due(weak,201),"context reset");
+        gate.attempted(weak,0xfffffff0u,true);
+        check(!gate.due(weak,0x10u) && gate.due(weak,0x248u),"renewal tick wrap");
+    }
+    {
+        DcHelicopterOriginal synthetic{};
+        for(unsigned i=0;i<synthetic.size();++i)
+            synthetic[i]={i,73,1,12};
+        synthetic.back()={0,42,0,8};
+        DcHelicopterCopy rejected{};
+        rejected[0].value=123;
+        check(!build_dc_helicopter_copy(synthetic,rejected) && !rejected[0].value,
+              "unknown source refused and destination cleared");
+        auto copy=dc_rumble_detail::splice(synthetic);
+        unsigned k=0,site=0;
+        for(unsigned i=0;i<synthetic.size();++i) {
+            if(site<dc_helicopter_sites.size() && i==dc_helicopter_sites[site].pc_node) {
+                const auto& s=dc_helicopter_sites[site++];
+                check(k==s.dc_node,"exact insertion position");
+                const auto command=decode_dc_helicopter_command(copy,k);
+                check(command.output.valid && command.next==k+4,"four-node command consumed");
+                check(command.output.stopped()==(s.request.stop==1),"native stop preserved");
+                for(unsigned j=0;j<4;++j) {
+                    auto corrupt=copy;
+                    corrupt[k+j].value^=1u;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered command refused");
+                    corrupt=copy; ++corrupt[k+j].depth;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered depth refused");
+                    corrupt=copy; ++corrupt[k+j].type;
+                    check(!decode_dc_helicopter_command(corrupt,k).output.valid,"altered type refused");
+                    check(copy[k+j].skip==0,"inserted cache cleared");
+                }
+                k+=4;
+            }
+            check(copy[k].value==synthetic[i].value && copy[k].depth==synthetic[i].depth &&
+                  copy[k].type==synthetic[i].type && !copy[k].skip,"all original nodes preserved");
+            check(!decode_dc_helicopter_command(copy,k).output.valid,"native node not intercepted");
+            ++k;
+        }
+        check(k==270 && site==4 && copy.back().type==8,"complete private rule");
+        check(synthetic.front().skip==73 && synthetic.back().skip==42,"source unchanged");
+        check(!decode_dc_helicopter_command(copy,270).output.valid &&
+              !decode_dc_helicopter_command(copy,0xffffffffu).output.valid,"out of range refused");
+    }
+    {
+        constexpr auto strong=translate_dc_rumble(dc_helicopter_sites[2].request);
+        constexpr auto weak=translate_dc_rumble(dc_helicopter_sites[3].request);
+        static_assert(strong.valid && weak.valid && strong.duration_ms==750u);
+        check(strong.low>weak.low && strong.high>weak.high,"helicopter two power levels");
+        check(unsigned(strong.low)+strong.high==65535u*3u/7u,"power 3 strength");
+        check(unsigned(weak.low)+weak.high==65535u/7u,"power 1 strength");
+        check(translate_dc_rumble(dc_helicopter_sites[0].request).stopped() &&
+              translate_dc_rumble(dc_helicopter_sites[1].request).stopped(),"both native stop sites");
+        check(translate_dc_rumble({79,0,0}).stopped(),"zero power is stop");
+        check(!translate_dc_rumble({-1,3,0}).valid &&
+              !translate_dc_rumble({50,-1,0}).valid &&
+              !translate_dc_rumble({50,3,2}).valid,"invalid signed arguments rejected");
+        const auto min=translate_dc_rumble({0,7,0});
+        const auto max=translate_dc_rumble({79,7,0});
+        const auto clamp=translate_dc_rumble({100,100,0});
+        check(min.low==65535u && min.high==0 && max.low==0 && max.high==65535u,
+              "frequency endpoints");
+        check(max.low==clamp.low && max.high==clamp.high,"console upper clamp");
+        for(int f=0;f<=79;++f) for(int p=1;p<=7;++p) {
+            const auto o=translate_dc_rumble({f,p,0});
+            check(o.valid && o.duration_ms==750u &&
+                unsigned(o.low)+o.high==65535u*unsigned(p)/7u,"bounded conversion");
+        }
+    }
+    {
+        HelicopterRuleFingerprint a{},b{},c{};
+        check(a.add(42,1,39) && b.add(99,1,39), "relocatable macro operands");
+        check(a.add(4,1,4) && b.add(4,1,4), "scalar procedure");
+        check(a.add(0,0,8) && b.add(0,0,8), "script terminator");
+        check(a.shape==b.shape && a.scalar==b.scalar && !a.matched(), "relocation ignored; short rule refused");
+        check(!a.add(1,1,4) && !c.add(0,0,8), "reject trailing or empty rule");
+        HelicopterRuleFingerprint x{},y{};
+        check(x.add(4,1,4) && y.add(5,1,4) && x.shape==y.shape && x.scalar!=y.scalar, "changed opcode detected");
+        check(!x.add(0,1,8), "invalid end marker");
+    }
+    {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,15,30,110,1};
+        check(!gate.update(h),"rumble initial baseline");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h) && !gate.update(h),"one pulse per damage edge");
+        h.hp=15;
+        check(!gate.update(h),"healing silent");
+        h.hp=12;h.behaviour=1;
+        check(!gate.update(h),"unverified behaviour silent");
+        h.hp=9;h.behaviour=14;
+        check(gate.update(h),"observed hit branch");
+        h.device=2;h.hp=6;
+        check(!gate.update(h),"new controller baseline");
+        h.scene=3;h.hp=3;
+        check(!gate.update(h),"new scene baseline");
+        check(!gate.update({}),"context loss");
+        h.hp=2;
+        check(!gate.update(h),"resume baseline");
+        h.hp=1;h.max_hp=31;
+        check(!gate.update(h),"capacity change silent");
+        h.hp=0;
+        check(!gate.update(h),"death reserved for separate effect");
+        h.hp=30;
+        check(!gate.update(h),"respawn silent");
+        h.hp=27;
+        check(gate.update(h),"subsequent damage");
+        h.actor=101;h.hp=24;
+        check(!gate.update(h),"new actor baseline");
+        h.model=201;h.hp=21;
+        check(!gate.update(h),"new model baseline");
+        h.hp=32;
+        check(!gate.update(h),"invalid HP rejected");
+        h.hp=18;
+        check(!gate.update(h),"invalid sample clears baseline");
+    }
+    {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,7,30,110,2};
+        check(!gate.update(h),"behaviour 2 baseline");
+        h.hp=4;
+        check(gate.update(h) && !gate.update(h),"observed behaviour 2 damage edge, no repeat");
+        h.behaviour=3;
+        check(!gate.update(h),"behaviour change without damage silent");
+        h.hp=1;
+        check(gate.update(h) && !gate.update(h),"observed behaviour 3 damage edge, no repeat");
+        h.hp=0;
+        check(!gate.update(h),"fatal edge remains excluded");
+        h.hp=15;
+        check(!gate.update(h),"respawn silent in expanded gate");
+        h.hp=12;h.scene=3;
+        check(!gate.update(h),"new scene silent in expanded gate");
+    }
+    {
+        RumbleDamageGate gate;
+        RumbleHealthSample h{2,100,200,1,3,30,110,18};
+        check(!gate.update(h,true),"death pilot initial baseline");
+        h.hp=0;h.behaviour=21;
+        check(gate.update(h,true) && !gate.update(h,true),"one fatal pulse per verified HP edge");
+        h.behaviour=43;
+        check(!gate.update(h,true),"retry frame silent");
+        h.behaviour=44;
+        check(!gate.update(h,true),"retry continuation silent");
+        h.hp=15;h.behaviour=0;
+        check(!gate.update(h,true),"death pilot respawn silent");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h,true),"ordinary damage retained in death pilot");
+        h.hp=0;h.behaviour=21;h.device=2;
+        check(!gate.update(h,true),"owner change cannot trigger death");
+        h.hp=3;h.behaviour=3;
+        check(!gate.update(h,true),"healing silent");
+        h.hp=0;h.behaviour=2;
+        check(!gate.update(h,true),"unverified lethal state silent");
+        h.hp=3;
+        check(!gate.update(h,true),"new life silent");
+        check(!gate.update({},true),"context reset");
+        h.hp=0;h.behaviour=21;
+        check(!gate.update(h,true),"no death replay after context reset");
+        h.hp=3;h.behaviour=3;
+        check(!gate.update(h),"ordinary mode healing silent");
+        h.hp=0;h.behaviour=21;
+        check(!gate.update(h),"ordinary mode fatal state excluded");
+    }
     {
         const auto empty=pad_hd_pixel({},pad_hd_coverage(0,0),0);
         const auto tint=pad_hd_pixel({},pad_hd_coverage(200,200),0);

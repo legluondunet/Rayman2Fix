@@ -62,6 +62,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame loading image correction failed' }
           python tools/gameframe/apply_intro_logo_hd.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame external logo override patch failed' }
+          python tools/gameframe/apply_murfy_glyph_probe.py third_party/game-frame
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame Murfy glyph patch failed' }
+          $glyphTests = Join-Path $env:RUNNER_TEMP 'murfy-glyph-art-tests.exe'
+          rustc --edition=2021 --test tools/gameframe/murfy_glyph_art.rs -o $glyphTests
+          if ($LASTEXITCODE -ne 0) { throw 'Murfy glyph art unit test build failed' }
+          & $glyphTests
+          if ($LASTEXITCODE -ne 0) { throw 'Murfy glyph art unit tests failed' }
           python tools/gameframe/apply_controller_hd.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame controller HD patch failed' }
           $env:RUSTFLAGS = "-C link-arg=/DEF:$def"
@@ -208,7 +215,7 @@ jobs:
           $initial = (Get-Content $ini | Where-Object {
             $_.Trim() -and !$_.Trim().StartsWith(';')
           })
-          if ($initial.Count -ne 13 -or $initial[0] -ne '[Debug]' -or
+          if ($initial.Count -ne 14 -or $initial[0] -ne '[Debug]' -or
               $initial[1] -ne 'Log=1' -or $initial[2] -ne '[Graphics]' -or
               $initial[3] -ne 'FPSLimit=60' -or
               $initial[4] -ne 'VSync=1' -or
@@ -219,8 +226,9 @@ jobs:
               $initial[9] -ne 'RemoveDialogueBackgrounds=1' -or
               $initial[10] -ne 'RemoveCinematicBars=1' -or
               $initial[11] -ne 'MusicInPauseMenu=1' -or
-              $initial[12] -ne 'LoadingTransitionDuration=1500') {
-            throw "Bootstrap INI must retain graphics and feature defaults including VSync and 1500 ms loading"
+              $initial[12] -ne 'GamepadVibration=1' -or
+              $initial[13] -ne 'LoadingTransitionDuration=1500') {
+            throw "Bootstrap INI must retain graphics and feature defaults including VSync, gamepad vibration and 1500 ms loading"
           }
           # Win32 CRLF and UTF-8 BOM parsing plus both-log opt-out.
           # Opt-out must keep the first two logs byte-for-byte unchanged.
@@ -749,7 +757,7 @@ jobs:
           test -f build/Rayman2Fix_installer.log
           test ! -e build/Rayman2Fix.log
           grep -q 'SYS-INFO: END' build/Rayman2Fix_installer.log
-          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nVSync=1\nAspectRatio=Auto\nLoadingImageFilter=Lanczos3\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nLoadingTransitionDuration=1500')" || exit 1
+          test "$(grep -v '^;' build/Rayman2Fix.ini | sed '/^$/d')" = "$(printf '[Debug]\nLog=1\n[Graphics]\nFPSLimit=60\nVSync=1\nAspectRatio=Auto\nLoadingImageFilter=Lanczos3\n[Features]\nSkipCinematics=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\nMusicInPauseMenu=1\nGamepadVibration=1\nLoadingTransitionDuration=1500')" || exit 1
           printf 'old game log\n' > build/Rayman2Fix.log
           cp build/Rayman2Fix.log build/expected_runtime.log
           cp build/Rayman2Fix_installer.log build/expected_installer.log

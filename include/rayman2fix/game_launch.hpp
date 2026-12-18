@@ -42,12 +42,14 @@ struct ChildDisplayOptions {
     bool remove_dialogue_backgrounds = false; // verified dialogue frame filter
     bool remove_cinematic_bars = false; // experimental GLI letterbox filter
     bool music_in_pause_menu = false; // opt-in native Theme/SXD ESC compensation
+    bool gamepad_vibration = true; // [Features] GamepadVibration (default 1)
     std::uint32_t fps_limit = 60; // 0 = unlimited; applies to Glide grBufferSwap
     bool log_enabled = true;
     bool skip_executable_precheck = false; // only explicit --launch-no-verify
     std::uint32_t loading_transition_duration = 2400; // nominal ms; 0 disables extra pacing
     std::string loading_image_filter = "Lanczos3";
     bool vsync = true; // WGL swap interval 1; independent of FPS cap
+    std::string direct_level; // opt-in, verified-launch-only map ID
 };
 
 // An external PMv2 activation manifest does not change the user's
