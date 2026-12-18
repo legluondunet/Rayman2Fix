@@ -351,3 +351,27 @@ Owner approved acceleration comparison (3/7, frequency40) after runtime f8dcb2f6
 ## Mode 22: explicit shell motor refresh comparison
 
 Owner log 20261217-111246 (runtime 3e1fcab2, mode21, Xbox 360 device3): 26 accepted shell starts/renewals at low17120/high1604 and two stops. First ride 22460763..22466746 (5983ms); second 22506313..22515813 (9500ms). Renewal interval about 600ms, watchdog750ms, no intervening stop within either ride. Owner reports physical vibration only at onset, not during ride. SDL acceptance is not evidence that the motors continue turning. The finite-pulse path already explicitly resets the prior request to avoid SDL's identical-request deadline-extension optimization; the continuous path does not. Mode22 compares explicit zero/stop then start at every due shell request, only for the authenticated shell effect. The reset occurs immediately before the new request on the same thread, with no delay. Existing stop logging makes the comparison observable. Keep normal/boost amplitudes, 600ms renewal, 750ms watchdog, impact/death priority, focus/scene/device guards and all other continuous effects unchanged. Mode21 remains a control. This is a delivery experiment, not yet a verified fix; low motor strength or device behavior could also explain the symptom. Two nonfatal shell impacts accepted in the log (5->3,15->12); ordinary death accepted, but no lethal shell exit observed, so mode21 fatal-shell path still needs gameplay validation. Test normal ride for several seconds, then acceleration, and whether the refresh causes perceptible pulses or gaps. No default change.
+
+
+## Default gameplay candidate after mode 22 hardware validation
+
+Owner log 20261218-001004 records 114 accepted shell start/refresh
+requests (device1 DS4:80, device2 PS3/XInput:16, device3 Xbox360:18),
+with explicit accepted stops between due renewals; 7 accepted shell
+impact requests, 4 boost requests and one ordinary death pulse.
+The owner confirmed sustained physical shell feedback on all three
+controllers and subsequently confirmed the fatal-shell and no-respawn
+feedback test. Fatal-shell validation is owner-reported; the supplied
+log does not independently record a fatal shell exit.
+
+With no RAYMAN2FIX_RUMBLE_PROBE override, select the combined mode-22
+delivery policy for normal gameplay: verified damage/death, softer
+helicopter, electric and authenticated shell ride/acceleration/impact
+with explicit shell refresh. Keep all amplitudes, timing, authentication,
+focus, scene, device, and impact priority guards unchanged. The expensive
+read-only shell discovery scan and currently unvalidated crush/rocket
+references remain explicit-probe-only, preserving all historical modes
+1–22; explicit 0 or invalid values disable motor output. Report the
+effective rumble mode and source independently of the general
+research_probes and launcher build fields. This is a candidate for
+owner testing without an environment override, not a main merge.

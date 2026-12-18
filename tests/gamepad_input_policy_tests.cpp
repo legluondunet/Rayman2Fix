@@ -1,6 +1,7 @@
 #include "rayman2fix/direct_level_policy.hpp"
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
+#include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_policy.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 using namespace r2fix;
 void check(bool v, const char* msg) { if (!v) throw std::runtime_error(msg); }
@@ -28,6 +30,23 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        constexpr auto normal=select_rumble_mode(false,L"");
+        static_assert(normal.mode==22u && !normal.explicit_probe &&
+                      !normal.shell_scan() && !normal.crush_enabled() &&
+                      !normal.rocket_enabled(), "normal mode uses validated effects, no research scan");
+        for(unsigned mode=1;mode<=22;++mode) {
+            const auto selected=select_rumble_mode(true,std::to_wstring(mode));
+            check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
+            check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
+            check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u),
+                  "unvalidated references retain only explicit mode behavior");
+        }
+        for(const auto invalid:{L"",L"0",L"00",L"23",L"99",L"222",L" 22",L"22x",L"abc"}) {
+            const auto selected=select_rumble_mode(true,invalid);
+            check(selected.mode==0u && selected.explicit_probe, "invalid and disabled overrides fail closed");
+        }
+    }
     {
         static_assert([] {
             r2fix::DcShellExitGate gate{};

@@ -33,6 +33,7 @@
 #include "rayman2fix/murfy_prompt_device.hpp"
 #include "rayman2fix/murfy_glyph_probe.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
+#include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
 #include "rayman2fix/dc_rumble_delivery.hpp"
@@ -7870,17 +7871,26 @@ void poll_sdl3_native() noexcept {
     }
     const auto transitions = gate.update(sample);
     update_murfy_prompt_probe(sample,transitions,pads.family());
-    // Explicit, one-shot hardware probe only. This is NOT a gameplay
-    // effect: a jump command is merely the operator's test trigger.
-    static const unsigned rumble_probe=[] {
+    // The absent override selects the validated gameplay feedback candidate.
+    // Explicit values preserve the old diagnostic modes (0 disables rumble).
+    static const auto rumble_selection=[] {
         wchar_t value[4]{};
+        SetLastError(ERROR_SUCCESS);
         const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
-        if(length==2 && value[0]==L'2' && value[1]>=L'0' && value[1]<=L'2')return 20u+unsigned(value[1]-L'0');
-        if(length==2 && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'9')
-            return 10u+unsigned(value[1]-L'0');
-        if(length!=1)return 0u;
-        return value[0]==L'1'?1u:value[0]==L'2'?2u:value[0]==L'3'?3u:value[0]==L'4'?4u:value[0]==L'5'?5u:value[0]==L'6'?6u:value[0]==L'7'?7u:value[0]==L'8'?8u:value[0]==L'9'?9u:0u;
+        const bool present=length!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        const auto selected=r2fix::select_rumble_mode(present,
+            length<4u?std::wstring_view(value,length):std::wstring_view{});
+        if(g_log) {
+            char msg[220]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s shell_scan=%u crush=%u rocket=%u",
+                selected.mode,selected.explicit_probe?"override":"default",
+                unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()));
+            log_line(msg);
+        }
+        return selected;
     }();
+    const auto rumble_probe=rumble_selection.mode;
     if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,
                                 rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
@@ -7904,9 +7914,9 @@ void poll_sdl3_native() noexcept {
         // the motors. The original modes keep their independent paths.
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
-            blocked || impact.requested,rumble_probe>=13u,rumble_probe>=14u,rumble_probe>=15u,rumble_probe>=17u,rumble_probe>=18u,
+            blocked || impact.requested,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
             rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe==22u);
-        if(rumble_probe>=16u)observe_shell_reference(foreground,context,scene,sample);
+        if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
         // reuse the existing death pulse, including its delivery policy.
         if(shell_exit.death() && !impact.death) {
