@@ -248,6 +248,9 @@ std::uint32_t configured_loading_transition_duration(const fs::path& ini) {
 bool configured_music_in_pause_menu(const fs::path& ini) {
     return read_ini_flag(ini,"Features","MusicInPauseMenu","1");
 }
+bool configured_gamepad_vibration(const fs::path& ini) {
+    return read_ini_flag(ini,"Features","GamepadVibration","1");
+}
 std::pair<std::uint32_t,std::uint32_t> render_resolution_for_display(
     std::uint32_t width,std::uint32_t height,bool classic_4_3) {
     if(width<640u || height<480u || width>16384u || height>8640u)
@@ -290,6 +293,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
     std::string current;
     bool graphics=false,features=false,aspect=false,force=false,skip=false,vsync=false;
     bool dialogue=false,cinematic=false,legacy=false,music=false,old_early_theme=false,old_skip_learn10=false;
+    bool vibration=false;
     bool obsolete_resolution=false,obsolete_skip_comments=false,loading_duration=false,loading_filter=false;
     for(const auto& text:raw) {
         std::string next;
@@ -320,6 +324,7 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         if(current=="FEATURES" && key=="REMOVEDIALOGUEBACKGROUNDS")dialogue=true;
         if(current=="FEATURES" && key=="REMOVECINEMATICBARS")cinematic=true;
         if(current=="FEATURES" && key=="MUSICINPAUSEMENU")music=true;
+        if(current=="FEATURES" && key=="GAMEPADVIBRATION")vibration=true;
         if(current=="FEATURES" && key=="LOADINGTRANSITIONDURATION")loading_duration=true;
         if(current=="FEATURES" && key=="EARLYTHEMEMUSICEXPERIMENTAL")old_early_theme=true;
         if(current=="FEATURES" && key=="REMOVEBLACKFRAMES")legacy=true;
@@ -339,13 +344,14 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         read_ini_flag(ini,"Graphics","Force4x3")) ? "4:3" : "Auto";
     if(loading_duration)(void)configured_loading_transition_duration(ini);
     if(loading_filter)(void)configured_loading_image_filter(ini);
-    if(aspect && vsync && loading_filter && !force && skip && dialogue && cinematic && music && loading_duration &&
+    if(vibration)(void)configured_gamepad_vibration(ini);
+    if(aspect && vsync && loading_filter && !force && skip && dialogue && cinematic && music && vibration && loading_duration &&
        !old_early_theme && !old_skip_learn10 && !legacy &&
        !obsolete_resolution && !obsolete_skip_comments)return;
     std::vector<std::string> output;
     std::string active;
     bool added_aspect=false,added_skip=false,added_dialogue=false,added_cinematic=false,added_music=false;
-    bool added_loading_duration=false,added_vsync=false,added_loading_filter=false;
+    bool added_loading_duration=false,added_vsync=false,added_loading_filter=false,added_vibration=false;
     const auto inject=[&]() {
         if(active=="GRAPHICS" && !vsync && !added_vsync) {
             output.emplace_back("; 1 = synchronize presentation to monitor refresh; 0 = off");
@@ -383,6 +389,11 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
             output.emplace_back("; Default 1; set 0 to restore original ESC pause music behavior");
             output.emplace_back("MusicInPauseMenu=1");
             added_music=true;
+        }
+        if(active=="FEATURES" && !vibration && !added_vibration) {
+            output.emplace_back("; 1 = enable gamepad vibrations; 0 = disable all motor feedback");
+            output.emplace_back("GamepadVibration=1");
+            added_vibration=true;
         }
         if(active=="FEATURES" && !loading_duration && !added_loading_duration) {
             output.emplace_back("; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)");
@@ -467,6 +478,8 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
         output.emplace_back("; 1 = continue level music throughout ESC, including verified early Theme handoffs");
         output.emplace_back("; Default 1; set 0 to restore original ESC pause music behavior");
         output.emplace_back("MusicInPauseMenu=1");
+        output.emplace_back("; 1 = enable gamepad vibrations; 0 = disable all motor feedback");
+        output.emplace_back("GamepadVibration=1");
         output.emplace_back("; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)");
         output.emplace_back("LoadingTransitionDuration="+std::to_string(kDefaultLoadingTransitionDuration));
     }

@@ -40,6 +40,8 @@ bool configured_skip_learn10(const std::filesystem::path& rayman2fix_ini);
 bool configured_remove_dialogue_backgrounds(const std::filesystem::path& rayman2fix_ini);
 bool configured_remove_cinematic_bars(const std::filesystem::path& rayman2fix_ini);
 bool configured_music_in_pause_menu(const std::filesystem::path& rayman2fix_ini);
+// Gamepad motor feedback defaults to enabled; buttons/axes are independent.
+bool configured_gamepad_vibration(const std::filesystem::path& rayman2fix_ini);
 
 // Nominal loading-screen duration in milliseconds; 0 disables extra pacing.
 constexpr std::uint32_t kDefaultLoadingTransitionDuration=1500;

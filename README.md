@@ -127,6 +127,7 @@ SkipCinematics=1
 RemoveDialogueBackgrounds=1
 RemoveCinematicBars=1
 MusicInPauseMenu=1
+GamepadVibration=1
 LoadingTransitionDuration=1500
 ```
 
@@ -139,6 +140,7 @@ LoadingTransitionDuration=1500
 | RemoveDialogueBackgrounds | Hide native dialogue rectangles |
 | RemoveCinematicBars | Expand recognized cinematic viewports, not 4:3 sidebars |
 | MusicInPauseMenu | Keep native level music during ESC pause |
+| GamepadVibration | 1 (default) enables gamepad vibration; 0 disables all motor feedback without affecting controller buttons or sticks. Restart the game to apply changes. |
 | LoadingImageFilter | Original = previous bilinear behavior; Bicubic or Lanczos3 (default) = direct output-size interpolation of authenticated original loading art, with native progress/unknown pixels preserved via the previous linear sampling path. Unsupported frames fall back automatically. |
 | LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 1500 targets 1.5 seconds across native progress updates; actual loading time may differ. The authenticated first Ubisoft startup image is held for this duration after its first successful presentation, once per launch. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
 | Log | 1 for diagnostics; 0 leaves existing logs untouched |
@@ -238,3 +240,20 @@ No copyrighted game assets, commercial executables or private patch
 payloads are distributed in the public build.
 
 Maintained by legluondunet, assisted by ChatGPT (OpenAI).
+
+### Experimental direct-map testing
+
+For development and reproducing a gameplay issue, use the normal verified
+launcher with `--level bast_22` (case-insensitive map ID). On Wine:
+`wine Rayman2Fix.exe --level bast_22`. Run `--list-levels` for the
+supported PC map IDs. The first playable map (`learn_10`, special story
+handover) and the balloon cinematic (`ball`) are excluded. This starts
+a fresh test session and requests the map once from the authenticated
+native main menu after its initialization. It uses the existing deferred
+native level-change API, never edits original game assets or save files,
+and refuses unknown executable fingerprints. Do not save an experimental
+session over a normal game: skipped earlier story events may leave game
+progress incomplete. This does not load an existing save or teleport to
+arbitrary coordinates inside a map. Arrival is logged in the runtime log.
+Only the native request function has been statically verified; actual
+map entry and playability still require Windows/Wine tests.

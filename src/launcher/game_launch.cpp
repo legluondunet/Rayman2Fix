@@ -1,4 +1,5 @@
 #include "rayman2fix/game_launch.hpp"
+#include "rayman2fix/direct_level_policy.hpp"
 #include "rayman2fix/install_layout.hpp"
 #include "rayman2fix/gog_offline.hpp"
 #include "rayman2fix/gog_hook_diagnostics.hpp"
@@ -231,6 +232,13 @@ ChildProcessResult run_child_process(
 
     // GameFrame uses GLIDE_SIZE for physical output and our pinned-source
     // extension RAYMAN2FIX_FPS_LIMIT for producer-side grBufferSwap pacing.
+    ScopedChildEnvironment direct_map(L"RAYMAN2FIX_DIRECT_LEVEL");
+    if(!display.direct_level.empty()) {
+        if(display.skip_executable_precheck || r2fix::direct_level_name(display.direct_level)!=std::string_view(display.direct_level))
+            return {false,0,ERROR_INVALID_PARAMETER};
+        if(!direct_map.set(std::wstring(display.direct_level.begin(),display.direct_level.end())))
+            return {false,0,direct_map.error()};
+    } else if(!direct_map.set(L""))return {false,0,direct_map.error()};
     ScopedChildEnvironment glide_size(L"GLIDE_SIZE");
     ScopedChildEnvironment fps_limit(L"RAYMAN2FIX_FPS_LIMIT");
     ScopedChildEnvironment vsync(L"RAYMAN2FIX_VSYNC");
@@ -276,6 +284,7 @@ ChildProcessResult run_child_process(
                                         nullptr, nullptr, FALSE, 0, nullptr,
                                         cwd.c_str(), &startup, &raw);
     const DWORD spawn_error = created ? 0 : GetLastError();
+    direct_map.restore();
     cinematic_probe.restore();
     glide_probe.restore();
     loading_duration.restore();
@@ -294,7 +303,7 @@ ChildProcessResult run_child_process(
             display.output_width, display.output_height, display.log_enabled,
             display.skip_cinematics, display.skip_learn10, display.remove_dialogue_backgrounds,
             display.remove_cinematic_bars, display.music_in_pause_menu,
-            display.classic_4_3);
+            display.classic_4_3, display.gamepad_vibration);
     }
 
     if (display.borderless) {
@@ -390,6 +399,8 @@ int launch_verified_game(Startup& startup, bool verify) {
         configured_remove_cinematic_bars(startup.ini_path());
     display.music_in_pause_menu = !unchecked_without_ini &&
         configured_music_in_pause_menu(startup.ini_path());
+    display.gamepad_vibration = unchecked_without_ini ||
+        configured_gamepad_vibration(startup.ini_path());
     display.enable_fov = true;
     display.fps_limit = unchecked_without_ini
         ? 60u : configured_fps_limit(startup.ini_path());
@@ -398,6 +409,11 @@ int launch_verified_game(Startup& startup, bool verify) {
         configured_loading_transition_duration(startup.ini_path());
     display.loading_image_filter = unchecked_without_ini ? "Lanczos3" : configured_loading_image_filter(startup.ini_path());
     display.skip_executable_precheck = !verify;
+    if(verify)display.direct_level=startup.direct_level();
+    if(!display.direct_level.empty()) {
+        startup.log("DIRECT-LEVEL: experimental target="+display.direct_level+"; fresh session, no save edits by launcher");
+        std::cout << "Direct map test: " << display.direct_level << "\n" << std::flush;
+    }
     display.log_enabled = startup.logging_enabled();
     if (verify) ensure_rayman2_dpi_manifest(root);
     const auto aspect = static_cast<double>(content.first) /
@@ -437,6 +453,7 @@ int launch_verified_game(Startup& startup, bool verify) {
                 (display.remove_dialogue_backgrounds ? "1 (verified native dialogue filter)" : "0"));
     startup.log(std::string("FEATURES: RemoveCinematicBars=") +
                 (display.remove_cinematic_bars ? "1 (experimental GLI letterbox filter)" : "0"));
+    startup.log(std::string("FEATURES: GamepadVibration=")+(display.gamepad_vibration?"1":"0"));
     startup.log("GRAPHICS: LoadingImageFilter="+display.loading_image_filter);
     startup.log("FEATURES: LoadingTransitionDuration=" + std::to_string(display.loading_transition_duration) + " ms (nominal loading cadence; 0 disables extra pacing)");
     startup.log(std::string("VSYNC: requested=")+(display.vsync?"1":"0")+" (GameFrame WGL swap interval)");

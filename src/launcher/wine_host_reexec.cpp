@@ -58,7 +58,7 @@ struct OwnedWineUnixName {
 
 std::optional<int> maybe_reexec_with_wine_host_audio(
     const std::filesystem::path& launcher, bool normal_launch,
-    bool already_relaunched, bool verbose) {
+    bool already_relaunched, bool verbose, const std::string& direct_level) {
 #ifdef _WIN32
     const auto policy=select_wine_host_audio(normal_launch,wine_detected(),
         has_any_pulse_latency_setting(),already_relaunched);
@@ -102,6 +102,7 @@ std::optional<int> maybe_reexec_with_wine_host_audio(
         "--wine-audio-host-ready"
     };
     if(verbose)args.emplace_back("--verbose");
+    if(!direct_level.empty()){args.emplace_back("--level");args.push_back(direct_level);}
     std::vector<char*> argv;
     argv.reserve(args.size()+1);
     for(auto& arg:args)argv.push_back(arg.data());
@@ -122,6 +123,7 @@ std::optional<int> maybe_reexec_with_wine_host_audio(
     (void)normal_launch;
     (void)already_relaunched;
     (void)verbose;
+    (void)direct_level;
 #endif
     return std::nullopt;
 }

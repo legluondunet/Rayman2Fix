@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <intrin.h>
 #include "rayman2fix/fov_math.hpp"
+#include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/options_parser_policy.hpp"
 #include "rayman2fix/sha256.hpp"
 #include "rayman2fix/hud_math.hpp"
@@ -27,8 +28,16 @@
 #endif
 #include "rayman2fix/game_window_icon.hpp"
 #include "rayman2fix/render_poll_gate.hpp"
+#include "rayman2fix/direct_level_policy.hpp"
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 #include "rayman2fix/sdl_gamepads.hpp"
+#include "rayman2fix/murfy_prompt_device.hpp"
+#include "rayman2fix/murfy_glyph_probe.hpp"
+#include "rayman2fix/rumble_damage_policy.hpp"
+#include "rayman2fix/rumble_mode_policy.hpp"
+#include "rayman2fix/rumble_helicopter_probe.hpp"
+#include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -110,7 +119,6 @@
 
 namespace {
 constexpr bool kResearchProbes=RAYMAN2FIX_RESEARCH_PROBES != 0;
-constexpr DWORD kConfigMagic = 0x32584652; // "RFX2" in little endian
 constexpr DWORD kOriginalTimestamp = 0x3807B68B;
 // Verified by the owner's CD runtime byte fingerprint (12 November 2026):
 // 0x4710C0 starts with two complete x86 instructions (3+4 bytes);
@@ -320,6 +328,7 @@ float g_hud_scale = 1.0f;
 bool g_skip_cinematics = false;
 bool g_remove_dialogue_backgrounds = false;
 bool g_remove_cinematic_bars = false;
+bool g_gamepad_vibration = false; // initialized from the verified launcher payload
 std::atomic<unsigned> g_hidden_dialogue_frames{0};
 std::atomic<unsigned> g_hidden_cinematic_bars{0};
 // Native GLI viewport masks are a separate producer from 2D percent quads.
@@ -402,6 +411,8 @@ Bottom2DStats g_native_bottom_2d[4];
 // driver vertices, without changing the existing thread-local
 // double-correction bypass. Native 2D callbacks are synchronous.
 thread_local unsigned g_current_native_route=3;
+// Diagnostic tag is captured on the calling thread, before Glide queues a triangle.
+thread_local bool g_murfy_native_glyph_draw=false;
 #if defined(RAYMAN2FIX_GRAPHICS_INFO_PROTO) && RAYMAN2FIX_GRAPHICS_INFO_PROTO
 // The original native glyph percent-call and the colored driver call are
 // synchronous on the same render thread. Do not infer target glyphs from
@@ -484,21 +495,6 @@ std::atomic<bool> g_uv_corrected{false};
 std::atomic<bool> g_color_corrected{false};
 volatile LONG g_hud_worker_started = 0;
 
-struct RuntimeOptions {
-    DWORD size;
-    DWORD magic;
-    DWORD output_width;
-    DWORD output_height;
-    DWORD logging;
-    DWORD skip_cinematics;
-    DWORD remove_dialogue_backgrounds;
-    DWORD remove_cinematic_bars;
-    DWORD music_in_pause_menu;
-    DWORD skip_learn10;
-    DWORD classic_4_3;
-};
-static_assert(sizeof(RuntimeOptions)==44u,
-              "Rayman2Fix x86 runtime ABI size mismatch");
 
 bool valid_angle(float v) {
     return std::isfinite(v) && v > 0.05f && v < 3.0f;
@@ -5364,6 +5360,96 @@ int intro_next_level_status(std::uintptr_t base) {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 std::uint32_t sdl_fresh_actions(r2fix::PadContext expected) noexcept;
 #endif
+// Explicit one-shot test route. RequestLevel is the same deferred
+// engine API used by the existing intro transition. No direct writes to
+// engine state, no save-file edits, and no retry on failed acknowledgement.
+bool poll_direct_level_launch() noexcept {
+    static const std::string_view target=[]() noexcept -> std::string_view {
+        wchar_t raw[30]{};
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_DIRECT_LEVEL",raw,30);
+        if(!n || n>=30)return {};
+        char ascii[30]{};
+        for(DWORD i=0;i<n;++i) {
+            if(raw[i]>127)return {};
+            ascii[i]=char(raw[i]);
+        }
+        return r2fix::direct_level_name(std::string_view(ascii,n));
+    }();
+    if(target.empty())return false;
+    static r2fix::DirectLevelGate gate{};
+    static bool sent=false,finished=false,reported=false;
+    static DWORD sent_at=0;
+    if(finished)return false;
+    const auto now=GetTickCount();
+    const auto base=intro_game_base();
+    if(!base || g_game_camera_thread_id.load(std::memory_order_acquire)!=GetCurrentThreadId())return false;
+    const auto mode=intro_native_engine_mode(base);
+    char current[30]{};
+    SIZE_T got=0;
+    const bool current_ok=ReadProcessMemory(GetCurrentProcess(),
+        reinterpret_cast<const void*>(base+kLevelNameRva),current,sizeof(current),&got) &&
+        got==sizeof(current) && std::memchr(current,0,sizeof(current));
+    if(sent) {
+        if(current_ok && r2fix::pad_scene_equal(current,target) && mode==int(kIntroEnginePlaying)) {
+            finished=true;
+            log_line("RUNTIME-DIRECT-LEVEL: reached requested map in native Playing");
+        } else if(DWORD(now-sent_at)>=20000u) {
+            finished=true;
+            log_line("RUNTIME-DIRECT-LEVEL: arrival not confirmed; no retry");
+        }
+        return false;
+    }
+    if(!reported) {
+        reported=true;
+        char msg[100]{};
+        std::snprintf(msg,sizeof(msg),"RUNTIME-DIRECT-LEVEL: armed target=%s",target.data());
+        log_line(msg);
+    }
+    bool menu_ready=false;
+#if defined(RAYMAN2FIX_GRAPHICS_MENU_TRACE) && RAYMAN2FIX_GRAPHICS_MENU_TRACE
+    if(current_ok && _stricmp(current,"menu")==0 &&
+       mode==int(kIntroEnginePlaying) && game_window_is_foreground() &&
+       intro_next_level_status(base)==0) {
+        r2fix::MenuAiModel model{};
+        r2fix::MenuAiState state{};
+        menu_ready=r2fix::get_verified_menu_controller(model,state) && state.normal==6 && state.reflex>=0;
+    }
+#endif
+    if(!gate.update(menu_ready,now))return false;
+    // Verify the exact x86 request function through its native mode-6
+    // branch and return. Independently measured from the owner's CD EXE:
+    // RVA 54D0..557C inclusive (173 bytes), FNV-1a DBEA3CAD.
+    BYTE code[173]{};
+    SIZE_T count=0;
+    std::uint32_t hash=2166136261u;
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused PE layout");return false;
+    }
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->OptionalHeader.SizeOfImage<kIntroNextLevelRva+30u ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(base+kRequestLevelRva),code,sizeof(code),&count) ||
+       count!=sizeof(code)) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused executable layout");return false;
+    }
+    for(auto byte:code)hash=(hash^byte)*16777619u;
+    if(hash!=0xDBEA3CADu) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused native function fingerprint");return false;
+    }
+    if(intro_native_engine_mode(base)!=int(kIntroEnginePlaying) ||
+       intro_next_level_status(base)!=0) {
+        finished=true;log_line("RUNTIME-DIRECT-LEVEL: refused concurrent transition");return false;
+    }
+    sent=true;sent_at=now;
+    reinterpret_cast<RequestLevel>(base+kRequestLevelRva)(target.data(),0);
+    char msg[180]{};
+    std::snprintf(msg,sizeof(msg),"RUNTIME-DIRECT-LEVEL: dispatched target=%s mode_after=%d; await native arrival",
+        target.data(),intro_native_engine_mode(base));
+    log_line(msg);
+    return true;
+}
 // Read-only Jail_20 command-chain diagnostic. GOG data fingerprints,
 // never an input override, scene function call, or write to game memory.
 // Pointers are only cached while the same level is in native Playing.
@@ -6136,12 +6222,52 @@ std::atomic<DWORD> g_sdl_input_owner{0};
 // Read-only identity of the already selected SDL gamepad for GameFrame's
 // loading renderer. No cross-thread access to the owner-thread input cache.
 std::atomic<std::uint32_t> g_sdl_loading_device{0};
+// Device selection readback for tutorial text and known glyph art.
+std::atomic<unsigned> g_murfy_prompt_device{0};
+unsigned murfy_runtime_mode() noexcept {
+    static const unsigned mode=[] {
+        wchar_t value[4]{};
+        SetLastError(ERROR_SUCCESS);
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4);
+        const bool present=n!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        return r2fix::murfy_session_mode(present,n,value[0]);
+    }();
+    return mode;
+}
+void update_murfy_prompt_probe(const r2fix::PadSample& sample,
+    const r2fix::PadTransitions& transitions,r2fix::PadLabelFamily family) noexcept {
+    if(!r2fix::murfy_device_selection(murfy_runtime_mode()))return;
+    using D=r2fix::MurfyPromptDevice;
+    static r2fix::MurfyPromptSelection selection;
+    const bool scope=r2fix::murfy_prompt_scope(sample.foreground,sample.context);
+    bool keyboard=false;
+    // Only the game's foreground, gameplay controls; no key values logged.
+    // These are a limited diagnostic set, not a production binding inventory.
+    if(scope)for(int key:{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_SPACE,VK_CONTROL,
+                         int('A'),int('Q'),int('Z'),int('W')})
+        if(GetAsyncKeyState(key)&0x8000){keyboard=true;break;}
+    // Confirm/cancel/navigation in the verified menus also establish the
+    // prompt family before the first tutorial on direct map entry.
+    if(scope && (sample.context==r2fix::PadContext::menu || sample.context==r2fix::PadContext::pause_menu))
+        keyboard=keyboard || (GetAsyncKeyState(VK_RETURN)&0x8000) || (GetAsyncKeyState(VK_ESCAPE)&0x8000);
+    const bool active=transitions.held!=0 ||
+        transitions.movement.x!=0 || transitions.movement.y!=0;
+    const D type=family==r2fix::PadLabelFamily::playstation?D::playstation:
+        family==r2fix::PadLabelFamily::xbox?D::xbox:D::generic;
+    const auto current=static_cast<unsigned>(selection.update(scope,sample.connected,
+        sample.device_id,type,active,keyboard));
+    const auto old=g_murfy_prompt_device.exchange(current,std::memory_order_acq_rel);
+    if(old!=current) {
+        char line[160]{};
+        std::snprintf(line,sizeof(line),"RUNTIME-MURFY-DEVICE: from=%u to=%u context=%u diagnostic-only=%u",old,current,unsigned(sample.context),unsigned(murfy_runtime_mode()!=8u));
+        log_line(line);
+    }
+}
 r2fix::PadContext g_sdl_input_context = r2fix::PadContext::inactive;
 std::uint32_t g_sdl_input_scene = 0;
 std::uint32_t g_sdl_input_actions = 0;
 r2fix::PadMovement g_sdl_input_movement{};
 DWORD g_sdl_input_tick = 0;
-thread_local bool g_sdl_native_joystick_owned=false;
 thread_local r2fix::TargetedPadTrace g_targeted_pad_trace;
 const char* targeted_pad_name(r2fix::PadAction action) noexcept {
     using r2fix::PadAction;
@@ -6708,36 +6834,82 @@ float __cdecl ipt_gameplay_y(void* entry) { return ipt_gameplay_axis(entry,true)
 // calculates directional bits (497050) and history (4970C0).
 // Neutralize that normalized output only; keep COM acquisition, status,
 // keyboard GetDeviceState(256), and the native direction/history logic.
+// The approved original engine can store mutable state in existing RWX
+// regions under Wine (also observed by the intro replay audit). Accept
+// already writable RW/RWX pages only; never change page permissions.
+constexpr bool native_joystick_writable_page(DWORD protection) noexcept {
+    const auto access=protection&0xffu;
+    return !(protection&(PAGE_GUARD|PAGE_NOACCESS)) &&
+           (access==PAGE_READWRITE || access==PAGE_EXECUTE_READWRITE);
+}
+static_assert(native_joystick_writable_page(PAGE_READWRITE));
+static_assert(native_joystick_writable_page(PAGE_EXECUTE_READWRITE));
+static_assert(!native_joystick_writable_page(PAGE_READWRITE|PAGE_GUARD));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_READWRITE|PAGE_GUARD));
+static_assert(!native_joystick_writable_page(PAGE_NOACCESS));
+static_assert(!native_joystick_writable_page(PAGE_READONLY));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_READ));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE));
+static_assert(!native_joystick_writable_page(PAGE_WRITECOPY));
+static_assert(!native_joystick_writable_page(PAGE_EXECUTE_WRITECOPY));
 using NativeJoystickPoll=unsigned short (__cdecl*)(void*);
-unsigned short __cdecl sdl_owned_joystick_poll(void* device) noexcept {
+unsigned short __cdecl exclusive_sdl3_joystick_poll(void* device) noexcept {
     const auto original=reinterpret_cast<NativeJoystickPoll>(intro_game_base()+0x96DE0u);
     const auto result=original(device);
-    if(result!=1u || !g_sdl_native_joystick_owned ||
-       g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||
-       DWORD(GetTickCount()-g_sdl_input_tick)>100u ||
-       !game_window_is_foreground() ||
-       g_sdl_input_context==r2fix::PadContext::inactive ||
-       g_sdl_input_context==r2fix::PadContext::cinematic) return result;
+    // Disable native joystick output regardless of SDL3 connection,
+    // foreground, initialization or semantic context. SDL3 alone owns
+    // controller commands; its existing delivery/focus gate is separate.
+    static std::atomic<bool> entered{false}, failed_poll{false},
+        unreadable{false}, unwritable{false}, reported{false};
+    if(!entered.exchange(true))
+        log_line("RUNTIME-SDL3: native-joystick-poll=entered policy=exclusive-sdl3");
+    if(result!=1u) {
+        if(!failed_poll.exchange(true)) {
+            char msg[128]{};
+            std::snprintf(msg,sizeof(msg),"RUNTIME-SDL3: native-joystick-poll=non-success result=%u",unsigned(result));
+            log_line(msg);
+        }
+        return result;
+    }
     std::uint32_t state=0;
     std::uint32_t words[9]{};
     const auto ptr=reinterpret_cast<std::uintptr_t>(device);
     if(!ipt_read(ptr+8u,&state,4) || !state ||
-       !ipt_read(state,words,sizeof(words)))return result;
-    if(!r2fix::neutralize_native_joystick(true,true,true,true,words,9))return result;
+       !ipt_read(state,words,sizeof(words))) {
+        if(!unreadable.exchange(true))
+            log_line("RUNTIME-SDL3: native-joystick-neutralization=refused reason=unreadable-state");
+        return result;
+    }
+    if(!r2fix::neutralize_native_joystick(true,words,9))return result;
     // Write only the two verified ranges, never flags/direction bits.
     // Direction/history are recomputed by the original caller.
     MEMORY_BASIC_INFORMATION page{};
-    if(VirtualQuery(reinterpret_cast<void*>(state),&page,sizeof(page))!=sizeof(page) ||
-       page.State!=MEM_COMMIT || (page.Protect&(PAGE_GUARD|PAGE_NOACCESS)) ||
-       (page.Protect&0xffu)!=PAGE_READWRITE ||
-       std::uintptr_t(state)<reinterpret_cast<std::uintptr_t>(page.BaseAddress) ||
-       page.RegionSize<sizeof(words) ||
-       std::uintptr_t(state)-reinterpret_cast<std::uintptr_t>(page.BaseAddress)>page.RegionSize-sizeof(words))
+    const bool queried=VirtualQuery(reinterpret_cast<void*>(state),&page,sizeof(page))==sizeof(page);
+    const auto base=reinterpret_cast<std::uintptr_t>(page.BaseAddress);
+    const bool bounded=queried && std::uintptr_t(state)>=base &&
+        page.RegionSize>=sizeof(words) &&
+        std::uintptr_t(state)-base<=page.RegionSize-sizeof(words);
+    if(!queried || page.State!=MEM_COMMIT ||
+       !native_joystick_writable_page(page.Protect) || !bounded) {
+        if(!unwritable.exchange(true)) {
+            char msg[224]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3: native-joystick-neutralization=refused reason=unwritable-state queried=%u committed=%u protect=0x%lX bounds=%u",
+                unsigned(queried),unsigned(page.State==MEM_COMMIT),
+                static_cast<unsigned long>(page.Protect),unsigned(bounded));
+            log_line(msg);
+        }
         return result;
+    }
     std::memcpy(reinterpret_cast<void*>(state+4u),words+1,4u);
     std::memcpy(reinterpret_cast<void*>(state+12u),words+3,24u);
-    static bool reported=false;
-    if(!reported){reported=true;log_line("RUNTIME-SDL3: native-joystick-neutralized=1 source=retail-DirectInput-poll96DE0 keyboard=preserved");}
+    if(!reported.exchange(true)) {
+        char msg[200]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3: native-joystick-neutralized=1 source=retail-DirectInput-poll96DE0 policy=exclusive-sdl3 keyboard=preserved protect=0x%lX",
+            static_cast<unsigned long>(page.Protect));
+        log_line(msg);
+    }
     return result;
 }
 void install_ipt_gameplay_hooks() {
@@ -6755,7 +6927,7 @@ void install_ipt_gameplay_hooks() {
         {0x2E7ADu,{0xE8,0x0E,0x03,0x00,0x00},reinterpret_cast<std::uintptr_t>(&ipt_gameplay_predicate)},
         {0x6E755u,{0xE8,0x76,0x01,0xFC,0xFF},reinterpret_cast<std::uintptr_t>(&ipt_gameplay_x)},
         {0x6E774u,{0xE8,0x57,0x01,0xFC,0xFF},reinterpret_cast<std::uintptr_t>(&ipt_gameplay_y)},
-        {0x96ACAu,{0xE8,0x11,0x03,0x00,0x00},reinterpret_cast<std::uintptr_t>(&sdl_owned_joystick_poll)}
+        {0x96ACAu,{0xE8,0x11,0x03,0x00,0x00},reinterpret_cast<std::uintptr_t>(&exclusive_sdl3_joystick_poll)}
     };
     // Verify all sites before changing any, then acquire all protections.
     for(const auto& s:sites)if(std::memcmp(base+s.rva,s.expected,5)!=0) {
@@ -6782,6 +6954,813 @@ void install_ipt_gameplay_hooks() {
     for(unsigned i=site_count;i>0;--i) { DWORD ignored=0; VirtualProtect(base+sites[i-1].rva,5,prot[i-1],&ignored); }
     g_ipt_hooks_installed=true;
     log_line("RUNTIME-SDL3: IPT-hooks-installed=1 predicate+two-analog-consumers+native-joystick-poll scope=verified-playable-levels");
+}
+
+// Opt-in read-only observation. The documented PC StandardGame layout
+// distinguishes current/max/max-max health (0x21/22/23). The live
+// Rayman root and actor backlink are checked on each observation.
+// Behaviour 14 is a research candidate, not an authorized effect site.
+struct RumbleImpactRequest {
+    bool requested=false, death=false;
+    std::uint32_t device=0,scene=0;
+    unsigned hp=0;
+    int behaviour=-1;
+    unsigned duration() const noexcept {
+        return death?r2fix::SdlGamepads::death_rumble_ms:250u;
+    }
+};
+bool emit_rumble_impact(const RumbleImpactRequest& r,r2fix::SdlGamepads& pads) noexcept {
+    if(!r.requested)return false;
+    static unsigned reports=0;
+    const std::uint16_t low=r.death?65535u:49152u, high=r.death?32768u:49152u;
+    const bool ok=pads.rumble(low,high,r.duration(),r.death);
+    if(g_log && reports<240u) {
+        char msg[240]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-%s: result=%s device=%u scene=%u hp=%u behaviour=%d duration_ms=%u low=%u high=%u pilot=1",
+            r.death?"DEATH":"DAMAGE",ok?"accepted":"unavailable",unsigned(r.device),unsigned(r.scene),
+            r.hp,r.behaviour,r.duration(),unsigned(low),unsigned(high));
+        log_line(msg); ++reports;
+    }
+    return ok;
+}
+void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
+                              std::uint32_t scene,const r2fix::PadSample& sample,
+                              r2fix::SdlGamepads& pads,bool pilot,bool include_death=false,
+                              RumbleImpactRequest* deferred=nullptr) noexcept {
+    struct Observation {
+        std::uint32_t scene=0,so=0,model=0;
+        int hp=-1,max=-1,cap=-1,behaviour=-1;
+    };
+    static Observation previous{};
+    static unsigned reports=0;
+    static r2fix::RumbleDamageGate damage_gate;
+    if(deferred)*deferred={};
+    if(!pilot && (!g_log || reports>=240u)) return;
+    if(!foreground || context!=r2fix::PadContext::gameplay || !scene) {
+        previous={};
+        damage_gate.update({});
+        return;
+    }
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    std::uint32_t ray=0,family=0,model=0,personal=0;
+    Jail20TraceActor actor{};
+    std::uint8_t hp=0,max_hp=0,cap=0;
+    if(!base || !read_u32(base+kRaymanSuperObjectRva,ray) ||
+       !jail20_actor(ray,actor) ||
+       !jail20_field(actor.standard,0,family) ||
+       !jail20_field(actor.standard,4,model) ||
+       !jail20_field(actor.standard,8,personal) ||
+       actor.standard>0xffffffffu-0x23u ||
+       !read_u8(std::uintptr_t(actor.standard)+0x21u,hp) ||
+       !read_u8(std::uintptr_t(actor.standard)+0x22u,max_hp) ||
+       !read_u8(std::uintptr_t(actor.standard)+0x23u,cap)) {
+        previous={};
+        damage_gate.update({});
+        return;
+    }
+    const int behaviour=jail20_behaviour(actor);
+    if(behaviour<0) { previous={}; damage_gate.update({}); return; }
+    bool damage_requested=false,death_requested=false;
+    if(pilot) {
+        // This live identity and behaviour count were confirmed in the
+        // owner's retail log. Other models/unknown layouts fail closed.
+        r2fix::RumbleHealthSample health{};
+        if(family==0 && model==0 && personal==0 && actor.count==46 &&
+           sample.connected && sample.device_id)
+            health={scene,ray,actor.model,sample.device_id,int(hp),int(max_hp),int(cap),behaviour};
+        const bool requested=damage_gate.update(health,include_death);
+        death_requested=requested && hp==0;
+        damage_requested=requested && hp>0;
+        if(requested) {
+            // Previous HP-edge pilot amplitudes, not exact Dreamcast effects.
+            const RumbleImpactRequest impact{true,death_requested,sample.device_id,scene,unsigned(hp),behaviour};
+            if(deferred)*deferred=impact;
+            else emit_rumble_impact(impact,pads);
+        }
+    }
+    const bool baseline=previous.scene!=scene || previous.so!=ray ||
+                        previous.model!=actor.model || previous.hp<0;
+    const bool health_changed=hp!=previous.hp || max_hp!=previous.max || cap!=previous.cap;
+    const bool hit_candidate_edge=(behaviour==14)!=(previous.behaviour==14);
+    if(g_log && reports<240u && (baseline || health_changed || hit_candidate_edge)) {
+        char msg[360]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u pilot=%u damage_requested=%u death_requested=%u diagnostic-only=1",
+            static_cast<unsigned long>(GetTickCount()),unsigned(scene),
+            unsigned(family),unsigned(model),unsigned(personal),unsigned(actor.count),
+            unsigned(hp),unsigned(max_hp),unsigned(cap),behaviour,
+            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline),unsigned(pilot),unsigned(damage_requested),unsigned(death_requested));
+        log_line(msg);
+        ++reports;
+    }
+    previous={scene,ray,actor.model,int(hp),int(max_hp),int(cap),behaviour};
+}
+
+// Mode 7: authenticate the loaded helicopter rule without changing the
+// native interpreter or issuing any motor request. Behaviour edges are
+// observations only: they are not proof that any of its four branches ran.
+void observe_rumble_helicopter_rule(bool foreground,r2fix::PadContext context,
+                                   std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
+    static std::uint32_t last_scene=0,last_model=0,last_device=0;
+    static int previous=-1;
+    static bool matched=false;
+    static unsigned reports=0;
+    if(!g_log || reports>=120u) return;
+    if(!foreground || context!=r2fix::PadContext::gameplay || !scene ||
+       !sample.connected || !sample.device_id) {
+        last_scene=last_model=last_device=0; previous=-1; matched=false;
+        return;
+    }
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    std::uint32_t ray=0;
+    Jail20TraceActor actor{};
+    if(!base || !read_u32(base+kRaymanSuperObjectRva,ray) ||
+       !jail20_actor(ray,actor) || actor.count!=46 || !jail20_ids(actor,0,0,0)) {
+        last_scene=last_model=last_device=0; previous=-1; matched=false;
+        return;
+    }
+    if(scene!=last_scene || actor.model!=last_model || sample.device_id!=last_device) {
+        last_scene=scene; last_model=actor.model; last_device=sample.device_id;
+        previous=-1;
+        r2fix::HelicopterRuleFingerprint fp{};
+        std::uint32_t nodes=0;
+        if(jail20_rule(actor,4,0,nodes) && nodes<=0xffffffffu-254u*8u) {
+            for(unsigned i=0;i<254u;++i) {
+                std::uint32_t v=0;
+                std::uint8_t d=0,t=0;
+                const auto at=std::uintptr_t(nodes)+8u*i;
+                if(!read_u32(at,v) || !read_u8(at+6,d) || !read_u8(at+7,t) ||
+                   !fp.add(v,d,t) || fp.complete) break;
+            }
+        }
+        matched=fp.matched();
+        char msg[220]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-HELICO: scene=%u nodes=%u complete=%u shape=%08X scalar=%08X matched=%u diagnostic-only=1",
+            unsigned(scene),fp.nodes,unsigned(fp.complete),unsigned(fp.shape),
+            unsigned(fp.scalar),unsigned(matched));
+        log_line(msg); ++reports;
+    }
+    const int current=jail20_behaviour(actor);
+    if(matched && current>=0 && current!=previous &&
+       (current==4 || previous==4) && reports<120u) {
+        char msg[160]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-HELICO: scene=%u previous=%d behaviour=%d diagnostic-only=1",
+            unsigned(scene),previous,current);
+        log_line(msg); ++reports;
+    }
+    previous=current;
+}
+
+// Modes 10/11: read-only behaviour reference. Never install the private
+// script or change the native interpreter. Use the same SDL delivery path
+// and original low/strong amplitudes to isolate branch selection from
+// actuator repeatability. Do not enable by default.
+// Mode 16: read-only discovery in the owner-supplied rodeo_10 scene.
+// A matching Perso variable is a correlation, not yet rider ownership.
+// Do not modify the shell or issue any shell motor command.
+template<std::size_t N>
+bool read_shell_rule(std::uint32_t nodes,std::array<r2fix::DcPcScriptNode,N>& out) noexcept {
+    SIZE_T got=0;
+    return nodes>=0x10000u && nodes<=0xffffffffu-sizeof(out) &&
+        ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(nodes)),
+                          out.data(),sizeof(out),&got) && got==sizeof(out);
+}
+bool authenticate_shell_model(const Jail20TraceActor& a,int& ride,int& destroy) noexcept {
+    ride=destroy=-1;
+    if(a.count!=21u)return false;
+    for(unsigned b=0;b<a.count;++b) {
+        std::uint32_t n=0;
+        if(!jail20_rule(a,b,0,n))continue;
+        if(n<=0xffffffffu-179u*8u &&
+           jail20_node(n,178,0,0,8)) {
+            r2fix::DcShellRideOriginal source{};
+            if(read_shell_rule(n,source) && r2fix::authenticate_dc_shell_ride(source)) {
+                if(ride>=0)return false;
+                ride=int(b);
+            }
+        }
+        if(n<=0xffffffffu-108u*8u &&
+           jail20_node(n,0,11,1,2) && jail20_node(n,107,0,0,8)) {
+            r2fix::DcShellDestroyOriginal source{};
+            if(read_shell_rule(n,source) && r2fix::authenticate_dc_shell_destroy(source)) {
+                if(destroy>=0)return false;
+                destroy=int(b);
+            }
+        }
+    }
+    return ride>=0 && destroy>=0 && ride!=destroy;
+}
+struct ShellLinkSummary {
+    int first=-1,count=-1;
+};
+ShellLinkSummary shell_perso_links(const Jail20TraceActor& a,std::uint32_t target) noexcept {
+    std::uint32_t mem=0,ref=0,decl=0,infos=0,bytes=0,buffer=0;
+    std::uint8_t count=0;
+    if(!target || !jail20_field(a.mind,12,mem) ||
+       !jail20_field(mem,0,ref) || !jail20_field(ref,0,decl) ||
+       !jail20_field(decl,4,infos) || !jail20_field(decl,8,bytes) ||
+       decl>0xffffffffu-12u || !read_u8(std::uintptr_t(decl)+12,count) ||
+       !count || count>160u || !bytes || bytes>65536u ||
+       !jail20_field(mem,8,buffer) || buffer<0x10000u || buffer>0xffffffffu-bytes)
+        return {};
+    ShellLinkSummary result{-1,0};
+    for(unsigned i=0;i<count;++i) {
+        std::uint32_t kind=0,off=0,value=0;
+        if(!jail20_field(infos,i*16u+4u,kind))return {};
+        if(kind!=9u)continue;
+        if(!jail20_field(infos,i*16u,off) || off>bytes || bytes-off<4u ||
+           !read_u32(std::uintptr_t(buffer)+off,value))return {};
+        if(value==target) {
+            if(result.first<0)result.first=int(i);
+            ++result.count;
+        }
+    }
+    return result;
+}
+struct ShellTraceCandidate {
+    Jail20TraceActor actor{};
+    int ride=-1,destroy=-1,behaviour=-2,ray_behaviour=-2;
+    ShellLinkSummary to_ray{},to_shell{};
+    std::uint32_t flags=0,ray_flags=0;
+    bool seen=false;
+};
+bool find_shell_trace_candidates(std::uintptr_t base,
+                                  std::array<ShellTraceCandidate,8>& out,
+                                  unsigned& count) noexcept {
+    count=0;
+    for(const auto rva:{0x100FD0u,0x100FC4u}) {
+        std::uint32_t root=0,child=0,prev=0;
+        if(!read_u32(base+rva,root) || !jail20_field(root,8,child))return false;
+        unsigned n=0;
+        for(;child && n<4096u;++n) {
+            std::uint32_t type=0,next=0,parent=0,back=0;
+            if(!jail20_field(child,0,type) || !jail20_field(child,20,next) ||
+               !jail20_field(child,24,back) || back!=prev ||
+               !jail20_field(child,28,parent) || parent!=root || next==child)return false;
+            if(type==2u) {
+                Jail20TraceActor a{};
+                int ride=-1,destroy=-1;
+                if(jail20_actor(child,a) && authenticate_shell_model(a,ride,destroy)) {
+                    if(count>=out.size())return false;
+                    out[count++]={a,ride,destroy};
+                }
+            }
+            prev=child;child=next;
+        }
+        if(child)return false;
+    }
+    return true;
+}
+void observe_shell_reference(bool foreground,r2fix::PadContext context,
+                              std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
+    static std::array<ShellTraceCandidate,8> candidates{};
+    static std::uint32_t scene_before=0,device_before=0,last_scan=0,last_sample=0;
+    static unsigned count=0,reports=0,scan_reports=0,edge_reports=0,owner_reports=0;
+    static std::uint32_t last_owner=0;
+    static int last_owner_behaviour=-2;
+    static bool last_owner_shell=false;
+    static bool scanned=false;
+    const bool live=g_log && foreground && context==r2fix::PadContext::gameplay &&
+        (scene==r2fix::pad_playable_scene_id("rodeo_10") ||
+         scene==r2fix::pad_playable_scene_id("rodeo_40") ||
+         scene==r2fix::pad_playable_scene_id("rodeo_60")) && sample.connected && sample.device_id;
+    if(!live || scene!=scene_before || sample.device_id!=device_before) {
+        count=0;scanned=false;last_sample=0;
+        last_owner=0;last_owner_behaviour=-2;last_owner_shell=false;
+    }
+    scene_before=live?scene:0;device_before=live?sample.device_id:0;
+    if(!live || (reports>=300u && edge_reports>=120u && owner_reports>=120u))return;
+    const auto now=std::uint32_t(GetTickCount());
+    if(last_sample && std::uint32_t(now-last_sample)<20u)return;
+    last_sample=now;
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    std::uint32_t ray=0,ray_flags=0;
+    Jail20TraceActor player{};
+    if(!base || !read_u32(base+kRaymanSuperObjectRva,ray) || !jail20_actor(ray,player) ||
+       !jail20_field(player.standard,0x24u,ray_flags))return;
+    const bool player_is_rayman=player.count==46u && jail20_ids(player,0,0,0);
+    // The global actor slot is transiently occupied by shell-model actors.
+    // Observe those samples before the old Rayman-only guard drops them.
+    const int owner_b=jail20_behaviour(player);
+    if(owner_b<0)return;
+    const bool owner_changed=ray!=last_owner;
+    int owner_ride=-1,owner_destroy=-1;
+    const bool owner_shell=player.count==21u && authenticate_shell_model(player,owner_ride,owner_destroy);
+    if((owner_changed || owner_shell!=last_owner_shell ||
+        (owner_shell && owner_b!=last_owner_behaviour)) && owner_reports<120u) {
+        ++owner_reports;
+        std::uint32_t family=0,model=0,personal=0;
+        if(jail20_field(player.standard,0,family) && jail20_field(player.standard,4,model) &&
+           jail20_field(player.standard,8,personal)) {
+            char msg[350]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-SHELL-OWNER: t_ms=%u scene=%u device=%u changed=%u rayman=%u shell_matched=%u family=%u model=%u personal=%u behaviours=%u behaviour=%d ride=%d destroy=%d flags=0x%08X south=%u east=%u read-only=1",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),unsigned(owner_changed),
+                unsigned(player_is_rayman),unsigned(owner_shell),unsigned(family),unsigned(model),unsigned(personal),
+                unsigned(player.count),owner_b,owner_ride,owner_destroy,unsigned(ray_flags),unsigned(sample.south),unsigned(sample.east));
+            log_line(msg);
+        }
+    }
+    last_owner=ray;last_owner_behaviour=owner_b;last_owner_shell=owner_shell;
+    if(!player_is_rayman)return;
+    if(!scanned || std::uint32_t(now-last_scan)>=1000u) {
+        scanned=true;last_scan=now;
+        std::array<ShellTraceCandidate,8> fresh{};
+        unsigned found=0;
+        const bool ok=find_shell_trace_candidates(base,fresh,found);
+        if(ok) {
+            for(unsigned i=0;i<found;++i)
+                for(unsigned j=0;j<count;++j)
+                    if(fresh[i].actor.so==candidates[j].actor.so &&
+                       fresh[i].actor.model==candidates[j].actor.model &&
+                       fresh[i].actor.mind==candidates[j].actor.mind &&
+                       fresh[i].actor.table==candidates[j].actor.table)
+                        fresh[i]=candidates[j];
+            candidates=fresh;count=found;
+        } else count=0;
+        if(scan_reports<12u) {
+            ++scan_reports;
+            char msg[180]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-SHELL-SCAN: t_ms=%u scene=%u complete=%u matched=%u mode=16 read-only=1",
+                unsigned(now),unsigned(scene),unsigned(ok),count);
+            log_line(msg);
+        }
+    }
+    const int rb=jail20_behaviour(player);
+    if(rb<0)return;
+    for(unsigned i=0;i<count;++i) {
+        auto& e=candidates[i];
+        Jail20TraceActor a{};
+        std::uint32_t family=0,model=0,personal=0,flags=0;
+        if(!jail20_actor(e.actor.so,a) || a.model!=e.actor.model ||
+           a.mind!=e.actor.mind || a.table!=e.actor.table || a.count!=21u ||
+           !jail20_field(a.standard,0,family) || !jail20_field(a.standard,4,model) ||
+           !jail20_field(a.standard,8,personal) || !jail20_field(a.standard,0x24u,flags)) {
+            e.seen=false;continue;
+        }
+        const int b=jail20_behaviour(a);
+        if(b<0)continue;
+        const auto to_ray=shell_perso_links(a,ray),to_shell=shell_perso_links(player,a.so);
+        if(e.seen && e.behaviour==b && e.ray_behaviour==rb && e.flags==flags &&
+           e.ray_flags==ray_flags && e.to_ray.first==to_ray.first && e.to_ray.count==to_ray.count &&
+           e.to_shell.first==to_shell.first && e.to_shell.count==to_shell.count)continue;
+        // Reserve a separate budget for entry/exit of the authenticated
+        // ride/destroy states and the candidate player ride behaviour.
+        // Ordinary flag/animation noise must never consume this budget.
+        const bool ride_now=b==e.ride, destroy_now=b==e.destroy, rider_now=rb==9;
+        const bool critical=e.seen?
+            (ride_now!=(e.behaviour==e.ride) ||
+             destroy_now!=(e.behaviour==e.destroy) ||
+             rider_now!=(e.ray_behaviour==9)):
+            (ride_now || destroy_now || rider_now);
+        if(critical && edge_reports<120u) {
+            ++edge_reports;
+            char edge[330]{};
+            std::snprintf(edge,sizeof(edge),
+                "RUNTIME-SDL3-RUMBLE-SHELL-EDGE: t_ms=%u scene=%u device=%u previous=%d behaviour=%d ride=%d destroy=%d ray_previous=%d ray_behaviour=%d flags=0x%08X ray_flags=0x%08X south=%u east=%u matched_actors=%u read-only=1",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),e.seen?e.behaviour:-1,b,e.ride,e.destroy,
+                e.seen?e.ray_behaviour:-1,rb,unsigned(flags),unsigned(ray_flags),unsigned(sample.south),unsigned(sample.east),count);
+            log_line(edge);
+        }
+        if(reports<300u) {
+        ++reports;
+        char msg[420]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-SHELL-STATE: t_ms=%u scene=%u device=%u family=%u model=%u personal=%u behaviour=%d ride=%d destroy=%d ray_behaviour=%d flags=0x%08X ray_flags=0x%08X shell_to_ray_first=%d shell_to_ray_count=%d ray_to_shell_first=%d ray_to_shell_count=%d mode=16 read-only=1",
+            unsigned(now),unsigned(scene),unsigned(sample.device_id),unsigned(family),unsigned(model),
+            unsigned(personal),b,e.ride,e.destroy,rb,unsigned(flags),unsigned(ray_flags),
+            to_ray.first,to_ray.count,to_shell.first,to_shell.count);
+        log_line(msg);
+        }
+        e.seen=true;e.behaviour=b;e.ray_behaviour=rb;e.flags=flags;e.ray_flags=ray_flags;
+        e.to_ray=to_ray;e.to_shell=to_shell;
+    }
+}
+void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
+                                  std::uint32_t scene,const r2fix::PadSample& sample,
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false,bool shell_refresh_enabled=false) noexcept {
+    static r2fix::DcHelicopterReference reference{};
+    static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0,last_rocket_nodes=0;
+    static bool matched=false,electric_matched=false,crush_matched=false,rocket_matched=false;
+    static int previous_effect=-1;
+    static unsigned reports=0,electric_reports=0,crush_reports=0,rocket_reports=0,shell_reports=0;
+    static r2fix::DcShellExitGate shell_exit_gate{};
+    if(shell_exit)*shell_exit={};
+    static Jail20TraceActor shell_cached{};
+    static std::uint32_t shell_scene=0,shell_device=0;
+    static bool shell_matched=false;
+    static int shell_ride=-1,shell_destroy=-1;
+    std::uint32_t ray=0,nodes=0,electric_nodes=0,crush_nodes=0,rocket_nodes=0;
+    Jail20TraceActor actor{};
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const bool actor_live=foreground && context==r2fix::PadContext::gameplay &&
+        scene && sample.connected && sample.device_id &&
+        base && read_u32(base+kRaymanSuperObjectRva,ray) && jail20_actor(ray,actor);
+    const bool live=actor_live && actor.count==46 && jail20_ids(actor,0,0,0) &&
+        jail20_rule(actor,4,0,nodes) && nodes && nodes<=0xffffffffu-254u*8u;
+    const bool shell_live=actor_live && shell_enabled && actor.count==21u &&
+        (scene==r2fix::pad_playable_scene_id("rodeo_10") ||
+         scene==r2fix::pad_playable_scene_id("rodeo_40") ||
+         scene==r2fix::pad_playable_scene_id("rodeo_60"));
+    if(!shell_live) {
+        shell_cached={};shell_scene=shell_device=0;shell_matched=false;
+        shell_ride=shell_destroy=-1;
+    } else if(shell_scene!=scene || shell_device!=sample.device_id ||
+              shell_cached.so!=actor.so || shell_cached.model!=actor.model ||
+              shell_cached.mind!=actor.mind || shell_cached.table!=actor.table) {
+        shell_cached=actor;shell_scene=scene;shell_device=sample.device_id;
+        shell_matched=authenticate_shell_model(actor,shell_ride,shell_destroy) &&
+            shell_ride==5 && shell_destroy==11;
+    }
+    const bool electric_live=live && electric_enabled &&
+        jail20_rule(actor,39,0,electric_nodes) && electric_nodes &&
+        electric_nodes<=0xffffffffu-112u*8u;
+    const bool crush_live=live && crush_enabled &&
+        jail20_rule(actor,17,0,crush_nodes) && crush_nodes &&
+        crush_nodes<=0xffffffffu-30u*8u;
+    const bool rocket_live=live && rocket_enabled &&
+        jail20_rule(actor,19,0,rocket_nodes) && rocket_nodes &&
+        rocket_nodes<=0xffffffffu-87u*8u;
+    if(!live) {
+        last_scene=last_ray=last_model=last_nodes=last_electric_nodes=last_crush_nodes=last_rocket_nodes=0;
+        matched=electric_matched=crush_matched=rocket_matched=false;
+    } else if(scene!=last_scene || ray!=last_ray || actor.model!=last_model || nodes!=last_nodes ||
+              electric_nodes!=last_electric_nodes || crush_nodes!=last_crush_nodes || rocket_nodes!=last_rocket_nodes) {
+        last_scene=scene;last_ray=ray;last_model=actor.model;last_nodes=nodes;
+        last_electric_nodes=electric_nodes;last_crush_nodes=crush_nodes;last_rocket_nodes=rocket_nodes;
+        rocket_matched=false;
+        if(rocket_live) {
+            r2fix::DcRocketOriginal rocket{};
+            SIZE_T got_rocket=0;
+            rocket_matched=ReadProcessMemory(GetCurrentProcess(),
+                reinterpret_cast<const void*>(std::uintptr_t(rocket_nodes)),rocket.data(),sizeof(rocket),&got_rocket) &&
+                got_rocket==sizeof(rocket) && r2fix::authenticate_dc_rocket(rocket);
+        }
+        if(rocket_enabled && g_log && rocket_reports<120u) {
+            ++rocket_reports;
+            char msg[200]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-ROCKET-REFERENCE: matched=%u scene=%u device=%u nodes=%u mode=15 diagnostic-only=1",
+                unsigned(rocket_matched),unsigned(scene),unsigned(sample.device_id),rocket_live?87u:0u);
+            log_line(msg);
+        }
+        crush_matched=false;
+        if(crush_live) {
+            r2fix::DcCrushOriginal crush{};
+            SIZE_T got_crush=0;
+            crush_matched=ReadProcessMemory(GetCurrentProcess(),
+                reinterpret_cast<const void*>(std::uintptr_t(crush_nodes)),crush.data(),sizeof(crush),&got_crush) &&
+                got_crush==sizeof(crush) && r2fix::authenticate_dc_crush(crush);
+        }
+        if(crush_enabled && g_log && crush_reports<120u) {
+            ++crush_reports;
+            char msg[200]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-CRUSH-REFERENCE: matched=%u scene=%u device=%u nodes=%u mode=14 diagnostic-only=1",
+                unsigned(crush_matched),unsigned(scene),unsigned(sample.device_id),crush_live?30u:0u);
+            log_line(msg);
+        }
+        electric_matched=false;
+        if(electric_live) {
+            r2fix::DcElectricOriginal electric{};
+            SIZE_T got_electric=0;
+            electric_matched=ReadProcessMemory(GetCurrentProcess(),
+                reinterpret_cast<const void*>(std::uintptr_t(electric_nodes)),electric.data(),sizeof(electric),&got_electric) &&
+                got_electric==sizeof(electric) && r2fix::authenticate_dc_electric(electric);
+        }
+        if(electric_enabled && g_log && electric_reports<120u) {
+            ++electric_reports;
+            char msg[200]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-ELECTRIC-REFERENCE: matched=%u scene=%u device=%u nodes=%u mode=13 diagnostic-only=1",
+                unsigned(electric_matched),unsigned(scene),unsigned(sample.device_id),electric_live?112u:0u);
+            log_line(msg);
+        }
+        r2fix::DcHelicopterOriginal source{};
+        SIZE_T got=0;
+        matched=ReadProcessMemory(GetCurrentProcess(),
+            reinterpret_cast<const void*>(std::uintptr_t(nodes)),source.data(),sizeof(source),&got) &&
+            got==sizeof(source) && r2fix::authenticate_dc_helicopter(source);
+        if(g_log && reports<240u) {
+            ++reports;
+            char msg[180]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-HELICO-REFERENCE: matched=%u scene=%u device=%u mode=%u diagnostic-only=1",
+                unsigned(matched),unsigned(scene),unsigned(sample.device_id),strong?11u:10u);
+            log_line(msg);
+        }
+    }
+    const int behaviour=(live || shell_live)?jail20_behaviour(actor):-1;
+    if(shell_exit) {
+        std::uint8_t hp=0,max_hp=0;
+        const bool valid=actor_live && (live || (shell_live && shell_matched)) &&
+            actor.standard<=0xffffffffu-0x22u &&
+            read_u8(std::uintptr_t(actor.standard)+0x21u,hp) &&
+            read_u8(std::uintptr_t(actor.standard)+0x22u,max_hp);
+        *shell_exit=shell_exit_gate.update(valid,scene,sample.device_id,ray,
+            shell_live && shell_matched,live,behaviour,int(hp),int(max_hp),std::uint32_t(GetTickCount()),shell_death_enabled);
+        suppress=suppress || shell_exit->requested();
+    }
+    const bool shell_accelerating=shell_accel_enabled && shell_live && shell_matched && behaviour==5 && sample.east;
+    const auto selection=shell_live?r2fix::select_dc_shell_reference(behaviour,shell_matched,suppress,shell_accelerating):
+        r2fix::select_dc_reference(behaviour,live && matched,
+        electric_live && electric_matched,strong,suppress,crush_live && crush_matched,rocket_live && rocket_matched,softer_helicopter);
+    const auto output=selection.output;
+    const auto now=std::uint32_t(GetTickCount());
+    const auto action=reference.update((shell_live && shell_matched) || (live && (matched || (electric_live && electric_matched) || (crush_live && crush_matched) || (rocket_live && rocket_matched))),
+        scene,sample.device_id,behaviour,output,now,selection.behaviour);
+    const bool was_electric=previous_effect==39;
+    const bool is_electric=selection.behaviour==39;
+    const bool was_crush=previous_effect==17;
+    const bool is_crush=selection.behaviour==17;
+    const bool was_rocket=previous_effect==19;
+    const bool is_rocket=selection.behaviour==19;
+    const bool was_shell=previous_effect==5;
+    const bool is_shell=selection.behaviour==5;
+    const unsigned mode=shell_refresh_enabled?22u:shell_death_enabled?21u:shell_accel_enabled?20u:shell_exit?19u:shell_enabled?18u:softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
+    previous_effect=selection.behaviour;
+    if(action.stop) {
+        pads.cancel_rumble();
+        auto& budget=was_shell?shell_reports:was_rocket?rocket_reports:was_crush?crush_reports:was_electric?electric_reports:reports;
+        if(g_log && budget<((was_shell || was_electric || was_crush || was_rocket)?120u:240u)) {
+            ++budget;
+            char msg[220]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-%s-REFERENCE: action=stop t_ms=%u scene=%u device=%u behaviour=%d mode=%u",
+                was_shell?"SHELL":was_rocket?"ROCKET":was_crush?"CRUSH":was_electric?"ELECTRIC":"HELICO",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+                behaviour,mode);
+            log_line(msg);
+        }
+    }
+    if(!action.start)return;
+    const bool ok=pads.rumble_dc(output.low,output.high,shell_refresh_enabled && is_shell);
+    reference.attempted(output,now,ok);
+    auto& budget=is_shell?shell_reports:is_rocket?rocket_reports:is_crush?crush_reports:is_electric?electric_reports:reports;
+    if(g_log && budget<((is_shell || is_electric || is_crush || is_rocket)?120u:240u)) {
+        ++budget;
+        char msg[280]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-%s-REFERENCE: action=start result=%s t_ms=%u scene=%u device=%u behaviour=%d mode=%u low=%u high=%u duration_ms=750",
+            is_shell?"SHELL":is_rocket?"ROCKET":is_crush?"CRUSH":is_electric?"ELECTRIC":"HELICO",ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+            behaviour,mode,unsigned(output.low),unsigned(output.high));
+        log_line(msg);
+    }
+}
+
+// Mode 8: one authenticated private helicopter rule per process, trace only.
+// The original type-4 wrapper is forwarded for every non-private node.
+// The private buffer is never reused/freed while native references may exist.
+// No original asset file, executable code, or SDL motor state is changed.
+using DcTraceProc=void* (__cdecl*)(void*,void*,void*);
+using DcTraceStatus=void (__cdecl*)(unsigned);
+struct DcHelicoTrace {
+    r2fix::DcHelicopterCopy copy{};
+    std::atomic<DcTraceProc> original{nullptr};
+    DcTraceStatus reset_status=nullptr;
+    std::atomic<bool> ready{false};
+    DWORD owner=0;
+    std::uint32_t actor=0,model=0,slot=0,scene=0;
+    bool attempted=false;
+    bool motor_mode=false;
+    r2fix::DcRumbleRoute motor_route{};
+    unsigned route_reports=0;
+    r2fix::DcRumbleBatch pending{};
+    r2fix::DcRumbleRenewal renewal{};
+    unsigned motor_reports=0;
+    unsigned episode_reports=0, starts_accepted=0, starts_failed=0, stops_delivered=0;
+    int previous_behaviour=-1;
+    unsigned last_site=270;
+    std::array<unsigned,4> count{};
+};
+DcHelicoTrace g_dc_helico_trace;
+
+bool dc_trace_writable(std::uintptr_t at) noexcept {
+    if(!at || (at&3u)) return false;
+    MEMORY_BASIC_INFORMATION m{};
+    if(!VirtualQuery(reinterpret_cast<const void*>(at),&m,sizeof(m)) ||
+       m.State!=MEM_COMMIT || (m.Protect&(PAGE_GUARD|PAGE_NOACCESS)))return false;
+    const DWORD p=m.Protect&0xffu;
+    if(p!=PAGE_READWRITE && p!=PAGE_WRITECOPY &&
+       p!=PAGE_EXECUTE_READWRITE && p!=PAGE_EXECUTE_WRITECOPY)return false;
+    const auto b=reinterpret_cast<std::uintptr_t>(m.BaseAddress);
+    return at>=b && m.RegionSize>=4u && at-b<=m.RegionSize-4u;
+}
+
+void* __cdecl dc_trace_type4(void* actor,void* tree,void* output) {
+    auto& t=g_dc_helico_trace;
+    const auto original=t.original.load(std::memory_order_acquire);
+    const auto a=reinterpret_cast<std::uintptr_t>(tree);
+    const auto b=reinterpret_cast<std::uintptr_t>(t.copy.data());
+    if(!t.ready.load(std::memory_order_acquire) || a<b ||
+       a-b>=sizeof(t.copy) || ((a-b)%sizeof(r2fix::DcPcScriptNode))!=0)
+        return original(actor,tree,output);
+    const unsigned i=unsigned((a-b)/sizeof(r2fix::DcPcScriptNode));
+    unsigned s=0;
+    while(s<r2fix::dc_helicopter_sites.size() && r2fix::dc_helicopter_sites[s].dc_node!=i)++s;
+    if(s==r2fix::dc_helicopter_sites.size())
+        return original(actor,tree,output);
+    const auto cmd=r2fix::decode_dc_helicopter_command(t.copy,i);
+    // The verified native wrapper resets the status byte then publishes
+    // (status & 0xFB, type 20). Our trace command has no native side effects.
+    // Even on a foreign actor/thread or invalid context, consume only this
+    // owned four-node subtree, never send ID 527 to the unchecked lookup.
+    t.reset_status(0);
+    if(output) {
+        const std::uint32_t zero=0,type=20;
+        std::memcpy(output,&zero,4);
+        std::memcpy(static_cast<BYTE*>(output)+12,&type,4);
+    }
+    if(GetCurrentThreadId()==t.owner && g_log) {
+        const bool same_actor=reinterpret_cast<std::uintptr_t>(actor)==t.actor;
+        if(!cmd.output.valid || !same_actor || !output) {
+            if(t.last_site!=271u)
+                log_line("RUNTIME-SDL3-RUMBLE-DC: private-command-refused diagnostic-only=1");
+            t.last_site=271u;
+        } else {
+            if(t.motor_mode && t.motor_route.armed) t.pending.push(cmd.output,GetTickCount());
+            const auto n=++t.count[s];
+            if(t.last_site!=i || n<=2 || n%128==0) {
+                const auto& req=r2fix::dc_helicopter_sites[s].request;
+                // Bound repetitive log volume even for oscillating branches.
+                if(n<=64 || n%128==0) {
+                    char msg[256]{};
+                    std::snprintf(msg,sizeof(msg),
+                        "RUNTIME-SDL3-RUMBLE-DC: site=%u pc_node=%u frequency=%d power=%d stop=%d count=%u next=%u diagnostic-only=%u",
+                        i,r2fix::dc_helicopter_sites[s].pc_node,req.frequency,req.power,req.stop,n,cmd.next,unsigned(!t.motor_mode));
+                    log_line(msg);
+                }
+            }
+            t.last_site=i;
+        }
+    }
+    return t.copy.data()+i+4u;
+}
+
+void install_dc_helicopter_trace(bool foreground,r2fix::PadContext context,
+                                 std::uint32_t scene,const r2fix::PadSample& sample,bool motor_mode) noexcept {
+    auto& t=g_dc_helico_trace;
+    if(t.attempted || !g_log || !foreground || !scene || !sample.connected ||
+       context!=r2fix::PadContext::gameplay)return;
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    // The supplied retail executable uses absolute table/status addresses.
+    // Refuse rebased or non-retail binaries rather than guessing.
+    if(base!=0x400000u)return;
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>=0x1000)return;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE || pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp || pe->OptionalHeader.SizeOfImage<0x10057cu)return;
+    std::uint32_t ray=0,rules=0,nodes=0;
+    Jail20TraceActor actor{};
+    if(!read_u32(base+kRaymanSuperObjectRva,ray) || !jail20_actor(ray,actor) ||
+       actor.count!=46 || !jail20_ids(actor,0,0,0) ||
+       !jail20_rule(actor,4,0,nodes) || !jail20_field(actor.table,48,rules))return;
+    // Do not publish a rule while Rayman is already executing it.
+    const int behaviour=jail20_behaviour(actor);
+    if(behaviour<0 || behaviour==4)return;
+    t.attempted=true;
+    constexpr BYTE wrapper[]={
+        0x56,0x8B,0x74,0x24,0x0C,0x57,0x8B,0x06,0x50,0xE8,0x82,0x1D,0,0,
+        0x83,0xC4,0x04,0x8B,0xF8,0x6A,0,0xE8,0xC6,0xFF,0xFF,0xFF,
+        0x8B,0x4C,0x24,0x10,0x83,0xC4,0x04,0x83,0xC6,0x08,0x56,0x51,
+        0xFF,0xD7,0x83,0xC4,0x08,0x8B,0xF0,0xE8,0xBE,0xFF,0xFF,0xFF,
+        0x8A,0xD0,0x8B,0x44,0x24,0x14,0x81,0xE2,0xFF,0,0,0,0x5F,0x83,
+        0xE2,0xFB,0xC7,0x40,0x0C,0x14,0,0,0,0x89,0x10,0x8B,0xC6,0x5E,0xC3};
+    constexpr BYTE reset[]={0x8A,0x44,0x24,0x04,0xA2,0x24,0x9C,0x4B,0,0xC3};
+    constexpr std::uintptr_t slot=0x4A4190u,native=0x480900u,status=0x4808E0u;
+    BYTE actual_wrapper[sizeof(wrapper)]{},actual_reset[sizeof(reset)]{};
+    SIZE_T got=0;
+    r2fix::DcHelicopterOriginal source{};
+    std::uint32_t live=0;
+    if(!dc_trace_writable(slot) || !dc_trace_writable(rules) ||
+       !read_u32(slot,live) || live!=native ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(native),actual_wrapper,sizeof(wrapper),&got) ||
+       got!=sizeof(wrapper) || std::memcmp(actual_wrapper,wrapper,sizeof(wrapper)) ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(status),actual_reset,sizeof(reset),&got) ||
+       got!=sizeof(reset) || std::memcmp(actual_reset,reset,sizeof(reset)) ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(nodes),source.data(),sizeof(source),&got) ||
+       got!=sizeof(source) || !r2fix::build_dc_helicopter_copy(source,t.copy)) {
+        log_line("RUNTIME-SDL3-RUMBLE-DC: install-refused=preflight diagnostic-only=1");
+        return;
+    }
+    t.owner=GetCurrentThreadId(); t.actor=ray; t.model=actor.model; t.slot=rules; t.scene=scene;
+    t.motor_mode=motor_mode;
+    t.reset_status=reinterpret_cast<DcTraceStatus>(status);
+    t.original.store(reinterpret_cast<DcTraceProc>(native),std::memory_order_release);
+    auto* dispatch=reinterpret_cast<PVOID volatile*>(slot);
+    auto* rule=reinterpret_cast<PVOID volatile*>(std::uintptr_t(rules));
+    auto* hook=reinterpret_cast<PVOID>(&dc_trace_type4);
+    auto* native_ptr=reinterpret_cast<PVOID>(native);
+    if(InterlockedCompareExchangePointer(dispatch,hook,native_ptr)!=native_ptr) {
+        log_line("RUNTIME-SDL3-RUMBLE-DC: install-refused=dispatch-changed diagnostic-only=1");
+        return;
+    }
+    t.ready.store(true,std::memory_order_release);
+    if(InterlockedCompareExchangePointer(rule,t.copy.data(),reinterpret_cast<PVOID>(std::uintptr_t(nodes)))!=
+       reinterpret_cast<PVOID>(std::uintptr_t(nodes))) {
+        t.ready.store(false,std::memory_order_release);
+        InterlockedCompareExchangePointer(dispatch,native_ptr,hook);
+        log_line("RUNTIME-SDL3-RUMBLE-DC: install-refused=rule-changed diagnostic-only=1");
+        return;
+    }
+    log_line(motor_mode?
+        "RUNTIME-SDL3-RUMBLE-DC: installed=1 original_nodes=254 private_nodes=270 sites=4 lifetime=process diagnostic-only=0":
+        "RUNTIME-SDL3-RUMBLE-DC: installed=1 original_nodes=254 private_nodes=270 sites=4 lifetime=process diagnostic-only=1");
+}
+
+// Consume commands only on the already established SDL owner, after
+// polling has validated the current device and foreground context.
+// A pending batch never survives a device, focus, scene or actor boundary.
+void deliver_dc_helicopter(bool foreground,r2fix::PadContext context,
+                           std::uint32_t scene,const r2fix::PadSample& sample,
+                           r2fix::SdlGamepads& pads) noexcept {
+    auto& t=g_dc_helico_trace;
+    if(!t.ready.load(std::memory_order_acquire) || !t.motor_mode ||
+       t.owner!=GetCurrentThreadId())return;
+    std::uint32_t ray=0,nodes=0;
+    Jail20TraceActor actor{};
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const bool eligible=foreground && context==r2fix::PadContext::gameplay &&
+        scene && sample.connected && sample.device_id;
+    const bool actor_ok=eligible && base &&
+        read_u32(base+kRaymanSuperObjectRva,ray) && ray==t.actor &&
+        jail20_actor(ray,actor);
+    const bool model_ok=actor_ok && actor.model==t.model &&
+        actor.count==46 && jail20_ids(actor,0,0,0);
+    const bool rule_ok=model_ok && jail20_rule(actor,4,0,nodes) &&
+        nodes==reinterpret_cast<std::uintptr_t>(t.copy.data());
+    // The global Rayman rule may remain loaded across a level transition.
+    // Authenticate the current live references, not the installation scene.
+    // No new private copy is built, and a replaced actor/model/rule is refused.
+    const auto previous=t.motor_route;
+    if(t.motor_route.update(rule_ok,scene,sample.device_id)) {
+        pads.cancel_rumble();
+        t.pending={}; t.renewal.reset();
+        t.previous_behaviour=-1;
+        if(t.route_reports<80u && (previous.armed || t.motor_route.armed)) {
+            ++t.route_reports;
+            char msg[256]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-DC-ROUTE: armed=%u scene=%u previous_scene=%u device=%u actor=%u model=%u rule=%u",
+                unsigned(t.motor_route.armed),unsigned(scene),unsigned(previous.scene),
+                unsigned(sample.device_id),unsigned(actor_ok),unsigned(model_ok),unsigned(rule_ok));
+            log_line(msg);
+        }
+        return;
+    }
+    const auto pending=t.pending;
+    t.pending={};
+    const auto now=std::uint32_t(GetTickCount());
+    const int behaviour=jail20_behaviour(actor);
+    // Cumulative counters at native behaviour boundaries. The script may
+    // have already executed before polling; these are sampled boundaries,
+    // not exact per-flight attribution. Do not synthesize motor requests.
+    if(behaviour>=0 && behaviour!=t.previous_behaviour &&
+       (behaviour==4 || t.previous_behaviour==4) && t.episode_reports<240u) {
+        ++t.episode_reports;
+        char msg[340]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-DC-FLIGHT: t_ms=%u scene=%u device=%u previous=%d behaviour=%d site35=%u site77=%u site112=%u site133=%u starts_accepted=%u starts_failed=%u stops=%u pending_start=%u pending_stop=%u",
+            unsigned(now),unsigned(scene),unsigned(sample.device_id),t.previous_behaviour,behaviour,
+            t.count[0],t.count[1],t.count[2],t.count[3],t.starts_accepted,t.starts_failed,
+            t.stops_delivered,unsigned(pending.fresh(now)),unsigned(pending.should_stop(now)));
+        log_line(msg);
+    }
+    t.previous_behaviour=behaviour;
+    // Deliver the final fresh command of the poll interval. A stop
+    // followed by a fresh start must not interrupt an identical pulse.
+    // A terminal stop (or stop followed by a stale start) still cancels.
+    if(pending.should_stop(now)) {
+        pads.cancel_rumble();
+        t.renewal.reset();
+        ++t.stops_delivered;
+        if(t.motor_reports<240u) {
+            ++t.motor_reports;
+            char msg[180]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=stop t_ms=%u scene=%u device=%u behaviour=%d",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),behaviour);
+            log_line(msg);
+        }
+    }
+    if(!pending.fresh(now) || !t.renewal.due(pending.start,now))return;
+    const auto& v=pending.start;
+    const bool ok=pads.rumble_dc(v.low,v.high);
+    t.renewal.attempted(v,now,ok);
+    if(ok)++t.starts_accepted;else ++t.starts_failed;
+    if(t.motor_reports<240u) {
+        ++t.motor_reports;
+        char msg[260]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-DC-OUTPUT: action=start result=%s device=%u low=%u high=%u duration_ms=750 t_ms=%u scene=%u behaviour=%d",
+            ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(v.low),unsigned(v.high),
+            unsigned(now),unsigned(scene),behaviour);
+        log_line(msg);
+    }
 }
 
 // Scoped native routes: authenticated MENU/VIDEO, Pause, Mapmonde and playable levels.
@@ -6877,6 +7856,115 @@ void poll_sdl3_native() noexcept {
         log_line(msg);
     }
     const auto transitions = gate.update(sample);
+    update_murfy_prompt_probe(sample,transitions,pads.family());
+    // The absent override selects the validated gameplay feedback candidate.
+    // Explicit values preserve the old diagnostic modes (0 disables rumble).
+    static const auto rumble_selection=[] {
+        wchar_t value[4]{};
+        SetLastError(ERROR_SUCCESS);
+        const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
+        const bool present=length!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        const auto selected=r2fix::select_rumble_mode(g_gamepad_vibration,present,
+            length<4u?std::wstring_view(value,length):std::wstring_view{});
+        if(g_log) {
+            char msg[220]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u",
+                selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
+                unsigned(g_gamepad_vibration),
+                unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()));
+            log_line(msg);
+        }
+        return selected;
+    }();
+    const auto rumble_probe=rumble_selection.mode;
+    if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
+        observe_rumble_gameplay(foreground,context,scene,sample,pads,
+                                rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
+    if(rumble_probe==7u)
+        observe_rumble_helicopter_rule(foreground,context,scene,sample);
+    if(rumble_probe==8u || rumble_probe==9u)
+        install_dc_helicopter_trace(foreground,context,scene,sample,rumble_probe==9u);
+    if(rumble_probe==9u)
+        deliver_dc_helicopter(foreground,context,scene,sample,pads);
+    if(rumble_probe==10u || rumble_probe==11u)
+        observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
+    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u || rumble_probe==16u || rumble_probe==17u || rumble_probe==18u || rumble_probe==19u || rumble_probe==20u || rumble_probe==21u || rumble_probe==22u) {
+        static r2fix::RumbleImpactPriority priority{};
+        RumbleImpactRequest impact{};
+        observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact);
+        const auto now=std::uint32_t(GetTickCount());
+        const bool eligible=foreground && context==r2fix::PadContext::gameplay && sample.connected;
+        const bool blocked=priority.blocks(eligible,scene,sample.device_id,now);
+        // Stop an active helicopter effect BEFORE emitting an impact.
+        // Do not renew the continuous effect while the finite pulse owns
+        // the motors. The original modes keep their independent paths.
+        r2fix::DcShellExitImpact shell_exit{};
+        observe_helicopter_reference(foreground,context,scene,sample,pads,true,
+            blocked || impact.requested,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
+            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe==22u);
+        if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
+        // A confirmed fatal shell exit supersedes a nonfatal impact;
+        // reuse the existing death pulse, including its delivery policy.
+        if(shell_exit.death() && !impact.death) {
+            impact={true,true,sample.device_id,scene,0u,21};
+            if(g_log)log_line("RUNTIME-SDL3-RUMBLE-SHELL-DEATH: source=verified-fatal-exit mode=21");
+        }
+        if(impact.requested && emit_rumble_impact(impact,pads))
+            priority.begin(scene,sample.device_id,now,impact.duration());
+        else if(!impact.requested && !blocked && shell_exit.requested() && !shell_exit.death()) {
+            // Damage on ejection, not an authenticated DC Destruction
+            // invocation. Borrow its original amplitude for a finite pilot.
+            constexpr auto output=r2fix::translate_dc_rumble({40,5,0});
+            constexpr unsigned duration=250u;
+            const bool ok=pads.rumble(output.low,output.high,duration);
+            if(ok)priority.begin(scene,sample.device_id,now,duration);
+            static unsigned shell_impact_reports=0;
+            if(g_log && shell_impact_reports<120u) {
+                ++shell_impact_reports;
+                char msg[280]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-SDL3-RUMBLE-SHELL-IMPACT: result=%s t_ms=%u scene=%u device=%u hp_before=%d hp_after=%d low=%u high=%u duration_ms=%u mode=%u",
+                    ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+                    shell_exit.before,shell_exit.after,unsigned(output.low),unsigned(output.high),duration,rumble_probe);
+                log_line(msg);
+            }
+        }
+    }
+    static bool rumble_tested=false;
+    if(rumble_probe==1u && !rumble_tested && foreground && sample.connected &&
+       context==r2fix::PadContext::gameplay && transitions.eligible &&
+       (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump))) {
+        rumble_tested=true;
+        const bool ok=pads.rumble(16384u,24576u,150u);
+        log_line(ok?"RUNTIME-SDL3-RUMBLE: probe=accepted duration_ms=150 diagnostic-only=1":
+                    "RUNTIME-SDL3-RUMBLE: probe=unavailable diagnostic-only=1");
+    }
+    // Mode 4 is an isolated repeatability test using the identical
+    // motor parameters as the damage pilot, not game HP/AI state.
+    // Six manual requests maximum; no background or automatic pulses.
+    static unsigned repeat_count=0;
+    static DWORD repeat_last=0;
+    if((rumble_probe==4u || rumble_probe==5u) && repeat_count<6u && foreground && sample.connected &&
+       context==r2fix::PadContext::gameplay && transitions.eligible &&
+       (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump)) &&
+       (!repeat_count || DWORD(poll_now-repeat_last)>=1000u)) {
+        repeat_last=poll_now;
+        ++repeat_count;
+        // Mode 5 isolates each motor: first three high-frequency only,
+        // last three low-frequency only. Keep the same duration/strength
+        // and all existing focus, owner and finite-pulse guards.
+        const std::uint16_t low=rumble_probe==5u && repeat_count<=3u?0u:49152u;
+        const std::uint16_t high=rumble_probe==5u && repeat_count>3u?0u:49152u;
+        const bool ok=pads.rumble(low,high,250u);
+        char msg[240]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-SDL3-RUMBLE-REPEAT: n=%u device=%u scene=%u t_ms=%lu result=%s duration_ms=250 low=%u high=%u diagnostic-only=1 mode=%u",
+            repeat_count,unsigned(sample.device_id),unsigned(scene),
+            static_cast<unsigned long>(poll_now),ok?"accepted":"unavailable",
+            unsigned(low),unsigned(high),rumble_probe);
+        log_line(msg);
+    }
     if(g_log)g_targeted_pad_trace.observe(sample,transitions,
         [&](r2fix::PadAction action,const r2fix::PadTraceState& state,bool exhausted) {
             char line[220]{};
@@ -6960,7 +8048,6 @@ void poll_sdl3_native() noexcept {
     observe_native_ipt_readonly(context);
     g_sdl_loading_device.store(sample.connected ? sample.device_id : 0u,
                                std::memory_order_release);
-    g_sdl_native_joystick_owned=sample.connected && sample.device_id!=0 && foreground;
     g_sdl_input_context = context;
     g_sdl_input_scene = scene;
     g_sdl_input_actions = transitions.held;
@@ -7064,6 +8151,7 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
     poll_learn10_extra_cinematics();
 #endif
+    if(poll_direct_level_launch())return;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
     poll_sdl3_native();
 #endif
@@ -7456,6 +8544,25 @@ void __cdecl native_2d_percent_sprite(void* viewport,
     const auto producer=classify_native_2d_producer(
             _ReturnAddress());
     const unsigned route=static_cast<unsigned>(producer);
+    struct MurfyDrawScope {
+        bool previous;
+        explicit MurfyDrawScope(bool value) noexcept:previous(g_murfy_native_glyph_draw) {
+            g_murfy_native_glyph_draw=value;
+        }
+        ~MurfyDrawScope(){g_murfy_native_glyph_draw=previous;}
+    };
+    static const bool murfy_draw_probe=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_GLYPH_PROBE",value,4)==1 && value[0]==L'7';
+    }();
+    bool murfy_draw=false;
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if(murfy_draw_probe && producer==Native2DProducer::Glyph) {
+        const auto device=g_murfy_prompt_device.load(std::memory_order_acquire);
+        murfy_draw=device==1u || device==2u;
+    }
+#endif
+    const MurfyDrawScope murfy_scope(murfy_draw);
     g_native_2d_producers[route].fetch_add(
         1,std::memory_order_relaxed);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
@@ -7704,6 +8811,45 @@ void __cdecl native_2d_percent_sprite(void* viewport,
         static bool reported=false;
         if(!reported){reported=true;log_line("RUNTIME-MAP-TRANSITION: full-width=1 source=GLI-Frame original-material-preserved=1");}
     }
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    // Build 2234 owner log: the death starts in behaviour 21 but the
+    // exact full-screen GLI frame is drawn in behaviours 43 and 44
+    // (HP 0, same authenticated player). Only those observed frame
+    // states are exempt. No changes to glyphs, material or timing.
+    // The full-screen source geometry alone is not an authorization.
+    if(r2fix::map_transition_full_width(true,producer==Native2DProducer::Frame,
+                                      xmin,ymin,xmax,ymax)) {
+        std::uint32_t scene=0;
+        const auto context=sdl_native_context(&scene);
+        if(scene && context==r2fix::PadContext::gameplay) {
+            const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+            std::uint32_t ray=0;
+            Jail20TraceActor actor{};
+            std::uint8_t hp=255;
+            const bool valid=base && read_u32(base+kRaymanSuperObjectRva,ray) &&
+                jail20_actor(ray,actor) && jail20_ids(actor,0,0,0) &&
+                actor.count==46 && actor.standard<=0xffffffffu-0x21u &&
+                read_u8(std::uintptr_t(actor.standard)+0x21u,hp);
+            const int behaviour=valid?jail20_behaviour(actor):-1;
+            const bool retry=valid && hp==0 && (behaviour==43 || behaviour==44);
+            if(retry) { left=xmin; right=xmax; }
+            // Bounded report on state changes, including rejected frames.
+            static unsigned retry_reports=0;
+            static unsigned prev_scene=0;
+            static int prev_hp=-1,prev_b=-2;
+            if(g_log && retry_reports<24u &&
+               (prev_scene!=scene || prev_hp!=int(hp) || prev_b!=behaviour)) {
+                ++retry_reports;
+                prev_scene=scene;prev_hp=int(hp);prev_b=behaviour;
+                char msg[220]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-RETRY-FRAME: scene=%u identity=%u hp=%u behaviour=%d full-width=%u source=GLI-Frame original-material-preserved=1",
+                    unsigned(scene),unsigned(valid),unsigned(hp),behaviour,unsigned(retry));
+                log_line(msg);
+            }
+        }
+    }
+#endif
     g_native_2d_calls.fetch_add(1,std::memory_order_relaxed);
     if(!g_native_2d_logged.exchange(true,
                                      std::memory_order_relaxed))
@@ -10138,8 +11284,20 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_LoadingSkipPadD
 #endif
 }
 
+// Read-only bridge; runtime stays loaded for the entire game process.
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyGlyphDraw() noexcept {
+    return g_murfy_native_glyph_draw?1u:0u;
+}
+extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyPromptDevice() noexcept {
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    if(!game_window_is_foreground())return 0;
+    return g_murfy_prompt_device.load(std::memory_order_acquire);
+#else
+    return 0;
+#endif
+}
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {
-    return 2;
+    return r2fix::kRuntimeApiVersion;
 }
 extern "C" __declspec(dllexport) const char* __cdecl Rayman2Fix_RuntimeStatus() {
     return "Rayman2Fix x86 Hor+ camera, 4:3 HUD and scoped native introduction skips";
@@ -10151,9 +11309,10 @@ extern "C" __declspec(dllexport) const char* __cdecl Rayman2Fix_RuntimeStatus() 
 extern "C" __declspec(dllexport)
 DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     if (!input) return 5;
-    const auto* settings = static_cast<const RuntimeOptions*>(input);
-    if (settings->size != sizeof(RuntimeOptions) ||
-        settings->magic != kConfigMagic ||
+    const auto* settings = static_cast<const r2fix::RuntimeOptions*>(input);
+    if (!r2fix::runtime_options_size_supported(settings->size) ||
+        settings->magic != r2fix::kRuntimeConfigMagic ||
+        !r2fix::runtime_vibration_flag_valid(*settings) ||
         settings->output_width < 640 || settings->output_width > 16384 ||
         settings->output_height < 480 || settings->output_height > 8640 ||
         settings->classic_4_3>1u)
@@ -10165,6 +11324,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     g_hud_scale = r2fix::hud_4_3_scale(settings->output_width,
                                       settings->output_height);
     g_log = settings->logging != 0;
+    g_gamepad_vibration=r2fix::runtime_vibration_enabled(*settings);
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
     g_f248_enabled.store(
         r2fix::learn10_f248_enabled_for_ini(settings->skip_cinematics,
@@ -10238,10 +11398,11 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     if(g_log) {
         char features[224]{};
         std::snprintf(features,sizeof(features),
-            "RUNTIME-CONFIG: build=%s RemoveDialogueBackgrounds=%u RemoveCinematicBars=%u (launcher-supplied options)",
+            "RUNTIME-CONFIG: build=%s RemoveDialogueBackgrounds=%u RemoveCinematicBars=%u GamepadVibration=%u (launcher-supplied options)",
             RAYMAN2FIX_BUILD_COMMIT,
             unsigned(g_remove_dialogue_backgrounds),
-            unsigned(g_remove_cinematic_bars));
+            unsigned(g_remove_cinematic_bars),
+            unsigned(g_gamepad_vibration));
         log_line(features);
     }
     if(g_remove_dialogue_backgrounds)

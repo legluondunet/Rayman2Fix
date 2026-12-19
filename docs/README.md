@@ -132,6 +132,9 @@ state/
   confirmer visuellement dans le jeu.
 - `[Features] MusicInPauseMenu=1` (défaut) : maintenir la musique du
   niveau pendant le menu Échap. Mettre une option à `0` pour la désactiver.
+- `[Features] GamepadVibration=1` (défaut) : activer les vibrations de la
+  manette. `0` coupe tous les effets moteurs sans désactiver les touches
+  ou sticks ; redémarrer le jeu après une modification.
 
 - `[Features] LoadingTransitionDuration=1500` (défaut) : durée indicative
   des écrans de chargement en millisecondes, de 0 à 10000. 0 désactive

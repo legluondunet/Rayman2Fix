@@ -4,6 +4,7 @@
 #include "rayman2fix/game_launch.hpp"
 #include "rayman2fix/startup.hpp"
 #include "rayman2fix/wine_host_reexec.hpp"
+#include "rayman2fix/direct_level_policy.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -27,6 +28,8 @@ static void usage() {
         << "  Rayman2Fix.exe                       automatic install/verify/launch\n"
         << "  Rayman2Fix.exe --install-only        install/verify/upgrade without launching\n"
         << "  Rayman2Fix.exe --launch-no-verify    launch directly; no checks or repairs\n"
+        << "  Rayman2Fix.exe --level bast_22       experimental direct map launch (fresh session)\n"
+        << "  Rayman2Fix.exe --list-levels         list direct map identifiers\n"
         << "  Rayman2Fix.exe --verify              verify installed CD or GOG assets\n"
         << "  Rayman2Fix.exe --inspect image.iso  inspect unknown CD; write Rayman2Fix_inspect.log\n"
         << "  Rayman2Fix.exe --inspect image.cue [track.bin|track.img]\n"
@@ -94,7 +97,7 @@ static int inspect_cd(const fs::path& executable, const std::vector<fs::path>& m
 
 static int cli(int argc, const fs::path* args) {
     try {
-        std::string command;
+        std::string command, direct_level;
         bool verbose = false;
         bool wine_audio_host_ready = false;  // internal single-reexec guard
         std::vector<fs::path> media;
@@ -109,10 +112,21 @@ static int cli(int argc, const fs::path* args) {
                 wine_audio_host_ready = true;
                 continue;
             }
+            if(command.empty() && argument=="--level" && i+1<argc) {
+                const auto requested=args[++i].string();
+                const auto canonical=r2fix::direct_level_name(requested);
+                if(canonical.empty()) {
+                    std::cerr << "Unknown or unsupported direct map; use --list-levels.\n";
+                    return 2;
+                }
+                direct_level=std::string(canonical);
+                command="--level";
+                continue;
+            }
             if (command.empty() &&
                 (argument == "--help" || argument == "-h" ||
                  argument == "--version" || argument == "--verify" ||
-                 argument == "--install-only" ||
+                 argument == "--install-only" || argument == "--list-levels" ||
                  argument == "--launch-no-verify" || argument == "--inspect")) {
                 command = argument;
                 continue;
@@ -142,6 +156,11 @@ static int cli(int argc, const fs::path* args) {
         }
         if (!media.empty()) {usage();return 2;}
         if (command == "--help" || command == "-h") {usage();return 0;}
+        if(command=="--list-levels") {
+            for(auto scene:r2fix::kPadPlayableScenes)
+                if(!r2fix::direct_level_name(scene).empty())std::cout << scene << "\n";
+            return 0;
+        }
         if (command == "--version") {
             std::cout << "Rayman2Fix " RAYMAN2FIX_VERSION "\n";return 0;
         }
@@ -152,13 +171,14 @@ static int cli(int argc, const fs::path* args) {
         // The guarded child continues through the exact same normal flow.
         if (const auto child_exit = r2fix::maybe_reexec_with_wine_host_audio(
                 r2fix::Startup::executable_path(args[0]),
-                command.empty(),wine_audio_host_ready,verbose)) {
+                command.empty() || command=="--level",wine_audio_host_ready,verbose,direct_level)) {
             return *child_exit;
         }
 
         r2fix::configure_launcher_dpi_awareness();
         r2fix::Startup startup(r2fix::Startup::executable_path(args[0]));
         startup.set_verbose(verbose);
+        startup.set_direct_level(direct_level);
         const bool unchecked = command == "--launch-no-verify";
         startup.initialize(!unchecked);
         r2fix::log_system_inventory(startup);

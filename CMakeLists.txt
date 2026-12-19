@@ -453,6 +453,10 @@ if(BUILD_TESTING)
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME graphics-menu-log0-feature-startup
     COMMAND graphics_menu_start_policy_tests)
+  add_executable(murfy_glyph_probe_tests tests/murfy_glyph_probe_tests.cpp)
+  target_include_directories(murfy_glyph_probe_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME murfy-native-glyph-probe-policy COMMAND murfy_glyph_probe_tests)
   add_executable(native_graphics_text_storage_tests
     tests/native_graphics_text_storage_tests.cpp)
   target_include_directories(native_graphics_text_storage_tests PRIVATE

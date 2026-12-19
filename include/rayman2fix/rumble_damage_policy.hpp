@@ -1,0 +1,48 @@
+#pragma once
+#include <cstdint>
+
+namespace r2fix {
+// Health-edge pilot, not a reconstruction of every Dreamcast script call.
+// IDs are live, validated against the retail actor by the caller.
+struct RumbleHealthSample {
+    std::uint32_t scene=0, actor=0, model=0, device=0;
+    int hp=-1, max_hp=-1, cap=-1, behaviour=-1;
+    constexpr bool valid() const noexcept {
+        return scene && actor && model && device && hp>=0 && hp<=255 &&
+               max_hp>0 && max_hp<=255 && cap>=max_hp && cap<=255 &&
+               hp<=max_hp && behaviour>=0 && behaviour<46;
+    }
+};
+class RumbleDamageGate {
+    RumbleHealthSample previous_{};
+    bool fatal_hit_pending_=false;
+public:
+    constexpr bool update(RumbleHealthSample next, bool include_death=false) noexcept {
+        if(!next.valid()) { previous_={}; fatal_hit_pending_=false; return false; }
+        const auto old=previous_;
+        previous_=next;
+        // Never replay effects after a context/owner/actor transition or
+        // changes to the health capacity.
+        const bool same=old.valid() && old.scene==next.scene && old.actor==next.actor &&
+            old.model==next.model && old.device==next.device &&
+            old.max_hp==next.max_hp && old.cap==next.cap;
+        if(!same) {fatal_hit_pending_=false;return false;}
+        const bool loss=old.hp>next.hp;
+        // Build 2250: the lethal HP edge occurred in behaviour 14;
+        // behaviour 21 followed one poll later with HP already zero.
+        // Retain only the observed lethal hit while it remains in that
+        // same behaviour, until the native death state confirms it.
+        // Never arm from a zero-HP baseline or replay on retry/respawn.
+        if(include_death && next.hp==0) {
+            const bool death=next.behaviour==21 &&
+                (loss || (fatal_hit_pending_ && old.hp==0 && old.behaviour==14));
+            fatal_hit_pending_=next.behaviour==14 && (loss || fatal_hit_pending_);
+            return death;
+        }
+        fatal_hit_pending_=false;
+        // Ordinary losses retain the previously verified behaviour list.
+        return loss && next.hp>0 && (next.behaviour==2 || next.behaviour==3 ||
+                                    next.behaviour==14 || next.behaviour==18);
+    }
+};
+} // namespace r2fix
