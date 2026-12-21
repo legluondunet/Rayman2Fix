@@ -15,7 +15,7 @@ are deliberately **not hooked** in the unverified CD engine code.
 Never enable both actor-level X squeeze and the existing narrowed
 screen-world viewport X squeeze at once.
 
-## Current installation layout (November 2026)
+## Current installation layout (updated December 2026)
 
 ```text
 Rayman2Fix.exe
@@ -26,7 +26,6 @@ game/
     rayman2.exe
     fix.dll
     glide2x.dll             # SHA256-pinned GameFrame, same dir as game EXE
-    glide2x.dll.bak         # only when an unknown/older DLL was replaced
     data/
     dll/
 mods/textures/logo.rgba    # optional
@@ -35,6 +34,8 @@ docs/build-info.txt
 docs/GameFrame-LICENSE-APACHE.txt
 state/                     # receipts, after game installation only
 ```
+
+All three bundled runtime DLLs are replaced without permanent backups. The renderer is staged and verified before replacement; recognized obsolete renderer backups are removed only after the active renderer is verified. Historical sections below describe superseded backup policies.
 
 The launcher installs and verifies the bundled renderer directly under
 `game/`; the OS DLL search uses the executable directory without altering

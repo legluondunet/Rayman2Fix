@@ -235,8 +235,11 @@ const char* deploy_dependency_resource(unsigned id, const fs::path& dest) {
     // Do not change permissions on an unknown local file. Failure preserves it.
     if (!MoveFileExW(stage.c_str(), dest.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD error = GetLastError();
         DeleteFileW(stage.c_str());
-        throw std::runtime_error("cannot publish dependency resource");
+        throw std::runtime_error("Cannot replace " + dest.filename().u8string() +
+            " (Win32=" + std::to_string(error) +
+            "). Close Rayman 2 and other launcher instances, check folder permissions and retry.");
     }
     return existing ? "replaced" : "installed";
 }
@@ -324,7 +327,7 @@ RuntimeDeployment ensure_embedded_runtime(const fs::path& directory) {
         std::error_code ignored;
         fs::remove(temporary, ignored);
         throw std::runtime_error("cannot replace game/fix.dll with bundled runtime (Win32=" +
-                                 std::to_string(error) + ")");
+                                 std::to_string(error) + "). Close Rayman 2 and other launcher instances, check folder permissions and retry.");
     }
     const auto removed = discard_legacy_runtime_backups(directory);
     return {has_existing ? "replaced" : "installed", removed};
@@ -333,6 +336,58 @@ RuntimeDeployment ensure_embedded_runtime(const fs::path& directory) {
 #endif
 
 void Startup::initialize(bool provision_files) {
+    // An interrupted settings transaction can leave the user's only original
+    // INI in the previous file. Never bootstrap fresh defaults in that state.
+    // Preserve all transaction files for manual recovery; do not guess which
+    // version the user wants or delete a potentially useful backup.
+    if (provision_files) {
+        auto pending = ini_path_;
+        pending += ".rayman2fix-new";
+        auto previous = ini_path_;
+        previous += ".rayman2fix-previous";
+        if (fs::exists(pending) || fs::is_symlink(pending) ||
+            fs::exists(previous) || fs::is_symlink(previous))
+            throw std::runtime_error(
+                "Interrupted Rayman2Fix.ini update: preserve Rayman2Fix.ini and "
+                "both .rayman2fix-new/.rayman2fix-previous files if present. "
+                "Back up these files, restore the desired configuration as "
+                "Rayman2Fix.ini, then move the staging files out of the installation folder.");
+    }
+    // The extraction/publication transaction spans game/ and state/.
+    // If a previous process stopped mid-transaction, preserve every
+    // candidate before creating directories or deploying runtime files.
+    if (provision_files) {
+        for (const char* name : {"game.installing", "game.installing.staging",
+                                 "state.installing", "game.bootstrap-backup",
+                                 "gog.installing"}) {
+            const auto path = root_ / name;
+            if (fs::exists(path) || fs::is_symlink(path))
+                throw std::runtime_error(
+                    std::string("Interrupted game installation: found ") + name +
+                    ". Keep game/, state/, and all installation staging or backup "
+                    "files. Back up the entire installation folder before recovery. "
+                    "For a new installation, use a separate empty folder.");
+        }
+    }
+    // Do not start a second dependency transaction over a previously
+    // interrupted one, even if the currently installed DLL already matches.
+    if (provision_files) {
+        for (const char* name : {"game/fix.dll.installing",
+                                 "game/glide2x.dll.installing",
+                                 "game/glide2x.dll.bak.previous",
+                                 "game/SDL3.dll.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.installing",
+                                 "docs/GameFrame-LICENSE-APACHE.txt.bak.previous",
+                                 "docs/SDL3-LICENSE.txt.installing",
+                                 "docs/innoextract-notices.txt.installing"}) {
+            const auto path = root_ / name;
+            if (fs::exists(path) || fs::is_symlink(path))
+                throw std::runtime_error(
+                    std::string("Interrupted dependency update: found ") + name +
+                    ". Close Rayman 2 and other launcher instances. Back up the "
+                    "installation, including staged files and backups, before recovery.");
+        }
+    }
     std::string runtime_deployment_status = "not-packaged";
     std::size_t runtime_backups_removed = 0;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3

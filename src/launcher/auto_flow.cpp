@@ -1,5 +1,6 @@
 #include "rayman2fix/auto_flow.hpp"
 #include "rayman2fix/install_layout.hpp"
+#include "rayman2fix/installation_space.hpp"
 #include "rayman2fix/cd_exclusions.hpp"
 #include "rayman2fix/disc.hpp"
 #include "rayman2fix/extraction_console.hpp"
@@ -132,7 +133,7 @@ void write_receipt(const fs::path& staged, const DiscInfo& info) {
 
 bool bootstrap_fix_file(const std::string& name) {
     return name=="FIX.DLL" || name=="FIX.DLL.BAK" ||
-           name=="GLIDE2X.DLL" || name=="GLIDE2X.DLL.BAK"
+           name=="GLIDE2X.DLL"
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
            || name=="SDL3.DLL"
 #endif
@@ -289,15 +290,7 @@ void copy_bootstrap_files(const fs::path& original, const fs::path& staged) {
     if (sha256_file(sdl_dest) != sdl_sha)
         throw std::runtime_error("staged game-local SDL3.dll verification failed");
 #endif
-    // Keep any previous user DLL preserved by the single .bak rotation.
-    const auto old_backup=original/"glide2x.dll.bak";
-    if (fs::exists(old_backup) || fs::is_symlink(old_backup)) {
-        if (!exists_file(old_backup) ||
-            fs::exists(staged/"glide2x.dll.bak") ||
-            fs::is_symlink(staged/"glide2x.dll.bak"))
-            throw std::runtime_error("unsafe GameFrame backup during game staging");
-        fs::copy_file(old_backup,staged/"glide2x.dll.bak");
-    }
+
 #endif
 }
 
@@ -587,6 +580,19 @@ int run_automatic(Startup& startup, bool install_only) {
         if (fs::exists(staging) || fs::exists(nested_staging) ||
             fs::exists(startup.root()/"state.installing"))
             throw std::runtime_error("previous installation staging exists; no overwrite");
+        // CD extraction is published by rename on the same volume; only one
+        // full payload plus copies of bootstrap files is needed.
+        std::uintmax_t extra = 0;
+        for (const auto& file : fs::directory_iterator(root)) {
+            const auto bytes = file.file_size();
+            if (bytes > (std::numeric_limits<std::uintmax_t>::max)() - extra)
+                throw std::runtime_error("bootstrap size exceeds supported range");
+            extra += bytes;
+        }
+        const auto required = installation_space_required(info.extract_bytes, 1, extra);
+        const auto available = fs::space(startup.root()).available;
+        startup.log(installation_space_report("CD-SPACE", required, available));
+        require_installation_space("CD extraction", required, available);
         ExtractionResult extraction{};
         try {
             console.step(2, 8, "Extracting selected CD files...");

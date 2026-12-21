@@ -1,6 +1,7 @@
 #include "rayman2fix/gog_offline.hpp"
 #include "rayman2fix/sha256.hpp"
 #include "rayman2fix/install_layout.hpp"
+#include "rayman2fix/installation_space.hpp"
 #include <fstream>
 #include <set>
 #ifdef _WIN32
@@ -163,10 +164,10 @@ fs::path OfflineWorkspace::extract(const fs::path& setup,
            " manifest_bytes=" + std::to_string(total));
     // The extracted payload and staged game coexist until publication.
     // Reserve the declared full size twice plus a modest staging margin.
+    const auto required = installation_space_required(total, 2);
     const auto available = fs::space(workspace_).available;
-    constexpr std::uintmax_t margin = 32ull * 1024 * 1024;
-    if (available < total*2 + margin)
-        throw std::runtime_error("insufficient free space for GOG extraction and staging");
+    report(installation_space_report("GOG-SPACE", required, available));
+    require_installation_space("GOG extraction and staging", required, available);
     if (!fs::create_directory(target))
         throw std::runtime_error("GOG extraction target already exists");
     const auto result = checked_run(extract_args(setup,target),
