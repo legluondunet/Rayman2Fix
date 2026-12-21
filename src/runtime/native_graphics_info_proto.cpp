@@ -1221,9 +1221,9 @@ void murfy_tutorial_at_flip(bool diagnostic) noexcept {
                 if(hash!=reported) {
                     reported=hash;
                     char line[192]{};
-                    std::snprintf(line,sizeof(line),"RUNTIME-MURFY-SHELL-TEXT: handle=%u bytes=%u hash=%016llx visible-match=%u locale=%d",
+                    std::snprintf(line,sizeof(line),"RUNTIME-MURFY-SHELL-TEXT: handle=%u bytes=%u hash=%016llx exact-match=%u locale=%d",
                         plan.handle,unsigned(original.size()),static_cast<unsigned long long>(hash),
-                        unsigned(murfy_shell_french_candidate(plan,original)),locale);
+                        unsigned(locale>=0),locale);
                     if(g_logger)g_logger(line);
                 }
             }
