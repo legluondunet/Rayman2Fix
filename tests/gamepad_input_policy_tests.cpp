@@ -32,6 +32,55 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        constexpr auto bonus=pad_playable_scene_id("bonux");
+        static_assert(bonus==55u && pad_bonus_race_scene(bonus));
+        auto s=active();
+        s.scene_id=bonus;
+        PadTransitionGate gate;
+        gate.update(s); // enter scene neutrally
+        std::uint8_t keys[256]{};
+        auto apply=[&](std::uint32_t actions) {
+            for(auto& k:keys)k=0;
+            keys[0x39]=0x80; // physical Space remains untouched
+            return merge_pad_menu_keys(PadContext::menu,true,0,256,keys,
+                pad_gameplay_keyboard_actions(s.scene_id,actions));
+        };
+        s.left_x=-32768;
+        auto left=gate.update(s);
+        check(has(left.pressed,PadAction::left)&&left.movement.x==0.f,"bonus stick left discrete");
+        check(apply(left.held)==1 && keys[0xCB]==0x80 && !keys[0xCD] && keys[0x39]==0x80,"bonus native left");
+        check(gate.update(s).pressed==0,"bonus held stick not repeated");
+        s.left_x=32767;
+        auto right=gate.update(s);
+        check(has(right.pressed,PadAction::right)&&has(right.released,PadAction::left),"bonus direct reversal");
+        check(apply(right.held)==1 && !keys[0xCB] && keys[0xCD]==0x80,"bonus native right");
+        s.left_x=0;s.dpad_left=true;
+        check(apply(gate.update(s).held)==1 && keys[0xCB]==0x80,"bonus dpad left");
+        s.dpad_right=true;
+        check(apply(gate.update(s).held)==0,"bonus conflicting directions neutral");
+        s.dpad_left=false;s.dpad_right=false;s.south=true;
+        check(apply(gate.update(s).held)==1 && keys[0x1C]==0x80 && !keys[0x01],"bonus retry Return");
+        s.south=false;s.east=true;
+        check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus exit Escape");
+        s.east=false;s.start=true;
+        check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus preserves Start Escape");
+        s.start=false;s.dpad_left=true;s.foreground=false;
+        check(apply(gate.update(s).held)==0,"bonus focus loss releases");
+        s.foreground=true;
+        check(apply(gate.update(s).held)==0,"bonus held input on focus restoration blocked");
+        s.dpad_left=false;gate.update(s);s.dpad_right=true;
+        check(apply(gate.update(s).held)==1 && keys[0xCD]==0x80,"bonus fresh edge after focus return");
+        s.scene_id=pad_playable_scene_id("learn_30");
+        check(apply(gate.update(s).held)==0,"no bonus delivery across scene boundary");
+        s.dpad_right=false;gate.update(s);s.south=true;
+        check(has(gate.update(s).held,PadAction::jump),"normal gameplay jump preserved");
+        check(pad_gameplay_keyboard_actions(s.scene_id,pad_action_bit(PadAction::left)|pad_action_bit(PadAction::confirm))==0,"no arrow/Return leakage");
+        check(pad_gameplay_keyboard_actions(s.scene_id,pad_action_bit(PadAction::pause))==pad_action_bit(PadAction::cancel),"normal pause preserved");
+        s.scene_id=bonus;s.context=PadContext::pause_menu;s.south=false;s.dpad_up=true;
+        check(has(pad_actions(s),PadAction::up),"bonus pause retains menu navigation");
+        check(merge_pad_menu_keys(PadContext::menu,false,0,256,keys,pad_action_bit(PadAction::left))==0,"unfocused native buffer untouched");
+    }
+    {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
                       !disabled.rocket_enabled(), "disabled INI blocks normal vibration");

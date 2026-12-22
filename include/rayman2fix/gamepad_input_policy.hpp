@@ -83,6 +83,18 @@ constexpr std::uint32_t pad_playable_scene_id(std::string_view level) noexcept {
     }
     return 0;
 }
+// The bonus race consumes discrete keyboard arrows, Return and Escape,
+// not Rayman's normal analog movement or jump/fire actions.
+constexpr bool pad_bonus_race_scene(std::uint32_t scene) noexcept {
+    return scene==pad_playable_scene_id("bonux");
+}
+constexpr std::uint32_t pad_gameplay_keyboard_actions(std::uint32_t scene,
+                                                       std::uint32_t actions) noexcept {
+    const auto bit=pad_action_bit;
+    const auto pause=(actions&bit(PadAction::pause))?bit(PadAction::cancel):0u;
+    return pause | (pad_bonus_race_scene(scene) ?
+        actions&(bit(PadAction::left)|bit(PadAction::right)|bit(PadAction::confirm)) : 0u);
+}
 constexpr bool pad_gameplay_scene_ready(std::uint32_t scene, bool playing,
                                         bool pause_clear, bool learn_handover) noexcept {
     return scene > 0 && scene <= sizeof(kPadPlayableScenes)/sizeof(kPadPlayableScenes[0]) &&
@@ -118,7 +130,7 @@ struct PadMovement { float x = 0, y = 0; };
 // SDL signed endpoints are asymmetric. Preserve direction and proportional
 // magnitude after a radial deadzone, without faster diagonal movement.
 inline PadMovement pad_movement(const PadSample& s) noexcept {
-    if (!pad_eligible(s) || s.context != PadContext::gameplay) return {};
+    if (!pad_eligible(s) || s.context != PadContext::gameplay || pad_bonus_race_scene(s.scene_id)) return {};
     const auto normalize = [](int v) {
         v = std::clamp(v, -32768, 32767);
         return v < 0 ? float(v) / 32768.0f : float(v) / 32767.0f;
@@ -159,6 +171,16 @@ constexpr std::uint32_t pad_actions(const PadSample& s) noexcept {
                bit(s.context == PadContext::world_map && s.south, PadAction::jump) |
                bit(s.east, PadAction::cancel) |
                bit(s.start, PadAction::pause);
+    }
+    if(s.context==PadContext::gameplay && pad_bonus_race_scene(s.scene_id)) {
+        const bool left=s.dpad_left || s.left_x < -kPadAxisDeadzone;
+        const bool right=s.dpad_right || s.left_x > kPadAxisDeadzone;
+        // Hold one native key per direction; let the game's keyboard
+        // state machine detect alternation. Never auto-repeat or synthesize edges.
+        return bit(left && !right,PadAction::left) |
+               bit(right && !left,PadAction::right) |
+               bit(s.south,PadAction::confirm) |
+               bit(s.east || s.start,PadAction::pause); // native Escape
     }
     // Dreamcast positions + modern horizontal right stick and shoulders.
     const bool cam_left = s.west || s.left_shoulder || s.right_x < -kPadAxisDeadzone;

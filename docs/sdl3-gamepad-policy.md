@@ -621,3 +621,29 @@ passed Windows x86 and Linux. PR #56 merged into main as 5ba2a4c4.
 The preceding sections are historical checkpoints, not current blockers.
 Swimming and world knowledge remain pending actual gameplay validation;
 no speculative input edits or artistic changes are warranted.
+
+## Baby Globox bonus race (22 December 2026)
+
+Owner log 20261222-151011: direct level Bonux successfully reached native
+gameplay scene 55; repeated SDL left-axis reversals were sampled with no
+discrete native action, while physical keyboard arrows made the baby run.
+The result prompt explicitly requests Return to retry and Escape to leave.
+Use only this authenticated playable scene and the existing owner, focus,
+scene, Playing/pause and freshness guards. Stick horizontal or D-pad
+left/right now supply native DIK_LEFT/RIGHT via the existing verified
+DirectInput 256-byte keyboard merge; simultaneous opposing directions
+neutralize. South supplies Return; East or Start supplies native Escape
+through the existing pause/audio delivery path. Do not send normal analog
+movement or jump/fire/camera bindings in Bonux. No repeat generator or
+automatic alternation; the original game's keyboard state machine counts
+real player input. Native keyboard keys and verified pause menus are
+preserved. Log bounded RUNTIME-BONUX-INPUT delivery transitions.
+
+Full gamepad policy host tests pass, including native keyboard bytes,
+alternate directions, opposite inputs, no repeated press while held,
+scene/focus changes, Return/Escape, pause scope and unchanged normal
+gameplay. Dedicated tests pass with C++17 -Wall -Wextra -Werror; full
+existing suite passes with pre-existing GCC address/parentheses warnings
+not treated as errors. Windows build and in-game effect await owner test.
+Keep race strings 488/489 original until real controller behavior is
+confirmed. Direct test: Rayman2Fix.exe --level bonux, Log=1.

@@ -6248,7 +6248,8 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
         if(GetAsyncKeyState(key)&0x8000){keyboard=true;break;}
     // Confirm/cancel/navigation in the verified menus also establish the
     // prompt family before the first tutorial on direct map entry.
-    if(scope && (sample.context==r2fix::PadContext::menu || sample.context==r2fix::PadContext::pause_menu))
+    if(scope && (sample.context==r2fix::PadContext::menu || sample.context==r2fix::PadContext::pause_menu ||
+                 (sample.context==r2fix::PadContext::gameplay && r2fix::pad_bonus_race_scene(sample.scene_id))))
         keyboard=keyboard || (GetAsyncKeyState(VK_RETURN)&0x8000) || (GetAsyncKeyState(VK_ESCAPE)&0x8000);
     const bool active=transitions.held!=0 ||
         transitions.movement.x!=0 || transitions.movement.y!=0;
@@ -11222,13 +11223,32 @@ std::uint32_t r2fix_sdl_menu_actions(bool video) noexcept {
               r2fix::pad_action_bit(r2fix::PadAction::pause)) ?
                 r2fix::pad_action_bit(r2fix::PadAction::cancel):0u);
     if(sdl_native_context()==r2fix::PadContext::gameplay)
-        return (sdl_fresh_actions(r2fix::PadContext::gameplay) &
-                r2fix::pad_action_bit(r2fix::PadAction::pause)) ?
-                r2fix::pad_action_bit(r2fix::PadAction::cancel):0u;
+        return r2fix::pad_gameplay_keyboard_actions(g_sdl_input_scene,
+            sdl_fresh_actions(r2fix::PadContext::gameplay));
     if(sdl_native_context()==r2fix::PadContext::world_map)
         return sdl_fresh_actions(r2fix::PadContext::world_map) &
             ~r2fix::pad_action_bit(r2fix::PadAction::pause);
     return sdl_fresh_actions(r2fix::PadContext::menu);
+}
+void r2fix_sdl_note_bonus_delivery(std::uint32_t actions,unsigned merged) noexcept {
+    if(!g_log)return;
+    static std::uint32_t previous=0;
+    static unsigned reports=0;
+    if(!r2fix::pad_bonus_race_scene(g_sdl_input_scene) ||
+       !sdl_context_matches(r2fix::PadContext::gameplay) ||
+       g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||
+       !game_window_is_foreground()) {
+        previous=0;
+        return;
+    }
+    if(actions==previous)return;
+    previous=actions;
+    if(reports++>=160u)return;
+    char line[180]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-BONUX-INPUT: scene=%u native-key-mask=0x%04x newly-merged=%u (keyboard-buffer delivery, not gameplay-effect proof)",
+        unsigned(g_sdl_input_scene),unsigned(actions),merged);
+    log_line(line);
 }
 void r2fix_sdl_note_f1_delivery() noexcept {
     const auto actions=r2fix_sdl_f1_actions();
