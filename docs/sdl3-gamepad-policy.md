@@ -651,3 +651,26 @@ confirmed. Direct test: Rayman2Fix.exe --level bonux, Log=1.
 ### Shoulder aliases (owner test follow-up)
 
 Owner confirmed the race responds to stick alternation, but found winning difficult. Add L1/R1 (LB/RB) as left/right aliases in Bonux only, so the player can alternate using both hands. Keep existing left stick and D-pad controls; conflicting directions remain neutral, and matching aliases do not generate duplicate presses. No automatic repeat, speed or difficulty changes. Retry and exit remain South/East. Host input policy suite passes, including held shoulder, direct reversal, simultaneous shoulders, focus/scene guards and normal gameplay controls. Physical shoulder ergonomics and retry/exit still require an in-game check.
+
+### Native Bonux start/retry and exit (owner follow-up)
+
+The owner confirmed that physical Escape opens Pause even when the retry
+message is displayed. The supplied Bonux SNA was inspected offline:
+SHA-256 `35d9644b85b144207677754de9e71e8ccdd691b1506308e38d748c52ea0c3c07`.
+The race controller's normal behaviors 1 and 10 consume native input 11
+(Space/fire); normal behavior 4 consumes either input 9 (Return) or 11
+for retry. Its active reflex checks input 7 (Escape) and enters the native
+pause flow; normal behaviors 12 and 9 contain the native selection/exit
+transition. These are static structural observations, not live addresses
+or a runtime patch to the scripts.
+
+Map the Bonux-only South action to DIK_SPACE instead of DIK_RETURN through
+the shared keyboard state bridge; no secondary native IPT fire injection.
+The normal pause/menu context still uses Return for South. East and Start
+continue to open the original pause menu, from which the native exit
+selection is available. A controller-only direct exit has not been added:
+bypassing the native transition without a live validation could lose
+progress or leave the pause state inconsistent. Original keyboard input,
+normal gameplay and shoulder/stick/D-pad alternation are unchanged.
+Host tests pass; the actual start, retry, pause/exit and on-screen prompts
+must be tested in-game before merge.

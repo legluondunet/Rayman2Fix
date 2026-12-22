@@ -77,14 +77,14 @@ static_assert(find_tutorial(594)->glyphs=="S");
 static_assert(find_tutorial(488)->glyphs=="R" && find_tutorial(489)->glyphs=="C");
 constexpr auto bonus_ps=rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,2);
 constexpr auto bonus_xbox=rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,1);
-static_assert(bonus_ps.valid && bonus_ps.view().find("/o200:L1/o400:")!=std::string_view::npos &&
+static_assert(bonus_ps.valid && bonus_ps.view().find("/o800:A/o400:")!=std::string_view::npos && bonus_ps.view().find("/o200:L1/o400:")!=std::string_view::npos &&
     bonus_ps.view().find("/o200:R1/o400:")!=std::string_view::npos);
 static_assert(bonus_xbox.valid && bonus_xbox.view().find("/o200:LB/o400:")!=std::string_view::npos &&
     bonus_xbox.view().find("/o200:RB/o400:")!=std::string_view::npos);
 static_assert(!rewrite_murfy_race("/o400:Example /o200:Droite/o400:/L:/o200:Gauche/o400:.",4,2).valid);
 static_assert(!rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,3).valid);
 constexpr auto retry_demo=rewrite_murfy_race_result("/o400:Example /o200:Entree/o400:/L:/o200:ESC.:",4);
-static_assert(retry_demo.valid && retry_demo.view()=="/o400:Example /o800:A/o400:/L:/o800:B/o400:.:");
+static_assert(retry_demo.valid && retry_demo.view()=="/o400:Pour recommencer : /o800:A/o400:/L:Pour quitter, ouvre le menu/L:Pause avec /o800:B/o400:.:");
 static_assert(rewrite_murfy_race_result("/o400:Example /o200:Enter/o400:/L:/o200:ESC/o400:.:",0).valid);
 static_assert(!rewrite_murfy_race_result("/o400:Example /o200:Entree/o400:/L:/o200:ESC.:extra",4).valid);
 static_assert(!adapt_murfy_tutorial(*find_tutorial(489),"/o200:Entree/o400:/L:/o200:ESC.:",2).valid);

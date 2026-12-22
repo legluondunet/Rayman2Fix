@@ -222,16 +222,19 @@ constexpr MurfyTutorialText rewrite_murfy_race(std::string_view source,int local
         cursor=end+6;
     }
     if(source.find("/o200:",cursor)!=std::string_view::npos)return {};
+    constexpr std::string_view start[5]={
+        "Start with ", "Empieza con ", "Inizia con ", "Starte mit ", "Pour d""\xe9""marrer : "
+    };
     constexpr std::string_view prefix[5]={
-        "Make him run by alternating", "An\xedmale pulsando alternativamente",
-        "Incoraggialo premendo a turno", "Dr\xfc" "cke abwechselnd", "Encourage-le en alternant"
+        "Alternate ", "Alterna ", "Alterna ", "Wechsle zwischen ", "Alterne "
     };
     constexpr std::string_view conjunction[5]={" and "," y "," e "," und "," et "};
     constexpr std::string_view suffix[5]={
         "as fast as you can", "lo m\xe1s r\xe1pido posible", "il pi\xf9 rapidamente possibile",
         "so schnell wie m\xf6glich", "le plus vite possible"
     };
-    if(!result.append("/o400:") || !result.append(prefix[locale]) || !result.append("/L:") ||
+    if(!result.append("/o400:") || !result.append(start[locale]) || !result.append("/o800:A/o400:/L:") ||
+       !result.append(prefix[locale]) ||
        !result.append(device==2?"/o200:L1/o400:":"/o200:LB/o400:") ||
        !result.append(conjunction[locale]) ||
        !result.append(device==2?"/o200:R1/o400:":"/o200:RB/o400:") ||
@@ -239,9 +242,8 @@ constexpr MurfyTutorialText rewrite_murfy_race(std::string_view source,int local
     result.valid=true;
     return result;
 }
-// Retry uses South/Return and exit uses East/Escape. EN closes the final
-// highlighted ESC span; ES/IT/DE/FR end the original string in that color.
-// Explicitly close the new glyph span before the existing punctuation.
+// Retry uses South/Space; the native Escape reflex opens Pause, including
+// after the race. Explain the actual menu path rather than imply an instant exit.
 constexpr MurfyTutorialText rewrite_murfy_race_result(std::string_view source,int locale) noexcept {
     MurfyTutorialText result{};
     if(locale<0 || locale>=5 || source.empty() || source.size()>=kMurfyTutorialBufferSize ||
@@ -254,8 +256,18 @@ constexpr MurfyTutorialText rewrite_murfy_race_result(std::string_view source,in
     if(end==std::string_view::npos || source.substr(first+6,end-first-6)!=enter[locale])return {};
     const auto second=source.find("/o200:",end+6);
     if(second==std::string_view::npos || source.substr(second+6)!=escape[locale])return {};
-    if(!result.append(source.substr(0,first)) || !result.append("/o800:A/o400:") ||
-       !result.append(source.substr(end+6,second-end-6)) || !result.append("/o800:B/o400:.:"))return {};
+    constexpr std::string_view retry[5]={
+        "To retry, press ", "Para repetir, pulsa ", "Per riprovare, premi ",
+        "Neustart mit ", "Pour recommencer : "
+    };
+    constexpr std::string_view exit[5]={
+        "To quit, open the pause menu/L:with ", "Para salir, abre el men\xfa/L:de pausa con ",
+        "Per uscire, apri il menu/L:di pausa con ", "Zum Beenden, Pause-Men\xfc/L:\xf6""ffnen mit ",
+        "Pour quitter, ouvre le menu/L:Pause avec "
+    };
+    if(!result.append("/o400:") || !result.append(retry[locale]) ||
+       !result.append("/o800:A/o400:/L:") || !result.append(exit[locale]) ||
+       !result.append("/o800:B/o400:.:"))return {};
     result.valid=true;
     return result;
 }

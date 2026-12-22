@@ -176,3 +176,15 @@ when encountered; verify both actual controls and text layout.
 After owner confirmed stick alternation moves the runner, support digital shoulder aliases and add exact five-locale handles 488/489. Handle 488 validates the original ordered direction key spans and uses a concise localized alternation instruction with L1/R1 or LB/RB highlighted text (as in camera instructions; no verified shoulder-specific art). Keep stick and D-pad input as alternatives. Handle 489 validates the localized Return and Escape spans, including the unclosed final ESC highlight in ES/IT/DE/FR, and replaces only those keys with the existing A/B or Cross/Circle glyphs. Keyboard/generic selection restores the exact immutable original. No new texture identifiers.
 
 34 handles / 170 exact originals: 340 family adaptations, 340 mutated originals rejected, 170,000 stable-pointer cycles, longest output 131 bytes. Synthetic text checks and full host SDL3 input policy suite pass. Verify shoulder alternation and both retry/exit buttons in Bonux on normal launch, with Log=1; check that keyboard restores the original prompts. Controller-specific result behavior, shoulder playability and visual layout are not yet confirmed on hardware.
+
+### Bonux start and native pause wording
+
+Handle 488 now also shows the South glyph to start and retains the
+shoulder alternation instruction. Handle 489 describes retry via South
+and the native Pause menu route for leaving the race via East, rather
+than implying direct exit. Exact original validation and immutable
+keyboard/generic variants are unchanged. All five localized variants
+were checked against the owner source: 340 family adaptations,
+340 altered originals rejected, 170,000 stable-pointer cycles,
+maximum output 131 bytes. No level/texture data is included. Rendering
+and the native exit option require the owner's in-game validation.

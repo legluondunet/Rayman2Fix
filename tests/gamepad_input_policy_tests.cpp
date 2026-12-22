@@ -41,14 +41,14 @@ int main() {
         std::uint8_t keys[256]{};
         auto apply=[&](std::uint32_t actions) {
             for(auto& k:keys)k=0;
-            keys[0x39]=0x80; // physical Space remains untouched
+            keys[0x1D]=0x80; // unrelated physical Ctrl remains untouched
             return merge_pad_menu_keys(PadContext::menu,true,0,256,keys,
                 pad_gameplay_keyboard_actions(s.scene_id,actions));
         };
         s.left_x=-32768;
         auto left=gate.update(s);
         check(has(left.pressed,PadAction::left)&&left.movement.x==0.f,"bonus stick left discrete");
-        check(apply(left.held)==1 && keys[0xCB]==0x80 && !keys[0xCD] && keys[0x39]==0x80,"bonus native left");
+        check(apply(left.held)==1 && keys[0xCB]==0x80 && !keys[0xCD] && keys[0x1D]==0x80 && !keys[0x39],"bonus native left");
         check(gate.update(s).pressed==0,"bonus held stick not repeated");
         s.left_x=32767;
         auto right=gate.update(s);
@@ -66,9 +66,9 @@ int main() {
         s.left_shoulder=true;
         check(apply(gate.update(s).held)==0,"bonus both shoulders neutral");
         s.left_shoulder=false;s.right_shoulder=false;s.south=true;
-        check(apply(gate.update(s).held)==1 && keys[0x1C]==0x80 && !keys[0x01],"bonus retry Return");
+        check(apply(gate.update(s).held)==1 && keys[0x39]==0x80 && !keys[0x1C] && !keys[0x01],"bonus start and retry Space");
         s.south=false;s.east=true;
-        check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus exit Escape");
+        check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus Circle opens native pause");
         s.east=false;s.start=true;
         check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus preserves Start Escape");
         s.start=false;s.dpad_left=true;s.foreground=false;
@@ -81,10 +81,21 @@ int main() {
         check(apply(gate.update(s).held)==0,"no bonus delivery across scene boundary");
         s.dpad_right=false;gate.update(s);s.south=true;
         check(has(gate.update(s).held,PadAction::jump),"normal gameplay jump preserved");
-        check(pad_gameplay_keyboard_actions(s.scene_id,pad_action_bit(PadAction::left)|pad_action_bit(PadAction::confirm))==0,"no arrow/Return leakage");
+        check(pad_gameplay_keyboard_actions(s.scene_id,pad_action_bit(PadAction::left)|pad_action_bit(PadAction::confirm))==0,"no bonus arrows or Space leakage");
         check(pad_gameplay_keyboard_actions(s.scene_id,pad_action_bit(PadAction::pause))==pad_action_bit(PadAction::cancel),"normal pause preserved");
         s.scene_id=bonus;s.context=PadContext::pause_menu;s.south=false;s.dpad_up=true;
         check(has(pad_actions(s),PadAction::up),"bonus pause retains menu navigation");
+        s.dpad_up=false;s.south=true;
+        for(auto& k:keys)k=0;
+        check(merge_pad_menu_keys(PadContext::pause_menu,true,0,256,keys,pad_actions(s))==1 &&
+              keys[0x1C]==0x80 && !keys[0x39],"bonus pause Cross still selects with Return");
+        for(auto& k:keys)k=0;
+        keys[0x39]=0x81;
+        check(merge_pad_menu_keys(PadContext::menu,true,0,256,keys,
+              pad_gameplay_keyboard_actions(bonus,pad_action_bit(PadAction::confirm)))==0 &&
+              keys[0x39]==0x81 && !keys[0x1C],"physical Space preserved without duplicate Return");
+        check(merge_pad_menu_keys(PadContext::pause_menu,true,0,256,keys,
+              pad_action_bit(PadAction::bonus_start))==0,"bonus alias not delivered to pause menu");
         check(merge_pad_menu_keys(PadContext::menu,false,0,256,keys,pad_action_bit(PadAction::left))==0,"unfocused native buffer untouched");
     }
     {
