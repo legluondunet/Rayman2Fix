@@ -647,3 +647,7 @@ existing suite passes with pre-existing GCC address/parentheses warnings
 not treated as errors. Windows build and in-game effect await owner test.
 Keep race strings 488/489 original until real controller behavior is
 confirmed. Direct test: Rayman2Fix.exe --level bonux, Log=1.
+
+### Shoulder aliases (owner test follow-up)
+
+Owner confirmed the race responds to stick alternation, but found winning difficult. Add L1/R1 (LB/RB) as left/right aliases in Bonux only, so the player can alternate using both hands. Keep existing left stick and D-pad controls; conflicting directions remain neutral, and matching aliases do not generate duplicate presses. No automatic repeat, speed or difficulty changes. Retry and exit remain South/East. Host input policy suite passes, including held shoulder, direct reversal, simultaneous shoulders, focus/scene guards and normal gameplay controls. Physical shoulder ergonomics and retry/exit still require an in-game check.

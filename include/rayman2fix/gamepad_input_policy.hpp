@@ -173,8 +173,8 @@ constexpr std::uint32_t pad_actions(const PadSample& s) noexcept {
                bit(s.start, PadAction::pause);
     }
     if(s.context==PadContext::gameplay && pad_bonus_race_scene(s.scene_id)) {
-        const bool left=s.dpad_left || s.left_x < -kPadAxisDeadzone;
-        const bool right=s.dpad_right || s.left_x > kPadAxisDeadzone;
+        const bool left=s.left_shoulder || s.dpad_left || s.left_x < -kPadAxisDeadzone;
+        const bool right=s.right_shoulder || s.dpad_right || s.left_x > kPadAxisDeadzone;
         // Hold one native key per direction; let the game's keyboard
         // state machine detect alternation. Never auto-repeat or synthesize edges.
         return bit(left && !right,PadAction::left) |

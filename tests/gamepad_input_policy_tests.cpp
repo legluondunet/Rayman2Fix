@@ -58,7 +58,14 @@ int main() {
         check(apply(gate.update(s).held)==1 && keys[0xCB]==0x80,"bonus dpad left");
         s.dpad_right=true;
         check(apply(gate.update(s).held)==0,"bonus conflicting directions neutral");
-        s.dpad_left=false;s.dpad_right=false;s.south=true;
+        s.dpad_left=false;s.dpad_right=false;s.left_shoulder=true;
+        check(apply(gate.update(s).held)==1 && keys[0xCB]==0x80 && !keys[0xCD],"bonus L1/LB left");
+        check(gate.update(s).pressed==0,"bonus held shoulder not repeated");
+        s.left_shoulder=false;s.right_shoulder=true;
+        check(apply(gate.update(s).held)==1 && keys[0xCD]==0x80 && !keys[0xCB],"bonus R1/RB right");
+        s.left_shoulder=true;
+        check(apply(gate.update(s).held)==0,"bonus both shoulders neutral");
+        s.left_shoulder=false;s.right_shoulder=false;s.south=true;
         check(apply(gate.update(s).held)==1 && keys[0x1C]==0x80 && !keys[0x01],"bonus retry Return");
         s.south=false;s.east=true;
         check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus exit Escape");

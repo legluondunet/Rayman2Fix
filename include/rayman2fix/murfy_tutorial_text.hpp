@@ -9,7 +9,8 @@ namespace r2fix {
 // Each row contains exact owner-source fingerprints in EN, ES, IT, DE, FR order.
 // Action codes: A jump, B fire, D recall, u knowledge, j movement,
 // T targeting/strafe, L dive, K camera (one verified key list),
-// U/V left-stick up/down, S slowdown (native direction or down key).
+// U/V left-stick up/down, S slowdown (native direction or down key),
+// R bonus race alternation, C retry/exit.
 struct MurfyTextIdentity { unsigned length; std::uint64_t hash; };
 struct MurfyTutorialPlan {
     unsigned handle;
@@ -30,6 +31,8 @@ inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
     {475,"AB", {{{95,0x472a12352848757dULL},{98,0xe18bd80abb92b103ULL},{105,0x434521cdb1a04165ULL},{98,0xb063fc11ebe82159ULL},{102,0xe0134b57cb93ddb4ULL}}}},
     {478,"A", {{{84,0xd3cf525cc6757205ULL},{93,0x972cd3becd8d00c1ULL},{94,0xfea03312ae62d666ULL},{90,0x9a768969f58fd6ebULL},{96,0x0c0d51bb79cfe308ULL}}}},
     {482,"T", {{{60,0x95c764d120def330ULL},{56,0xd43aa03bd0a3da1bULL},{72,0xa2a04cd0d5210d92ULL},{64,0xa7eda8050252c827ULL},{61,0xce3eff647494d7abULL}}}},
+    {488,"R", {{{124,0x1d17928be2bb4429ULL},{122,0x182f614e69aefa9dULL},{120,0x4dd6ccb9cf934a98ULL},{121,0x19276c13c40ce0deULL},{113,0x86cea8581087693dULL}}}},
+    {489,"C", {{{102,0x2a4eed42fc980d5eULL},{98,0x2bde63b61b9ea0bfULL},{94,0x0ddee07bbb313991ULL},{94,0x8d770f1105d8e2a8ULL},{96,0xee4bc4edff852db9ULL}}}},
     {492,"A", {{{60,0xebb69850ffd8f2fdULL},{62,0xc1edf64d05fd23e0ULL},{61,0x0afac59cbdf76971ULL},{63,0x5ed5ee8fbae13a0aULL},{66,0x06219a79f22d12e7ULL}}}},
     {499,"AT", {{{112,0x9730030c37ba99bcULL},{105,0x085d617d50515131ULL},{103,0x096d62de3f67295eULL},{111,0x0d8594a0e762cc3cULL},{113,0xbf0b9c7daee71786ULL}}}},
     {512,"D", {{{64,0x387ec3d2d0e2c8ecULL},{68,0x4d472bfd3b7005cbULL},{64,0x7796277fe1892e83ULL},{61,0xe1ef0fad6f47a0d5ULL},{73,0x536c4f150da9f3dcULL}}}},
@@ -198,10 +201,70 @@ constexpr MurfyTutorialText rewrite_murfy_charged_shot(std::string_view source,u
     result.valid=true;
     return result;
 }
+// Bonus race uses alternate real directional key presses. Verify both
+// original spans before describing the shoulder aliases; some translations
+// imply holding a key, so use concise unambiguous localized instructions.
+constexpr MurfyTutorialText rewrite_murfy_race(std::string_view source,int locale,unsigned device) noexcept {
+    MurfyTutorialText result{};
+    if(locale<0 || locale>=5 || (device!=1 && device!=2) ||
+       source.empty() || source.size()>=kMurfyTutorialBufferSize ||
+       source.find('\0')!=std::string_view::npos)return {};
+    constexpr std::string_view keys[5][2]={
+        {"Left","Right"},{"Izquierda ","Derecha  "},{"Sinistra ","Destra "},
+        {"Links","Rechts "},{"Gauche","Droite"}
+    };
+    std::size_t cursor=0;
+    for(auto key:keys[locale]) {
+        const auto open=source.find("/o200:",cursor);
+        if(open==std::string_view::npos)return {};
+        const auto end=source.find("/o400:",open+6);
+        if(end==std::string_view::npos || source.substr(open+6,end-open-6)!=key)return {};
+        cursor=end+6;
+    }
+    if(source.find("/o200:",cursor)!=std::string_view::npos)return {};
+    constexpr std::string_view prefix[5]={
+        "Make him run by alternating", "An\xedmale pulsando alternativamente",
+        "Incoraggialo premendo a turno", "Dr\xfc" "cke abwechselnd", "Encourage-le en alternant"
+    };
+    constexpr std::string_view conjunction[5]={" and "," y "," e "," und "," et "};
+    constexpr std::string_view suffix[5]={
+        "as fast as you can", "lo m\xe1s r\xe1pido posible", "il pi\xf9 rapidamente possibile",
+        "so schnell wie m\xf6glich", "le plus vite possible"
+    };
+    if(!result.append("/o400:") || !result.append(prefix[locale]) || !result.append("/L:") ||
+       !result.append(device==2?"/o200:L1/o400:":"/o200:LB/o400:") ||
+       !result.append(conjunction[locale]) ||
+       !result.append(device==2?"/o200:R1/o400:":"/o200:RB/o400:") ||
+       !result.append("/L:") || !result.append(suffix[locale]) || !result.append(".:"))return {};
+    result.valid=true;
+    return result;
+}
+// Retry uses South/Return and exit uses East/Escape. EN closes the final
+// highlighted ESC span; ES/IT/DE/FR end the original string in that color.
+// Explicitly close the new glyph span before the existing punctuation.
+constexpr MurfyTutorialText rewrite_murfy_race_result(std::string_view source,int locale) noexcept {
+    MurfyTutorialText result{};
+    if(locale<0 || locale>=5 || source.empty() || source.size()>=kMurfyTutorialBufferSize ||
+       source.find('\0')!=std::string_view::npos)return {};
+    constexpr std::string_view enter[5]={"Enter","Enter","invio","Enter","Entree"};
+    constexpr std::string_view escape[5]={"ESC/o400:.:","ESC.:","Esc.:","ESC.:","ESC.:"};
+    const auto first=source.find("/o200:");
+    if(first==std::string_view::npos)return {};
+    const auto end=source.find("/o400:",first+6);
+    if(end==std::string_view::npos || source.substr(first+6,end-first-6)!=enter[locale])return {};
+    const auto second=source.find("/o200:",end+6);
+    if(second==std::string_view::npos || source.substr(second+6)!=escape[locale])return {};
+    if(!result.append(source.substr(0,first)) || !result.append("/o800:A/o400:") ||
+       !result.append(source.substr(end+6,second-end-6)) || !result.append("/o800:B/o400:.:"))return {};
+    result.valid=true;
+    return result;
+}
 constexpr MurfyTutorialText adapt_murfy_tutorial(const MurfyTutorialPlan& plan,
                                                 std::string_view source,unsigned device=1) noexcept {
     const int locale=murfy_tutorial_locale(plan,source);
     if(locale<0 || (device!=1 && device!=2))return {};
+    if(plan.handle==488u && plan.glyphs=="R")return rewrite_murfy_race(source,locale,device);
+    if(plan.handle==489u && plan.glyphs=="C")return rewrite_murfy_race_result(source,locale);
     if(plan.handle==528u && plan.glyphs=="K")return rewrite_murfy_camera(source,locale,device);
     if(plan.glyphs=="H")return rewrite_murfy_charged_shot(source,plan.handle);
     // Slowdown has an explicit down key in EN/FR, but the other three

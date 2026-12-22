@@ -64,7 +64,7 @@ static_assert(!rewrite_murfy_key_spans("/o200:Ly/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q/o400:/o200:Q/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q","A").valid);
 static_assert(!adapt_murfy_tutorial(kMurfyTutorialPlans[0],"/o200:Q/o400:").valid);
-static_assert(kMurfyTutorialPlanCount==32);
+static_assert(kMurfyTutorialPlanCount==34);
 constexpr const MurfyTutorialPlan* find_tutorial(unsigned handle) {
     for(const auto& plan:kMurfyTutorialPlans)if(plan.handle==handle)return &plan;
     return nullptr;
@@ -74,7 +74,20 @@ static_assert(find_tutorial(471)->glyphs=="jT");
 static_assert(find_tutorial(561)->glyphs=="BA");
 static_assert(find_tutorial(575)->glyphs=="UV");
 static_assert(find_tutorial(594)->glyphs=="S");
-static_assert(find_tutorial(488)==nullptr && find_tutorial(489)==nullptr);
+static_assert(find_tutorial(488)->glyphs=="R" && find_tutorial(489)->glyphs=="C");
+constexpr auto bonus_ps=rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,2);
+constexpr auto bonus_xbox=rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,1);
+static_assert(bonus_ps.valid && bonus_ps.view().find("/o200:L1/o400:")!=std::string_view::npos &&
+    bonus_ps.view().find("/o200:R1/o400:")!=std::string_view::npos);
+static_assert(bonus_xbox.valid && bonus_xbox.view().find("/o200:LB/o400:")!=std::string_view::npos &&
+    bonus_xbox.view().find("/o200:RB/o400:")!=std::string_view::npos);
+static_assert(!rewrite_murfy_race("/o400:Example /o200:Droite/o400:/L:/o200:Gauche/o400:.",4,2).valid);
+static_assert(!rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,3).valid);
+constexpr auto retry_demo=rewrite_murfy_race_result("/o400:Example /o200:Entree/o400:/L:/o200:ESC.:",4);
+static_assert(retry_demo.valid && retry_demo.view()=="/o400:Example /o800:A/o400:/L:/o800:B/o400:.:");
+static_assert(rewrite_murfy_race_result("/o400:Example /o200:Enter/o400:/L:/o200:ESC/o400:.:",0).valid);
+static_assert(!rewrite_murfy_race_result("/o400:Example /o200:Entree/o400:/L:/o200:ESC.:extra",4).valid);
+static_assert(!adapt_murfy_tutorial(*find_tutorial(489),"/o200:Entree/o400:/L:/o200:ESC.:",2).valid);
 constexpr bool exact_catalog_test() {
     unsigned previous=0;
     for(const auto& plan:kMurfyTutorialPlans) {
