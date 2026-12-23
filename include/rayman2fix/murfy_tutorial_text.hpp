@@ -242,8 +242,8 @@ constexpr MurfyTutorialText rewrite_murfy_race(std::string_view source,int local
     result.valid=true;
     return result;
 }
-// Retry uses South/Space; the native Escape reflex opens Pause, including
-// after the race. Explain the actual menu path rather than imply an instant exit.
+// South retries; East requests the verified native result-to-world-map transition.
+// Start and the physical Escape key retain their original pause behavior.
 constexpr MurfyTutorialText rewrite_murfy_race_result(std::string_view source,int locale) noexcept {
     MurfyTutorialText result{};
     if(locale<0 || locale>=5 || source.empty() || source.size()>=kMurfyTutorialBufferSize ||
@@ -261,9 +261,9 @@ constexpr MurfyTutorialText rewrite_murfy_race_result(std::string_view source,in
         "Neustart mit ", "Pour recommencer : "
     };
     constexpr std::string_view exit[5]={
-        "To quit, open the pause menu/L:with ", "Para salir, abre el men\xfa/L:de pausa con ",
-        "Per uscire, apri il menu/L:di pausa con ", "Zum Beenden, Pause-Men\xfc/L:\xf6""ffnen mit ",
-        "Pour quitter, ouvre le menu/L:Pause avec "
+        "To quit, press ", "Para salir, pulsa ",
+        "Per uscire, premi ", "Beenden mit ",
+        "Pour quitter : "
     };
     if(!result.append("/o400:") || !result.append(retry[locale]) ||
        !result.append("/o800:A/o400:/L:") || !result.append(exit[locale]) ||

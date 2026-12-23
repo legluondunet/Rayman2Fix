@@ -37,6 +37,8 @@
 #include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/bonux_exit_policy.hpp"
+#include <new>
 #include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
@@ -11255,12 +11257,209 @@ std::uint32_t r2fix_sdl_menu_actions(bool video) noexcept {
             ~r2fix::pad_action_bit(r2fix::PadAction::pause);
     return sdl_fresh_actions(r2fix::PadContext::menu);
 }
-bool r2fix_sdl_refresh_bonus_keyboard() noexcept {
-    if(g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||
-       !r2fix::pad_bonus_race_scene(g_sdl_input_scene))return false;
+// The native Bonux controller changes normal behavior 12 -> 9 on
+// selecting Quit in Pause. Behavior 9 restores engine/menu state and
+// changes to mapmonde. Execute that same native transition from the
+// authenticated result behavior; never write its AI variables or story.
+struct BonuxExitVisit {
+    Jail20TraceActor actor{};
+    std::uint32_t slot=0,original=0;
+    r2fix::BonuxExitCommand* command=nullptr;
+    DWORD started=0;
+};
+thread_local BonuxExitVisit g_bonux_exit{};
+bool bonux_exit_actor_identity(const Jail20TraceActor& a) noexcept {
+    std::uint32_t desc=0,count=0;
+    return a.count==14u && jail20_ids(a,2,11,11) &&
+           jail20_field(a.model,4,desc) && jail20_field(desc,4,count) && count==3u;
+}
+bool bonux_find_exit_actor(Jail20TraceActor& result) noexcept {
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    result={};
+    if(!base)return false;
+    unsigned visited=0;
+    const auto walk=[&](auto&& self,std::uint32_t root,unsigned depth)->bool {
+        if(depth>8u)return false;
+        std::uint32_t child=0,prev=0;
+        if(!jail20_field(root,8,child))return false;
+        while(child) {
+            if(++visited>4096u)return false;
+            std::uint32_t type=0,next=0,parent=0,back=0;
+            if(!jail20_field(child,0,type) || !jail20_field(child,20,next) ||
+               !jail20_field(child,24,back) || back!=prev ||
+               !jail20_field(child,28,parent) || parent!=root || next==child)return false;
+            if(type==2u) {
+                Jail20TraceActor a{};
+                if(jail20_actor(child,a) && bonux_exit_actor_identity(a)) {
+                    if(result.so && result.so!=a.so)return false;
+                    result=a;
+                }
+            } else if(type==1u && !self(self,child,depth+1u))return false;
+            prev=child;child=next;
+        }
+        return true;
+    };
+    for(const auto rva:{0x100FD0u,0x100FC4u}) {
+        std::uint32_t root=0;
+        if(!read_u32(base+rva,root) || !walk(walk,root,0))return false;
+    }
+    return result.so!=0;
+}
+template<class Rule> bool bonux_read_rule(const Jail20TraceActor& actor,
+                                         unsigned behaviour,Rule& out) noexcept {
+    std::uint32_t nodes=0;
+    SIZE_T got=0;
+    return jail20_rule(actor,behaviour,0,nodes) &&
+        ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(nodes)),
+            out.data(),sizeof(out),&got) && got==sizeof(out);
+}
+bool bonux_input_operand(const r2fix::DcPcScriptNode& n,unsigned expected) noexcept {
+    if(n.type!=14u)return false;
+    r2fix::IptActionReadback row{};
+    std::array<char,64> name{};
+    unsigned index=0;
+    return ipt_live_entry(reinterpret_cast<void*>(std::uintptr_t(n.value)),row,index,name) &&
+           index==expected;
+}
+void bonux_service_exit_rule(std::uint32_t scene,bool permitted) noexcept {
+    auto& t=g_bonux_exit;
+    if(!t.command)return;
+    // A published allocation is retained for process lifetime, even
+    // after the level unloads. Never touch freed/reused level memory.
+    if(!r2fix::pad_bonus_race_scene(scene)) {
+        log_line("RUNTIME-BONUX-EXIT: scene-left native-transition-published=1");
+        t={};return;
+    }
+    Jail20TraceActor a{};
+    std::uint32_t slot=0;
+    if(!jail20_actor(t.actor.so,a) || !bonux_exit_actor_identity(a) ||
+       a.standard!=t.actor.standard || a.model!=t.actor.model ||
+       a.mind!=t.actor.mind || a.table!=t.actor.table ||
+       !jail20_field(a.table,4u*12u,slot) || slot!=t.slot) {
+        log_line("RUNTIME-BONUX-EXIT: actor-changed no-stale-write=1");
+        t={};return;
+    }
+    const int behaviour=jail20_behaviour(a);
+    const bool timeout=DWORD(GetTickCount()-t.started)>750u;
+    if(permitted && behaviour==4 && !timeout)return;
+    bool restored=false;
+    if(dc_trace_writable(t.slot)) {
+        auto* const rule=reinterpret_cast<PVOID volatile*>(std::uintptr_t(t.slot));
+        restored=InterlockedCompareExchangePointer(rule,
+           reinterpret_cast<PVOID>(std::uintptr_t(t.original)),t.command->data())==t.command->data();
+    }
+    char line[160]{};
+    std::snprintf(line,sizeof(line),"RUNTIME-BONUX-EXIT: transition-normal=%d restored=%u timeout=%u",
+        behaviour,unsigned(restored),unsigned(timeout));
+    log_line(line);
+    t={};
+}
+void bonux_request_exit() noexcept {
+    if(g_bonux_exit.command || !ipt_current_gameplay() ||
+       !r2fix::pad_bonus_race_scene(g_sdl_input_scene))return;
+    Jail20TraceActor a{};
+    if(!bonux_find_exit_actor(a)) {
+        log_line("RUNTIME-BONUX-EXIT: refused=actor-identity");return;
+    }
+    const int behaviour=jail20_behaviour(a);
+    // Circle is only an exit during the result phase, never a pause
+    // or a level change while the result rule is not the active behavior.
+    if(behaviour!=4) {
+        char line[110]{};
+        std::snprintf(line,sizeof(line),"RUNTIME-BONUX-EXIT: ignored normal=%d (not result)",behaviour);
+        log_line(line);return;
+    }
+    std::uint32_t reflex_desc=0,reflex_table=0,reflex_intel=0,current_reflex=0;
+    r2fix::BonuxResultRule result{};
+    r2fix::BonuxNativeExitRule exit{};
+    r2fix::BonuxPauseRule pause{};
+    std::uint32_t slot=0,original=0;
+    char map[9]{};
+    SIZE_T got=0;
+    if(!jail20_field(a.model,4,reflex_desc) ||
+       !jail20_field(reflex_desc,0,reflex_table) ||
+       !jail20_field(a.mind,8,reflex_intel) ||
+       !jail20_field(reflex_intel,8,current_reflex) ||
+       reflex_table>0xfffffff3u || current_reflex!=reflex_table+12u ||
+       a.table>0xffffffffu-9u*12u ||
+       !bonux_read_rule(a,4,result) || !r2fix::authenticate_bonux_result(result) ||
+       !bonux_read_rule(a,9,exit) || !r2fix::authenticate_bonux_native_exit(exit) ||
+       !bonux_read_rule(a,12,pause) || !r2fix::authenticate_bonux_pause(pause) ||
+       !bonux_input_operand(result[31],9) || !bonux_input_operand(result[33],11) ||
+       !bonux_input_operand(pause[5],7) ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(exit[12].value)),
+           map,sizeof(map),&got) || got!=sizeof(map) || std::memcmp(map,"mapmonde",sizeof(map)) ||
+       !jail20_field(a.table,4u*12u,slot) || !dc_trace_writable(slot) ||
+       !jail20_rule(a,4,0,original)) {
+        log_line("RUNTIME-BONUX-EXIT: refused=result-or-exit-fingerprint");return;
+    }
+    auto* command=new(std::nothrow) r2fix::BonuxExitCommand{};
+    if(!command)return;
+    if(!r2fix::build_bonux_exit_command(pause[14],pause[15],a.table+9u*12u,*command)) {
+        delete command;log_line("RUNTIME-BONUX-EXIT: refused=native-transition-target");return;
+    }
+    // Native keyboard-poll callback is before AI consumption, on the
+    // original game thread. Publish one private three-node rule, only
+    // on the user's fresh exit request. No new script bytecode is stored
+    // in the original assets and no native behaviour pointer is written.
+    auto* const rule=reinterpret_cast<PVOID volatile*>(std::uintptr_t(slot));
+    auto* const expected=reinterpret_cast<PVOID>(std::uintptr_t(original));
+    if(InterlockedCompareExchangePointer(rule,command->data(),expected)!=expected) {
+        delete command;log_line("RUNTIME-BONUX-EXIT: refused=result-rule-changed");return;
+    }
+    g_bonux_exit={a,slot,original,command,GetTickCount()};
+    log_line("RUNTIME-BONUX-EXIT: published=1 source=normal4 native-target=normal9 map=mapmonde");
+}
+bool r2fix_sdl_refresh_bonus_keyboard(bool permitted,bool native_conflict) noexcept {
+    if(g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId())return false;
+    static thread_local bool previous=false;
+    std::uint32_t scene=0;
+    if(g_bonux_exit.command) {
+        const auto context=sdl_native_context(&scene);
+        bonux_service_exit_rule(scene,permitted && !native_conflict &&
+            context==r2fix::PadContext::gameplay);
+    }
+    if(!permitted || !r2fix::pad_bonus_race_scene(g_sdl_input_scene)) {
+        previous=false;return false;
+    }
     const auto before=g_bonus_keyboard_refresh_serial;
     poll_sdl3_native(true);
-    return before!=g_bonus_keyboard_refresh_serial;
+    const bool refreshed=before!=g_bonus_keyboard_refresh_serial;
+    if(!refreshed){previous=false;return false;}
+    using r2fix::PadAction;
+    const auto actions=sdl_fresh_actions(r2fix::PadContext::gameplay);
+    const bool held=(actions&r2fix::pad_action_bit(PadAction::bonus_exit))!=0;
+    const bool edge=held&&!previous;
+    previous=held;
+    if(edge && !native_conflict &&
+       !(actions&(r2fix::pad_action_bit(PadAction::pause)|r2fix::pad_action_bit(PadAction::confirm))))
+        bonux_request_exit();
+    return true;
+}
+// Diagnostic only. Confirm the full retail table on a new identity,
+// then sample the original composite input's previous-frame state.
+int bonux_native_race_input() noexcept {
+    using namespace r2fix;
+    static std::uint32_t table=0,keywords=0;
+    IptTableHeader h{};
+    const auto addr=intro_game_base()+kIptCandidateRva+kIptTableHeaderOffset;
+    if(!ipt_read(addr,&h,sizeof(h)) || h.count!=138u || !ipt_header_plausible(h)) {
+        table=keywords=0;return -1;
+    }
+    const auto entry=h.table+27u*sizeof(IptActionReadback);
+    IptActionReadback row{};
+    if(h.table!=table) {
+        std::array<char,64> name{};
+        unsigned index=0;
+        if(!ipt_live_entry(reinterpret_cast<void*>(std::uintptr_t(entry)),row,index,name) ||
+           index!=27u || row.keyword_count!=16u)return -1;
+        table=h.table;keywords=row.keywords;
+    }
+    if(!ipt_read(entry,&row,sizeof(row)) || row.keyword_count!=16u ||
+       row.keywords!=keywords || row.name || row.active!=1u) {
+        table=keywords=0;return -1;
+    }
+    return row.state>0 ? 1:0;
 }
 void r2fix_sdl_note_bonus_delivery(std::uint32_t actions,unsigned physical,
                                   bool refreshed) noexcept {
@@ -11268,7 +11467,8 @@ void r2fix_sdl_note_bonus_delivery(std::uint32_t actions,unsigned physical,
     struct Counts {
         DWORD start=0,last=0;
         unsigned reads=0,refreshes=0,max_gap=0,max_age=0;
-        unsigned pad_left=0,pad_right=0,key_left=0,key_right=0,both=0;
+        unsigned pad_left=0,pad_right=0,key_left=0,key_right=0,both=0,key_both=0;
+        unsigned native_observed=0,native_positive=0;
     };
     static Counts counts{};
     static unsigned previous_pad=0,previous_key=0,reports=0;
@@ -11296,14 +11496,18 @@ void r2fix_sdl_note_bonus_delivery(std::uint32_t actions,unsigned physical,
     counts.key_left+=unsigned(!!(key_edges&1u));
     counts.key_right+=unsigned(!!(key_edges&2u));
     counts.both+=unsigned(pad==3u);
+    counts.key_both+=unsigned(physical==3u);
+    const int native=bonux_native_race_input();
+    if(native>=0){++counts.native_observed;counts.native_positive+=unsigned(native);}
     previous_pad=pad;previous_key=physical;
     const auto ms=DWORD(now-counts.start);
     if(ms<2000u)return;
-    char line[320]{};
+    char line[420]{};
     std::snprintf(line,sizeof(line),
-        "RUNTIME-BONUX-TIMING: window-ms=%lu keyboard-reads=%u fresh-sdl=%u max-read-gap-ms=%u max-sample-age-ms=%u pad-left-edges=%u pad-right-edges=%u physical-left-edges=%u physical-right-edges=%u pad-both-reads=%u (native buffer, not script-effect proof)",
+        "RUNTIME-BONUX-TIMING: window-ms=%lu keyboard-reads=%u fresh-sdl=%u max-read-gap-ms=%u max-sample-age-ms=%u pad-left-edges=%u pad-right-edges=%u physical-left-edges=%u physical-right-edges=%u pad-both-reads=%u physical-both-reads=%u native27-observed=%u native27-positive=%u (previous-frame action state, not script-effect proof)",
         static_cast<unsigned long>(ms),counts.reads,counts.refreshes,counts.max_gap,counts.max_age,
-        counts.pad_left,counts.pad_right,counts.key_left,counts.key_right,counts.both);
+        counts.pad_left,counts.pad_right,counts.key_left,counts.key_right,counts.both,counts.key_both,
+        counts.native_observed,counts.native_positive);
     log_line(line);
     counts={};
     ++reports;

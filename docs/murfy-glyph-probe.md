@@ -188,3 +188,12 @@ were checked against the owner source: 340 family adaptations,
 340 altered originals rejected, 170,000 stable-pointer cycles,
 maximum output 131 bytes. No level/texture data is included. Rendering
 and the native exit option require the owner's in-game validation.
+
+### Bonux direct result exit
+
+Handle 489 now shows South for retry and East for direct exit, in all
+five existing locales. The exit request is authenticated against the
+native Bonux result and exit behaviors; Start is independent. Keyboard
+versions remain unmodified. All 340 owner-source adaptations, mutation
+rejections and 170,000 pointer-selection cycles pass. Hardware validation
+of the native result exit is pending.

@@ -16,6 +16,7 @@
 #include <vector>
 #include "rayman2fix/black_frame_filter.hpp"
 #include "rayman2fix/gamepad_menu_bridge.hpp"
+#include "rayman2fix/bonux_exit_policy.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
 #include <cmath>
 #include <iostream>
@@ -32,6 +33,16 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        BonuxExitCommand command{};
+        check(build_bonux_exit_command({69,55,3,4},{0x12000,17,4,28},0x12000,command) &&
+              command[0].value==69 && command[0].skip==0 && command[0].depth==1 &&
+              command[1].value==0x12000 && command[1].skip==0 && command[1].depth==2 &&
+              command[1].type==28 && command[2].depth==0 && command[2].type==8,
+              "bonus native transition command shape");
+        check(!build_bonux_exit_command({69,0,3,4},{0x12004,0,4,28},0x12000,command),
+              "bonus rejects incorrect native behavior destination");
+        check(!build_bonux_exit_command({86,0,3,4},{0x12000,0,4,28},0x12000,command),
+              "bonus rejects non-transition procedure");
         constexpr auto bonus=pad_playable_scene_id("bonux");
         static_assert(bonus==55u && pad_bonus_race_scene(bonus));
         static_assert(pad_bonus_keyboard_scope(PadContext::gameplay,bonus,true));
@@ -86,7 +97,10 @@ int main() {
         s.left_shoulder=false;s.right_shoulder=false;s.south=true;
         check(apply(gate.update(s).held)==1 && keys[0x39]==0x80 && !keys[0x1C] && !keys[0x01],"bonus start and retry Space");
         s.south=false;s.east=true;
-        check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus Circle opens native pause");
+        const auto circle=gate.update(s);
+        check(has(circle.pressed,PadAction::bonus_exit) && !has(circle.held,PadAction::pause) &&
+              apply(circle.held)==0 && !keys[0x01],"bonus Circle requests distinct result exit, not Escape");
+        check(gate.update(s).pressed==0,"bonus held Circle not repeated");
         s.east=false;s.start=true;
         check(apply(gate.update(s).held)==1 && keys[0x01]==0x80,"bonus preserves Start Escape");
         s.start=false;s.dpad_left=true;s.foreground=false;

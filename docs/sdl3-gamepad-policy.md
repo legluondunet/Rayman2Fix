@@ -705,3 +705,37 @@ edges and overlapping controller reads. Native input effect still needs
 in-game confirmation. Host tests cover overlap in both orders, held
 buttons, original keyboard preservation, timer wrap/fallback, scene and
 focus isolation, and ordinary gameplay/menu controls.
+
+### Bonux direct exit (23 December 2026)
+
+In the owner's build #2277 retests, comparable active windows contained
+250 controller versus 293 physical keyboard direction presses
+(28.017 s versus 28.033 s, 8.92 versus 10.45 presses/s). The native keyboard
+clock was refreshed on every observed read; no extra cached sample lag
+was visible at millisecond resolution. The controller run included 550
+overlapping direction reads. The keyboard win/loss outcome was not
+reported, so this is not yet a calibrated difficulty comparison. Record
+physical overlap and aggregate the verified native input 27's prior-frame
+positive state in the timing trace; do not alter the race difficulty.
+
+Separate East from Start in Bonux gameplay. Start and physical Escape
+continue to open Pause. East does nothing during the race and is a
+one-edge exit request only in the authenticated result behavior (normal
+4, reflex 1). The owner-supplied Bonux SNA identifies native Pause
+behavior 12's ChangeMyComport procedure to normal 9, which restores
+engine/menu state and changes to mapmonde. Require a unique live actor,
+reciprocal world links, exact 14/3 model structure, result/exit/Pause
+script fingerprints, live input operands and map target before publishing
+a private three-node native behavior-transition rule. The original
+interpreter, rather than a new level-load call or AI variable write,
+executes the original transition. Publish only at the native keyboard
+read on the authenticated game thread, and restore the original rule
+on state change, cancellation or timeout when the same level/actor
+still owns it. Retain the tiny private allocation once published to
+avoid stale references. Never dereference a stale actor after level
+unload. If validation fails East does not synthesize Escape; Start
+remains the native fallback. No original script data is shipped.
+
+Host policy tests and the three original-rule fingerprint checks from
+the owner's file passed; native execution and visual behavior require
+the owner's in-game test before merging.
