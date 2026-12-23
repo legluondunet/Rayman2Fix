@@ -88,6 +88,16 @@ constexpr std::uint32_t pad_playable_scene_id(std::string_view level) noexcept {
 constexpr bool pad_bonus_race_scene(std::uint32_t scene) noexcept {
     return scene==pad_playable_scene_id("bonux");
 }
+// The native keyboard read is the Bonux timing source. Render reads are
+// a fallback only until this route is observed or if it becomes stale.
+constexpr bool pad_bonus_keyboard_scope(PadContext context,std::uint32_t scene,
+                                        bool foreground) noexcept {
+    return foreground && context==PadContext::gameplay && pad_bonus_race_scene(scene);
+}
+constexpr bool pad_bonus_keyboard_recent(bool observed,std::uint32_t now,
+                                         std::uint32_t last) noexcept {
+    return observed && std::uint32_t(now-last)<=100u;
+}
 constexpr std::uint32_t pad_gameplay_keyboard_actions(std::uint32_t scene,
                                                        std::uint32_t actions) noexcept {
     const auto bit=pad_action_bit;
@@ -178,10 +188,12 @@ constexpr std::uint32_t pad_actions(const PadSample& s) noexcept {
     if(s.context==PadContext::gameplay && pad_bonus_race_scene(s.scene_id)) {
         const bool left=s.left_shoulder || s.dpad_left || s.left_x < -kPadAxisDeadzone;
         const bool right=s.right_shoulder || s.dpad_right || s.left_x > kPadAxisDeadzone;
-        // Hold one native key per direction; let the game's keyboard
-        // state machine detect alternation. Never auto-repeat or synthesize edges.
-        return bit(left && !right,PadAction::left) |
-               bit(right && !left,PadAction::right) |
+        // Unlike analog movement/menu navigation, these are independent
+        // native keyboard keys. Preserve overlapping shoulder presses:
+        // the original race input expression must see both keys if held.
+        // Never auto-repeat or synthesize edges.
+        return bit(left,PadAction::left) |
+               bit(right,PadAction::right) |
                bit(s.south,PadAction::confirm) |
                bit(s.east || s.start,PadAction::pause); // native Escape opens the pause menu
     }

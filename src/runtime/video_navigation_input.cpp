@@ -14,7 +14,8 @@ std::uint32_t r2fix_sdl_menu_actions(bool video) noexcept;
 std::uint32_t r2fix_sdl_f1_actions() noexcept;
 bool r2fix_sdl_controller_page() noexcept;
 void r2fix_sdl_note_pause_delivery() noexcept;
-void r2fix_sdl_note_bonus_delivery(std::uint32_t actions,unsigned merged) noexcept;
+bool r2fix_sdl_refresh_bonus_keyboard() noexcept;
+void r2fix_sdl_note_bonus_delivery(std::uint32_t actions,unsigned physical,bool refreshed) noexcept;
 void r2fix_sdl_note_f1_delivery() noexcept;
 #endif
 
@@ -76,6 +77,13 @@ void __cdecl filter_approved_video_keys(void* keyboard,
     const bool foreground=foreground_game();
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
     const bool controller=::r2fix_sdl_controller_page();
+    // Capture only the two real race keys before merging controller bits.
+    // The verified Bonux scope performs its update at this exact native
+    // read; no global key events, native writes or new detours.
+    auto* const keys=static_cast<std::uint8_t*>(keyboard);
+    const unsigned physical=unsigned(!!(keys[0xCB]&0x80u)) |
+        (unsigned(!!(keys[0xCD]&0x80u))<<1u);
+    const bool refreshed=foreground && !video && !controller && ::r2fix_sdl_refresh_bonus_keyboard();
     const auto actions=::r2fix_sdl_menu_actions(video);
     if(!video && !controller && merge_pad_f1_key(PadContext::gameplay,foreground,result,
         kVideoKeyboardBytes,static_cast<std::uint8_t*>(keyboard),::r2fix_sdl_f1_actions())) {
@@ -88,7 +96,7 @@ void __cdecl filter_approved_video_keys(void* keyboard,
         video ? PadContext::video : PadContext::menu,
         foreground,result,kVideoKeyboardBytes,
         static_cast<std::uint8_t*>(keyboard),actions);
-    if(!video && !controller && foreground) ::r2fix_sdl_note_bonus_delivery(actions,merged);
+    ::r2fix_sdl_note_bonus_delivery(actions,physical,refreshed);
     if(controller && foreground) {
         // Read-only information: retain native Escape, block calibration
         // activation through the verified keyboard state only.

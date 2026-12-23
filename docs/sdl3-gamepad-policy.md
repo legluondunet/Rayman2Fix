@@ -674,3 +674,34 @@ progress or leave the pause state inconsistent. Original keyboard input,
 normal gameplay and shoulder/stick/D-pad alternation are unchanged.
 Host tests pass; the actual start, retry, pause/exit and on-screen prompts
 must be tested in-game before merge.
+
+### Bonux keyboard-clock acquisition and overlapping directions (23 December 2026)
+
+Owner retest of build #2276: the race reacts to the controller but is
+too difficult to win compared with the physical keyboard. The supplied
+log confirms direction and Space delivery as well as native composite
+input 27 reacting (positive state samples); it does not measure end-to-end
+latency. The prior route refreshed SDL on camera/frame callbacks with a
+12 ms minimum interval and canceled both direction keys during overlap.
+Physical keyboard reads do not impose either of those additional rules.
+
+In the authenticated foreground Bonux gameplay only, update the existing
+SDL instance on its original camera-proven thread immediately after the
+successful native GetDeviceState(256) read, before merging the keys.
+Do not apply the render poll throttle there; keep render acquisition as
+a fallback when no fresh keyboard read has been seen for over 100 ms.
+Do not initialize SDL from the keyboard hook. Preserve the existing
+context/scene/device/focus gating, native return code and real keyboard
+state. Both shoulder/D-pad keys may overlap exactly as on a physical
+keyboard; independent direction edges are not canceled. Stick aliases,
+Space start/retry, Escape and all other contexts remain unchanged. The
+original race script, timing, input condition, NPC speed and difficulty
+are untouched; there is no auto-repeat or speed boost.
+
+Replace synchronous per-direction diagnostic output in this scene with
+a bounded two-second RUNTIME-BONUX-TIMING aggregate: native keyboard
+reads, refreshes, sample age, read gaps, controller and physical direction
+edges and overlapping controller reads. Native input effect still needs
+in-game confirmation. Host tests cover overlap in both orders, held
+buttons, original keyboard preservation, timer wrap/fallback, scene and
+focus isolation, and ordinary gameplay/menu controls.

@@ -34,6 +34,15 @@ int main() {
     {
         constexpr auto bonus=pad_playable_scene_id("bonux");
         static_assert(bonus==55u && pad_bonus_race_scene(bonus));
+        static_assert(pad_bonus_keyboard_scope(PadContext::gameplay,bonus,true));
+        static_assert(!pad_bonus_keyboard_scope(PadContext::pause_menu,bonus,true));
+        static_assert(!pad_bonus_keyboard_scope(PadContext::gameplay,bonus,false));
+        static_assert(!pad_bonus_keyboard_scope(PadContext::gameplay,1,true));
+        static_assert(!pad_bonus_keyboard_recent(false,10,9));
+        static_assert(pad_bonus_keyboard_recent(true,100,100));
+        static_assert(pad_bonus_keyboard_recent(true,200,100));
+        static_assert(!pad_bonus_keyboard_recent(true,201,100));
+        static_assert(pad_bonus_keyboard_recent(true,3,0xfffffffdu));
         auto s=active();
         s.scene_id=bonus;
         PadTransitionGate gate;
@@ -57,14 +66,23 @@ int main() {
         s.left_x=0;s.dpad_left=true;
         check(apply(gate.update(s).held)==1 && keys[0xCB]==0x80,"bonus dpad left");
         s.dpad_right=true;
-        check(apply(gate.update(s).held)==0,"bonus conflicting directions neutral");
+        check(apply(gate.update(s).held)==2 && keys[0xCB]==0x80 && keys[0xCD]==0x80,"bonus simultaneous D-pad keys preserved");
         s.dpad_left=false;s.dpad_right=false;s.left_shoulder=true;
         check(apply(gate.update(s).held)==1 && keys[0xCB]==0x80 && !keys[0xCD],"bonus L1/LB left");
         check(gate.update(s).pressed==0,"bonus held shoulder not repeated");
-        s.left_shoulder=false;s.right_shoulder=true;
-        check(apply(gate.update(s).held)==1 && keys[0xCD]==0x80 && !keys[0xCB],"bonus R1/RB right");
+        // A fast right press before releasing left must reach the native
+        // composite race action, not erase both key states.
+        s.right_shoulder=true;
+        const auto overlap=gate.update(s);
+        check(has(overlap.pressed,PadAction::right)&&!overlap.released &&
+              apply(overlap.held)==2 && keys[0xCB]==0x80 && keys[0xCD]==0x80,"bonus shoulder overlap preserves both keys");
+        check(gate.update(s).pressed==0,"bonus held overlap not repeated");
+        s.left_shoulder=false;
+        check(apply(gate.update(s).held)==1 && keys[0xCD]==0x80 && !keys[0xCB],"bonus R1/RB right after overlap");
         s.left_shoulder=true;
-        check(apply(gate.update(s).held)==0,"bonus both shoulders neutral");
+        const auto reverse_overlap=gate.update(s);
+        check(has(reverse_overlap.pressed,PadAction::left)&&!reverse_overlap.released &&
+              apply(reverse_overlap.held)==2 && keys[0xCB]==0x80 && keys[0xCD]==0x80,"bonus reverse overlap preserves both keys");
         s.left_shoulder=false;s.right_shoulder=false;s.south=true;
         check(apply(gate.update(s).held)==1 && keys[0x39]==0x80 && !keys[0x1C] && !keys[0x01],"bonus start and retry Space");
         s.south=false;s.east=true;
