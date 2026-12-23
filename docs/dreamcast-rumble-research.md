@@ -385,3 +385,24 @@ explicit RAYMAN2FIX_RUMBLE_PROBE value, without affecting input. With
 1, existing normal and explicit modes remain unchanged. The launcher
 passes the boolean through the shared runtime ABI; old 44-byte launcher
 payloads default to 1. Restart the game after editing the INI.
+
+
+## Rocket barrel: owner validation and default activation (23 December 2026)
+
+Owner test on build #2279, runtime 710496ee, log 20261223-140033
+(cask_30, explicit mode 15, DualShock 4 054c:09cc): the authenticated
+87-node rule matched, and seven behaviour-19 flight intervals emitted
+41 accepted start/renewal requests (low=11770, high=6954, duration 750ms).
+Each interval ended with an accepted stop; longest interval 12.300s,
+renewal every 600ms, no unavailable requests. The owner confirmed
+sustained physical feedback and sufficient intensity. This validates
+the existing behaviour-based approximation, not exact Dreamcast
+interpreter parity or physical output on every controller.
+
+Enable the same authenticated rocket effect in normal mode 22 with no
+environment override, while retaining all existing amplitudes,
+watchdog/renewal, impact priority, focus, scene, device, and INI gates.
+Explicit modes 1–22 keep their prior behavior. The crush effect and
+shell discovery scan remain explicit-probe-only. Verify normal launch
+on the same map with GamepadVibration=1, Log=1, no override; the log
+should report mode=22 source=default crush=0 rocket=1 shell_scan=0.
