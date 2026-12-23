@@ -139,3 +139,60 @@ Owner log 20261216-203445 (559e0672) shows repeated PlayStation-to-keyboard rese
 ## Shell tutorial French pilot
 
 Owner log 20261216-204810 (build 2258) shows a single device change 0->2 and all 27 previous plans in gamepad mode. The missing vehicle text is independent of the inactive-context fix. Add the previously inventoried shell handles 471 and 561, permitting only the exact normalized visible French sentence from the screenshot and the two native highlighted key spans in order: Space (fire, B/Circle), Q (jump, A/Cross). Preserve markup and keyboard restoration. Other locales, other vehicle sentences and mismatches remain untouched; log bounded source identity for both candidate handles. The raw original localization fingerprint still needs confirmation. Also allow accepted activity in verified menu/pause contexts to establish the family before the first tutorial; no change to gameplay input delivery. No merge to main.
+
+## Exact vehicle and slide instructions (21 December 2026)
+
+Reconciled the two owner-provided Fix.sna variants by their module-14
+localized text tables and all 27 previous exact tutorial fingerprints.
+Replace the earlier approximate French-only shell recognition with exact
+EN/ES/IT/DE/FR identities, including the actual flying-shell handle 471
+(direction + Ctrl), which is distinct from the ground-shell handle 561
+(Space + jump). Add 178 (Ssssam tow: jump and accelerate), 575 (slide:
+accelerate/brake), and 594 (slowdown). Direction-specific key spans use
+the existing stick glyph with localized up/down wording; 594 ES/IT/DE
+already have a native directional glyph and keep their original wording.
+Reuse existing jump, fire, target/strafe and analog movement routes.
+The input system and all glyph artwork are unchanged. Vehicle-specific
+consumption and on-screen line layout still require hardware testing.
+
+Keep the Baby Globox race instructions 488/489 unchanged: the rapidly
+alternating left/right key events and race retry/exit Enter/Escape have
+not been tied to the gameplay SDL3 routes. Do not assign arbitrary
+controller controls to them.
+
+32 handles, 160 exact source fingerprints. Local C++17
+-Wall -Wextra -Werror: existing and new synthetic checks pass;
+320 real-source family rewrites and 320 altered inputs rejected;
+160,000 simulated stable-pointer selection cycles with unchanged
+keyboard/generic originals. Longest adapted output 131 bytes, within
+the existing 160-byte capacity. No original source strings or assets
+added to the repository. Normal launch, same device selection.
+Test flying shell with left stick and LT/L2, ground shell acceleration
+and dismount with B/Circle and A/Cross, tow/jump and slide directions
+when encountered; verify both actual controls and text layout.
+
+## Baby Globox shoulder and result prompts (22 December 2026)
+
+After owner confirmed stick alternation moves the runner, support digital shoulder aliases and add exact five-locale handles 488/489. Handle 488 validates the original ordered direction key spans and uses a concise localized alternation instruction with L1/R1 or LB/RB highlighted text (as in camera instructions; no verified shoulder-specific art). Keep stick and D-pad input as alternatives. Handle 489 validates the localized Return and Escape spans, including the unclosed final ESC highlight in ES/IT/DE/FR, and replaces only those keys with the existing A/B or Cross/Circle glyphs. Keyboard/generic selection restores the exact immutable original. No new texture identifiers.
+
+34 handles / 170 exact originals: 340 family adaptations, 340 mutated originals rejected, 170,000 stable-pointer cycles, longest output 131 bytes. Synthetic text checks and full host SDL3 input policy suite pass. Verify shoulder alternation and both retry/exit buttons in Bonux on normal launch, with Log=1; check that keyboard restores the original prompts. Controller-specific result behavior, shoulder playability and visual layout are not yet confirmed on hardware.
+
+### Bonux start and native pause wording
+
+Handle 488 now also shows the South glyph to start and retains the
+shoulder alternation instruction. Handle 489 describes retry via South
+and the native Pause menu route for leaving the race via East, rather
+than implying direct exit. Exact original validation and immutable
+keyboard/generic variants are unchanged. All five localized variants
+were checked against the owner source: 340 family adaptations,
+340 altered originals rejected, 170,000 stable-pointer cycles,
+maximum output 131 bytes. No level/texture data is included. Rendering
+and the native exit option require the owner's in-game validation.
+
+### Bonux original pause route retained (23 December 2026)
+
+Owner explicitly prefers the native pause/options menu to the experimental
+direct result exit in #2278. Restore the earlier localized wording of
+handle 489: South retries, East opens the Pause menu to quit. Start also
+opens Pause, and the original keyboard text remains byte-identical.
+No new art or glyphs; all five locales retain exact source fingerprints.

@@ -6248,7 +6248,8 @@ void update_murfy_prompt_probe(const r2fix::PadSample& sample,
         if(GetAsyncKeyState(key)&0x8000){keyboard=true;break;}
     // Confirm/cancel/navigation in the verified menus also establish the
     // prompt family before the first tutorial on direct map entry.
-    if(scope && (sample.context==r2fix::PadContext::menu || sample.context==r2fix::PadContext::pause_menu))
+    if(scope && (sample.context==r2fix::PadContext::menu || sample.context==r2fix::PadContext::pause_menu ||
+                 (sample.context==r2fix::PadContext::gameplay && r2fix::pad_bonus_race_scene(sample.scene_id))))
         keyboard=keyboard || (GetAsyncKeyState(VK_RETURN)&0x8000) || (GetAsyncKeyState(VK_ESCAPE)&0x8000);
     const bool active=transitions.held!=0 ||
         transitions.movement.x!=0 || transitions.movement.y!=0;
@@ -6268,6 +6269,7 @@ std::uint32_t g_sdl_input_scene = 0;
 std::uint32_t g_sdl_input_actions = 0;
 r2fix::PadMovement g_sdl_input_movement{};
 DWORD g_sdl_input_tick = 0;
+std::uint32_t g_bonus_keyboard_refresh_serial = 0;
 thread_local r2fix::TargetedPadTrace g_targeted_pad_trace;
 const char* targeted_pad_name(r2fix::PadAction action) noexcept {
     using r2fix::PadAction;
@@ -7764,7 +7766,7 @@ void deliver_dc_helicopter(bool foreground,r2fix::PadContext context,
 }
 
 // Scoped native routes: authenticated MENU/VIDEO, Pause, Mapmonde and playable levels.
-void poll_sdl3_native() noexcept {
+void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     static r2fix::SdlGamepads pads;
     static r2fix::PadTransitionGate gate;
     static bool attempted = false;
@@ -7772,6 +7774,8 @@ void poll_sdl3_native() noexcept {
     static DWORD owner = 0;
     static DWORD last_report = 0;
     static DWORD last_poll = 0;
+    static DWORD last_bonus_keyboard_poll = 0;
+    static bool bonus_keyboard_seen = false;
     static bool polling = false;
     static unsigned reports = 0;
     // Context/focus transitions have a separate budget from busy gameplay.
@@ -7806,8 +7810,10 @@ void poll_sdl3_native() noexcept {
         log_line(msg);
     }
     const DWORD poll_now = GetTickCount();
-    if (last_poll && DWORD(poll_now-last_poll) < 12u) return;
-    last_poll = poll_now;
+    if (!keyboard_refresh && last_poll && DWORD(poll_now-last_poll) < 12u) return;
+    // Do not bootstrap SDL from the keyboard hook. The camera-thread
+    // acquisition and its normal initialization remain authoritative.
+    if(keyboard_refresh && !initialized)return;
     polling = true;
     struct ClearPolling { bool& busy; ~ClearPolling() { busy = false; } } clear{polling};
     const bool foreground = game_window_is_foreground();
@@ -7836,9 +7842,26 @@ void poll_sdl3_native() noexcept {
             log_line("RUNTIME-SDL3: init-refused=game-path-exception");
         }
     }
-    if (!initialized || owner != tid) return;
+    if (!initialized || owner != tid) {
+        last_poll=poll_now;
+        return;
+    }
     std::uint32_t scene=0;
     const auto context = sdl_native_context(&scene);
+    const bool bonus=r2fix::pad_bonus_keyboard_scope(context,scene,foreground);
+    if(keyboard_refresh && !bonus)return;
+    if(!bonus)bonus_keyboard_seen=false;
+    // Sample immediately before the engine consumes its keyboard state,
+    // not from an earlier camera/render snapshot. The successful native
+    // read is the clock; do not impose the unrelated 12 ms render guard.
+    // Once that route is active, avoid extra render-side SDL updates.
+    if(!keyboard_refresh && bonus &&
+       r2fix::pad_bonus_keyboard_recent(bonus_keyboard_seen,poll_now,last_bonus_keyboard_poll))return;
+    last_poll=poll_now;
+    if(keyboard_refresh) {
+        bonus_keyboard_seen=true;
+        last_bonus_keyboard_poll=poll_now;
+    }
     auto sample = pads.poll(foreground, context);
     sample.scene_id=scene;
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
@@ -8054,6 +8077,7 @@ void poll_sdl3_native() noexcept {
     g_sdl_input_movement = transitions.movement;
     g_sdl_input_tick = GetTickCount();
     g_sdl_input_owner.store(tid, std::memory_order_release);
+    if(keyboard_refresh)++g_bonus_keyboard_refresh_serial;
     // Abstract gameplay diagnostics only; native output stays scoped.
     auto diagnostic = sample;
     diagnostic.context = r2fix::PadContext::gameplay;
@@ -8065,7 +8089,9 @@ void poll_sdl3_native() noexcept {
         buttons != last_buttons || moving != last_motion ||
         context != last_context || scene != last_scene || transitions.held != last_native_actions;
     // Diagnostics only, bounded to avoid flooding the original render thread.
-    if (g_log && changed && reports < 128 && (!reports || DWORD(now-last_report)>=50)) {
+    // Bonux has its own aggregate keyboard-read timing trace; do not
+    // perform synchronous per-direction disk logging in the fast route.
+    if (g_log && !bonus && changed && reports < 128 && (!reports || DWORD(now-last_report)>=50)) {
         char msg[256]{};
         std::snprintf(msg, sizeof(msg),
             "RUNTIME-SDL3-SAMPLE: id=%u foreground=%u actions=0x%04x lx=%d ly=%d rx=%d lt=%d rt=%d context=%u native-actions=0x%04x scene=%u",
@@ -11222,13 +11248,95 @@ std::uint32_t r2fix_sdl_menu_actions(bool video) noexcept {
               r2fix::pad_action_bit(r2fix::PadAction::pause)) ?
                 r2fix::pad_action_bit(r2fix::PadAction::cancel):0u);
     if(sdl_native_context()==r2fix::PadContext::gameplay)
-        return (sdl_fresh_actions(r2fix::PadContext::gameplay) &
-                r2fix::pad_action_bit(r2fix::PadAction::pause)) ?
-                r2fix::pad_action_bit(r2fix::PadAction::cancel):0u;
+        return r2fix::pad_gameplay_keyboard_actions(g_sdl_input_scene,
+            sdl_fresh_actions(r2fix::PadContext::gameplay));
     if(sdl_native_context()==r2fix::PadContext::world_map)
         return sdl_fresh_actions(r2fix::PadContext::world_map) &
             ~r2fix::pad_action_bit(r2fix::PadAction::pause);
     return sdl_fresh_actions(r2fix::PadContext::menu);
+}
+bool r2fix_sdl_refresh_bonus_keyboard() noexcept {
+    if(g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||
+       !r2fix::pad_bonus_race_scene(g_sdl_input_scene))return false;
+    const auto before=g_bonus_keyboard_refresh_serial;
+    poll_sdl3_native(true);
+    return before!=g_bonus_keyboard_refresh_serial;
+}
+// Diagnostic only. Confirm the full retail table on a new identity,
+// then sample the original composite input's previous-frame state.
+int bonux_native_race_input() noexcept {
+    using namespace r2fix;
+    static std::uint32_t table=0,keywords=0;
+    IptTableHeader h{};
+    const auto addr=intro_game_base()+kIptCandidateRva+kIptTableHeaderOffset;
+    if(!ipt_read(addr,&h,sizeof(h)) || h.count!=138u || !ipt_header_plausible(h)) {
+        table=keywords=0;return -1;
+    }
+    const auto entry=h.table+27u*sizeof(IptActionReadback);
+    IptActionReadback row{};
+    if(h.table!=table) {
+        std::array<char,64> name{};
+        unsigned index=0;
+        if(!ipt_live_entry(reinterpret_cast<void*>(std::uintptr_t(entry)),row,index,name) ||
+           index!=27u || row.keyword_count!=16u)return -1;
+        table=h.table;keywords=row.keywords;
+    }
+    if(!ipt_read(entry,&row,sizeof(row)) || row.keyword_count!=16u ||
+       row.keywords!=keywords || row.name || row.active!=1u) {
+        table=keywords=0;return -1;
+    }
+    return row.state>0 ? 1:0;
+}
+void r2fix_sdl_note_bonus_delivery(std::uint32_t actions,unsigned physical,
+                                  bool refreshed) noexcept {
+    if(!g_log)return;
+    struct Counts {
+        DWORD start=0,last=0;
+        unsigned reads=0,refreshes=0,max_gap=0,max_age=0;
+        unsigned pad_left=0,pad_right=0,key_left=0,key_right=0,both=0,key_both=0;
+        unsigned native_observed=0,native_positive=0;
+    };
+    static Counts counts{};
+    static unsigned previous_pad=0,previous_key=0,reports=0;
+    if(g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId())return;
+    if(!r2fix::pad_bonus_race_scene(g_sdl_input_scene) ||
+       !sdl_context_matches(r2fix::PadContext::gameplay) ||
+       !game_window_is_foreground()) {
+        counts={};previous_pad=previous_key=0;
+        return;
+    }
+    if(reports>=180u)return;
+    const auto now=GetTickCount();
+    // Left/right bits coincide with the two semantic race-direction bits.
+    const unsigned pad=actions&3u;
+    physical&=3u;
+    const unsigned pad_edges=pad&~previous_pad,key_edges=physical&~previous_key;
+    if(!counts.reads)counts.start=now;
+    else counts.max_gap=std::max(counts.max_gap,unsigned(DWORD(now-counts.last)));
+    counts.last=now;
+    ++counts.reads;
+    counts.refreshes+=unsigned(refreshed);
+    counts.max_age=std::max(counts.max_age,unsigned(DWORD(now-g_sdl_input_tick)));
+    counts.pad_left+=unsigned(!!(pad_edges&1u));
+    counts.pad_right+=unsigned(!!(pad_edges&2u));
+    counts.key_left+=unsigned(!!(key_edges&1u));
+    counts.key_right+=unsigned(!!(key_edges&2u));
+    counts.both+=unsigned(pad==3u);
+    counts.key_both+=unsigned(physical==3u);
+    const int native=bonux_native_race_input();
+    if(native>=0){++counts.native_observed;counts.native_positive+=unsigned(native);}
+    previous_pad=pad;previous_key=physical;
+    const auto ms=DWORD(now-counts.start);
+    if(ms<2000u)return;
+    char line[420]{};
+    std::snprintf(line,sizeof(line),
+        "RUNTIME-BONUX-TIMING: window-ms=%lu keyboard-reads=%u fresh-sdl=%u max-read-gap-ms=%u max-sample-age-ms=%u pad-left-edges=%u pad-right-edges=%u physical-left-edges=%u physical-right-edges=%u pad-both-reads=%u physical-both-reads=%u native27-observed=%u native27-positive=%u (previous-frame action state, not script-effect proof)",
+        static_cast<unsigned long>(ms),counts.reads,counts.refreshes,counts.max_gap,counts.max_age,
+        counts.pad_left,counts.pad_right,counts.key_left,counts.key_right,counts.both,counts.key_both,
+        counts.native_observed,counts.native_positive);
+    log_line(line);
+    counts={};
+    ++reports;
 }
 void r2fix_sdl_note_f1_delivery() noexcept {
     const auto actions=r2fix_sdl_f1_actions();

@@ -10,7 +10,7 @@ namespace r2fix {
 enum class PadContext { inactive, gameplay, menu, video, controller_info, cinematic, pause_menu, first_cinematic, learn_cinematic, world_map };
 enum class PadAction : unsigned {
     left, right, up, down, jump, fire, pause, camera_left, camera_right,
-    target, statistics, world_knowledge, murphy, confirm, cancel, skip
+    target, statistics, world_knowledge, murphy, confirm, cancel, skip, bonus_start
 };
 constexpr std::uint32_t pad_action_bit(PadAction a) noexcept {
     return std::uint32_t{1} << static_cast<unsigned>(a);
@@ -83,6 +83,31 @@ constexpr std::uint32_t pad_playable_scene_id(std::string_view level) noexcept {
     }
     return 0;
 }
+// The bonus race consumes discrete keyboard arrows, Space and Escape,
+// not Rayman's normal analog movement or jump/fire actions.
+constexpr bool pad_bonus_race_scene(std::uint32_t scene) noexcept {
+    return scene==pad_playable_scene_id("bonux");
+}
+// The native keyboard read is the Bonux timing source. Render reads are
+// a fallback only until this route is observed or if it becomes stale.
+constexpr bool pad_bonus_keyboard_scope(PadContext context,std::uint32_t scene,
+                                        bool foreground) noexcept {
+    return foreground && context==PadContext::gameplay && pad_bonus_race_scene(scene);
+}
+constexpr bool pad_bonus_keyboard_recent(bool observed,std::uint32_t now,
+                                         std::uint32_t last) noexcept {
+    return observed && std::uint32_t(now-last)<=100u;
+}
+constexpr std::uint32_t pad_gameplay_keyboard_actions(std::uint32_t scene,
+                                                       std::uint32_t actions) noexcept {
+    const auto bit=pad_action_bit;
+    const auto pause=(actions&bit(PadAction::pause))?bit(PadAction::cancel):0u;
+    if (!pad_bonus_race_scene(scene)) return pause;
+    // Bonux starts on native fire/Space and also accepts Space for retry.
+    // Keep this keyboard-only alias separate from normal IPT fire.
+    return pause | (actions & (bit(PadAction::left)|bit(PadAction::right))) |
+        ((actions & bit(PadAction::confirm)) ? bit(PadAction::bonus_start) : 0u);
+}
 constexpr bool pad_gameplay_scene_ready(std::uint32_t scene, bool playing,
                                         bool pause_clear, bool learn_handover) noexcept {
     return scene > 0 && scene <= sizeof(kPadPlayableScenes)/sizeof(kPadPlayableScenes[0]) &&
@@ -118,7 +143,7 @@ struct PadMovement { float x = 0, y = 0; };
 // SDL signed endpoints are asymmetric. Preserve direction and proportional
 // magnitude after a radial deadzone, without faster diagonal movement.
 inline PadMovement pad_movement(const PadSample& s) noexcept {
-    if (!pad_eligible(s) || s.context != PadContext::gameplay) return {};
+    if (!pad_eligible(s) || s.context != PadContext::gameplay || pad_bonus_race_scene(s.scene_id)) return {};
     const auto normalize = [](int v) {
         v = std::clamp(v, -32768, 32767);
         return v < 0 ? float(v) / 32768.0f : float(v) / 32767.0f;
@@ -159,6 +184,18 @@ constexpr std::uint32_t pad_actions(const PadSample& s) noexcept {
                bit(s.context == PadContext::world_map && s.south, PadAction::jump) |
                bit(s.east, PadAction::cancel) |
                bit(s.start, PadAction::pause);
+    }
+    if(s.context==PadContext::gameplay && pad_bonus_race_scene(s.scene_id)) {
+        const bool left=s.left_shoulder || s.dpad_left || s.left_x < -kPadAxisDeadzone;
+        const bool right=s.right_shoulder || s.dpad_right || s.left_x > kPadAxisDeadzone;
+        // Unlike analog movement/menu navigation, these are independent
+        // native keyboard keys. Preserve overlapping shoulder presses:
+        // the original race input expression must see both keys if held.
+        // Never auto-repeat or synthesize edges.
+        return bit(left,PadAction::left) |
+               bit(right,PadAction::right) |
+               bit(s.south,PadAction::confirm) |
+               bit(s.east || s.start,PadAction::pause); // native Escape opens the pause menu
     }
     // Dreamcast positions + modern horizontal right stick and shoulders.
     const bool cam_left = s.west || s.left_shoulder || s.right_x < -kPadAxisDeadzone;

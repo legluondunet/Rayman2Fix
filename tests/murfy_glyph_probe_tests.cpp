@@ -64,19 +64,66 @@ static_assert(!rewrite_murfy_key_spans("/o200:Ly/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q/o400:/o200:Q/o400:","A").valid);
 static_assert(!rewrite_murfy_key_spans("/o200:Q","A").valid);
 static_assert(!adapt_murfy_tutorial(kMurfyTutorialPlans[0],"/o200:Q/o400:").valid);
-static_assert(kMurfyTutorialPlanCount==29);
-// Reconstructed visible sentence from the owner screenshot; this is not
-// a dump of the original localization bytes.
-constexpr MurfyTutorialPlan shell_plan{561,"BA",{}};
-constexpr std::string_view shell_demo="/o400:Presse /o200:Space/o400: pour accelerer/L:et /o200:Q/o400: pour quitter l'obus.:";
+static_assert(kMurfyTutorialPlanCount==34);
+constexpr const MurfyTutorialPlan* find_tutorial(unsigned handle) {
+    for(const auto& plan:kMurfyTutorialPlans)if(plan.handle==handle)return &plan;
+    return nullptr;
+}
+static_assert(find_tutorial(178)->glyphs=="AT");
+static_assert(find_tutorial(471)->glyphs=="jT");
+static_assert(find_tutorial(561)->glyphs=="BA");
+static_assert(find_tutorial(575)->glyphs=="UV");
+static_assert(find_tutorial(594)->glyphs=="S");
+static_assert(find_tutorial(488)->glyphs=="R" && find_tutorial(489)->glyphs=="C");
+constexpr auto bonus_ps=rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,2);
+constexpr auto bonus_xbox=rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,1);
+static_assert(bonus_ps.valid && bonus_ps.view().find("/o800:A/o400:")!=std::string_view::npos && bonus_ps.view().find("/o200:L1/o400:")!=std::string_view::npos &&
+    bonus_ps.view().find("/o200:R1/o400:")!=std::string_view::npos);
+static_assert(bonus_xbox.valid && bonus_xbox.view().find("/o200:LB/o400:")!=std::string_view::npos &&
+    bonus_xbox.view().find("/o200:RB/o400:")!=std::string_view::npos);
+static_assert(!rewrite_murfy_race("/o400:Example /o200:Droite/o400:/L:/o200:Gauche/o400:.",4,2).valid);
+static_assert(!rewrite_murfy_race("/o400:Example /o200:Gauche/o400:/L:/o200:Droite/o400:.",4,3).valid);
+constexpr auto retry_demo=rewrite_murfy_race_result("/o400:Example /o200:Entree/o400:/L:/o200:ESC.:",4);
+static_assert(retry_demo.valid && retry_demo.view()=="/o400:Pour recommencer : /o800:A/o400:/L:Pour quitter, ouvre le menu/L:Pause avec /o800:B/o400:.:");
+static_assert(rewrite_murfy_race_result("/o400:Example /o200:Enter/o400:/L:/o200:ESC/o400:.:",0).valid);
+static_assert(!rewrite_murfy_race_result("/o400:Example /o200:Entree/o400:/L:/o200:ESC.:extra",4).valid);
+static_assert(!adapt_murfy_tutorial(*find_tutorial(489),"/o200:Entree/o400:/L:/o200:ESC.:",2).valid);
+constexpr bool exact_catalog_test() {
+    unsigned previous=0;
+    for(const auto& plan:kMurfyTutorialPlans) {
+        if(plan.handle<=previous)return false;
+        previous=plan.handle;
+        for(auto id:plan.identities)
+            if(!id.length || id.length>=kMurfyTutorialBufferSize || !id.hash)return false;
+    }
+    return true;
+}
+static_assert(exact_catalog_test());
+// Synthetic source with exact local fixture identity, not original game text.
+constexpr std::string_view shell_demo="/o400:Example /o200:Space/o400:/L:/o200:Q/o400:";
+constexpr MurfyTutorialPlan shell_plan{561,"BA",{{{0,0},{0,0},{0,0},{0,0},{unsigned(shell_demo.size()),murfy_tutorial_hash(shell_demo)}}}};
 static_assert(murfy_tutorial_locale(shell_plan,shell_demo)==4);
 constexpr auto shell_adapted=adapt_murfy_tutorial(shell_plan,shell_demo,2);
 static_assert(shell_adapted.valid);
-static_assert(shell_adapted.view().find("/o800:B/o400:")!=std::string_view::npos);
-static_assert(shell_adapted.view().find("/o800:A/o400:")!=std::string_view::npos);
-static_assert(!adapt_murfy_tutorial(MurfyTutorialPlan{560,"BA",{}},shell_demo,2).valid);
-static_assert(!adapt_murfy_tutorial(shell_plan,"/o400:Presse /o200:Space/o400: pour accelerer et /o200:Q/o400: pour quitter le jeu.",2).valid);
-static_assert(!adapt_murfy_tutorial(shell_plan,"/o400:Presse Space pour accelerer et Q pour quitter l'obus.",2).valid);
+static_assert(shell_adapted.view()=="/o400:Example /o800:B/o400:/L:/o800:A/o400:");
+static_assert(!adapt_murfy_tutorial(*find_tutorial(561),shell_demo,2).valid);
+static_assert(!adapt_murfy_tutorial(shell_plan,"/o400:example /o200:Space/o400:/L:/o200:Q/o400:",2).valid);
+constexpr auto flight_demo=rewrite_murfy_key_spans("/o400:Example /o800:p/o400:/L:/o200:Ctrl/o400:","jT",4);
+static_assert(flight_demo.valid && flight_demo.view()=="/o400:Example /o800:j/o400:/L:/o800:L/o400:");
+constexpr auto direction_demo=rewrite_murfy_key_spans("/o200:Haut /o400:/L:/o200:Bas/o400:","UV",4);
+static_assert(direction_demo.valid && direction_demo.view()=="/o800:j/o400: vers le haut /L:/o800:j/o400: vers le bas");
+static_assert(rewrite_murfy_key_spans("/o200:Up/o400:/o200:Down/o400:","UV",0).valid);
+static_assert(rewrite_murfy_key_spans("/o200:Arriba/o400:/o200:Abajo/o400:","UV",1).valid);
+static_assert(rewrite_murfy_key_spans("/o200:Su/o400:/o200:Gi\xf9/o400:","UV",2).valid);
+static_assert(rewrite_murfy_key_spans("/o200:Hoch/o400:/o200:Runter/o400:","UV",3).valid);
+static_assert(!rewrite_murfy_key_spans("/o200:Up/o400:/o200:Down/o400:","UV",4).valid);
+static_assert(!rewrite_murfy_key_spans("/o200:Down/o400:/o200:Up/o400:","UV",0).valid);
+static_assert(!rewrite_murfy_key_spans("/o200:Up/o400:","U").valid);
+constexpr std::string_view slow_key="/o400:Example /o200:Down/o400:.";
+constexpr std::string_view slow_direction="/o400:Example /o800:p/o400:.";
+constexpr MurfyTutorialPlan slow_plan{594,"S",{{{unsigned(slow_key.size()),murfy_tutorial_hash(slow_key)},{unsigned(slow_direction.size()),murfy_tutorial_hash(slow_direction)},{0,0},{0,0},{0,0}}}};
+static_assert(adapt_murfy_tutorial(slow_plan,slow_key,1).view()=="/o400:Example /o800:j/o400: down.");
+static_assert(adapt_murfy_tutorial(slow_plan,slow_direction,2).view()=="/o400:Example /o800:j/o400:.");
 
 constexpr auto charge_demo=rewrite_murfy_charged_shot("/o200:Ly/o400: /o200:Space/o400:/E5:/E4:/E1:",258);
 static_assert(charge_demo.valid && charge_demo.view()=="/o200:Ly/o400: /o800:B/o400:/E5:/E4:/E1:");
@@ -117,7 +164,7 @@ static_assert(!rewrite_murfy_key_spans("/o200:F1/o400:","D",5).valid);
 static_assert(!rewrite_murfy_camera(camera_demo,0).valid);
 static_assert(!rewrite_murfy_camera(camera_demo,5).valid);
 static_assert(!rewrite_murfy_camera("/o200:Ctrl/o400:",4).valid);
-static_assert(murfy_tutorial_slot_count()==572u);
+static_assert(murfy_tutorial_slot_count()==595u);
 static_assert(murfy_prompt_scope(true,PadContext::gameplay));
 static_assert(murfy_prompt_scope(true,PadContext::world_map));
 static_assert(!murfy_prompt_scope(false,PadContext::world_map));

@@ -23,6 +23,8 @@ inline unsigned merge_pad_menu_keys(PadContext context, bool foreground,
     if (context == PadContext::menu || context == PadContext::pause_menu) {
         if(context == PadContext::pause_menu) set(PadAction::pause, 0x01);
         set(PadAction::confirm, 0x1C);
+        // Only the scene-scoped gameplay keyboard route emits this alias.
+        if(context == PadContext::menu) set(PadAction::bonus_start, 0x39);
         set(PadAction::left, 0xCB);
         set(PadAction::right, 0xCD);
         set(PadAction::up, 0xC8);

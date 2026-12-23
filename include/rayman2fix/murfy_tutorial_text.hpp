@@ -8,7 +8,9 @@ namespace r2fix {
 // Semantically reviewed tutorial handles. No game text is embedded.
 // Each row contains exact owner-source fingerprints in EN, ES, IT, DE, FR order.
 // Action codes: A jump, B fire, D recall, u knowledge, j movement,
-// T targeting/strafe, L dive, K camera (one verified key list).
+// T targeting/strafe, L dive, K camera (one verified key list),
+// U/V left-stick up/down, S slowdown (native direction or down key),
+// R bonus race alternation, C retry/exit.
 struct MurfyTextIdentity { unsigned length; std::uint64_t hash; };
 struct MurfyTutorialPlan {
     unsigned handle;
@@ -16,6 +18,7 @@ struct MurfyTutorialPlan {
     std::array<MurfyTextIdentity,5> identities;
 };
 inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
+    {178,"AT", {{{86,0x1dc87e3c9ec84e5fULL}, {94,0x3121e2ddaa0a2057ULL}, {90,0x0896970e51fd4153ULL}, {98,0xec65ef76a3bf9a1fULL}, {98,0x4009897ef9d3cdcaULL}}}},
     {213,"A", {{{85,0x1febc92edae4023aULL},{80,0x266a0a307569c3ecULL},{70,0xbc2d24aa45737831ULL},{78,0xf6e2f8d4b068b036ULL},{82,0x436504ef3fa4a2afULL}}}},
     {214,"T", {{{80,0x5851953a683c2495ULL},{74,0x3e2b4322b9223d16ULL},{80,0xd35e84566b8653c0ULL},{85,0xda51a22b5744b0e2ULL},{91,0x1981d45fbc06d558ULL}}}},
     {258,"H", {{{94,0x6c43c08dcfc414bbULL},{92,0xbf4306a0eb13e65bULL},{94,0x97475b305e4e2b51ULL},{96,0xd4352b3562973012ULL},{95,0x4ddec7331182b47fULL}}}},
@@ -23,11 +26,13 @@ inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
     {466,"j", {{{71,0x93b57bb036869ac1ULL},{72,0x4dfad432f5841462ULL},{69,0x59413811f76b0726ULL},{68,0x6fb9a39ef90cd64fULL},{69,0x593e3def56f55f95ULL}}}},
     {467,"A", {{{39,0x63e8159b6850f99fULL},{40,0x42f313964f10d06dULL},{40,0x4570a35a040419bfULL},{40,0x87eb42439d50707aULL},{42,0x927f0e3cbd1121e3ULL}}}},
     {470,"jA", {{{72,0xb0b6d67e241d844cULL},{81,0x1d552fed0617448dULL},{73,0xe73eea5882d45a83ULL},{72,0x7e4a21a0febaa827ULL},{79,0xefd467ea57aeb097ULL}}}},
-    {471,"BA", {}}, // French visible-source pilot; other locales fail closed.
+    {471,"jT", {{{99,0x26f92e31093a567fULL}, {89,0x21f92476613bf2b6ULL}, {100,0x7a7c1e9e27458b53ULL}, {113,0x2936a37dd25fd7e5ULL}, {110,0x65500fd1482f7d2aULL}}}},
     {474,"j", {{{92,0xb48ef1eb7b2ac321ULL},{87,0x0e837ec72762b38fULL},{88,0xeb9c7ab3e953d575ULL},{88,0xcf260e386b6d588dULL},{89,0x6d51247968fb17daULL}}}},
     {475,"AB", {{{95,0x472a12352848757dULL},{98,0xe18bd80abb92b103ULL},{105,0x434521cdb1a04165ULL},{98,0xb063fc11ebe82159ULL},{102,0xe0134b57cb93ddb4ULL}}}},
     {478,"A", {{{84,0xd3cf525cc6757205ULL},{93,0x972cd3becd8d00c1ULL},{94,0xfea03312ae62d666ULL},{90,0x9a768969f58fd6ebULL},{96,0x0c0d51bb79cfe308ULL}}}},
     {482,"T", {{{60,0x95c764d120def330ULL},{56,0xd43aa03bd0a3da1bULL},{72,0xa2a04cd0d5210d92ULL},{64,0xa7eda8050252c827ULL},{61,0xce3eff647494d7abULL}}}},
+    {488,"R", {{{124,0x1d17928be2bb4429ULL},{122,0x182f614e69aefa9dULL},{120,0x4dd6ccb9cf934a98ULL},{121,0x19276c13c40ce0deULL},{113,0x86cea8581087693dULL}}}},
+    {489,"C", {{{102,0x2a4eed42fc980d5eULL},{98,0x2bde63b61b9ea0bfULL},{94,0x0ddee07bbb313991ULL},{94,0x8d770f1105d8e2a8ULL},{96,0xee4bc4edff852db9ULL}}}},
     {492,"A", {{{60,0xebb69850ffd8f2fdULL},{62,0xc1edf64d05fd23e0ULL},{61,0x0afac59cbdf76971ULL},{63,0x5ed5ee8fbae13a0aULL},{66,0x06219a79f22d12e7ULL}}}},
     {499,"AT", {{{112,0x9730030c37ba99bcULL},{105,0x085d617d50515131ULL},{103,0x096d62de3f67295eULL},{111,0x0d8594a0e762cc3cULL},{113,0xbf0b9c7daee71786ULL}}}},
     {512,"D", {{{64,0x387ec3d2d0e2c8ecULL},{68,0x4d472bfd3b7005cbULL},{64,0x7796277fe1892e83ULL},{61,0xe1ef0fad6f47a0d5ULL},{73,0x536c4f150da9f3dcULL}}}},
@@ -41,10 +46,12 @@ inline constexpr MurfyTutorialPlan kMurfyTutorialPlans[]={
     {530,"jLA", {{{103,0xeb2265b24d844504ULL},{114,0x535c8fffd73aef43ULL},{114,0x6bdca80dbca23766ULL},{94,0xd50861b75b8885acULL},{118,0x6a7b9c1d007c1680ULL}}}},
     {554,"A", {{{63,0x9321409272f09138ULL},{56,0xc3cbf5cb9621b39cULL},{65,0x52d5201755936d7fULL},{68,0x6f7c26b173c6a0d5ULL},{60,0x12c27943af1bd672ULL}}}},
     {555,"B", {{{68,0x45d32d559b3bc5bfULL},{61,0xf9d0cc6a08f9ec12ULL},{70,0x657b2bc68757e3e6ULL},{70,0xa874b07934bbd305ULL},{62,0xd9a3b4ca15810397ULL}}}},
-    {561,"BA", {}}, // French visible-source pilot; other locales fail closed.
+    {561,"BA", {{{78,0xd8481e54d86ce445ULL}, {88,0x1302690327ae4d6aULL}, {83,0x8a8c5907e62c53adULL}, {79,0x3f6af5eca0a324adULL}, {86,0x3d791f4ce0ad4eaeULL}}}},
     {565,"A", {{{64,0x2c8a68a32de613a9ULL},{54,0x67e2a017caca6c68ULL},{56,0xb94aeaaddfaae2d8ULL},{64,0xa4ef58b5729b228eULL},{60,0x12c27943af1bd672ULL}}}},
     {566,"B", {{{61,0xa7d897d09133326cULL},{62,0x20f0b52c163253fcULL},{62,0xf0da753dcf7f1e76ULL},{68,0x7943765ab212b807ULL},{62,0x2a767618bd1b5277ULL}}}},
     {571,"B", {{{88,0x88166fe8e52f133bULL},{89,0x6076b9a80fdf723dULL},{81,0x1c5e05c33aeb246bULL},{87,0x209beb10ef2f1457ULL},{91,0xc7c88f1aa3cac5d8ULL}}}},
+    {575,"UV", {{{83,0x3dc1712022c480fbULL}, {89,0x1f2cea130e708e42ULL}, {81,0x5e35faae7cc24236ULL}, {86,0xc695efcd7fd49b92ULL}, {98,0x549ce77fd6b13aa6ULL}}}},
+    {594,"S", {{{58,0x9be070616481dfd5ULL}, {63,0x8e50ca1153a76629ULL}, {57,0xcf98e501b0fd7669ULL}, {69,0x127dc396f07f8674ULL}, {63,0xed16813ed33336d5ULL}}}},
 };
 inline constexpr std::size_t kMurfyTutorialPlanCount=sizeof(kMurfyTutorialPlans)/sizeof(kMurfyTutorialPlans[0]);
 constexpr unsigned murfy_tutorial_slot_count() noexcept {
@@ -59,42 +66,11 @@ constexpr std::uint64_t murfy_tutorial_hash(std::string_view source) noexcept {
     for(char c:source) {hash^=static_cast<unsigned char>(c);hash*=1099511628211ULL;}
     return hash;
 }
-// The vehicle pilot uses the exact visible French sentence from the owner's
-// screenshot, not a guessed raw localization fingerprint. Ignore only known
-// formatting tags, punctuation and case/accent presentation differences.
-// The raw key spans are independently validated by rewrite_murfy_key_spans.
-constexpr std::uint64_t murfy_visible_identity(std::string_view source) noexcept {
-    std::uint64_t hash=14695981039346656037ULL;
-    for(std::size_t i=0;i<source.size();++i) {
-        auto c=static_cast<unsigned char>(source[i]);
-        if(c=='/') {
-            const auto end=source.find(':',i+1);
-            if(end==std::string_view::npos)return 0;
-            const auto tag=source.substr(i+1,end-i-1);
-            if(tag!="L" && tag!="l" && tag!="o200" && tag!="o400")return 0;
-            i=end;continue;
-        }
-        if(c>='A' && c<='Z')c=static_cast<unsigned char>(c-'A'+'a');
-        if(c==0xc9 || c==0xc8 || c==0xca || c==0xcb ||
-           c==0xe9 || c==0xe8 || c==0xea || c==0xeb)c='e';
-        if(c>='a' && c<='z') {hash^=c;hash*=1099511628211ULL;continue;}
-        if(c==' ' || c=='\r' || c=='\n' || c=='\t' || c=='\'' ||
-           c==0x92 || c=='.' || c==':' || c==',' || c=='!')continue;
-        return 0;
-    }
-    return hash;
-}
-constexpr bool murfy_shell_french_candidate(const MurfyTutorialPlan& plan,
-                                             std::string_view source) noexcept {
-    return (plan.handle==471u || plan.handle==561u) && plan.glyphs=="BA" &&
-           murfy_visible_identity(source)==0x3d1c95b067c4a7d4ULL;
-}
 constexpr int murfy_tutorial_locale(const MurfyTutorialPlan& plan,std::string_view source) noexcept {
     if(source.empty() || source.size()>=kMurfyTutorialBufferSize)return -1;
     const auto hash=murfy_tutorial_hash(source);
     for(std::size_t i=0;i<plan.identities.size();++i)
         if(plan.identities[i].length==source.size() && plan.identities[i].hash==hash)return int(i);
-    if(murfy_shell_french_candidate(plan,source))return 4;
     return -1;
 }
 struct MurfyTutorialText {
@@ -117,6 +93,12 @@ constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
        source.find('\0')!=std::string_view::npos)return {};
     constexpr std::string_view dpad_labels[5]={"D-pad ","cruceta ","croce dir. ","Steuerkreuz ","croix dir. "};
     if(locale < -1 || locale>=5)return {};
+    // Retain the directional meaning when the source explicitly names an
+    // individual arrow key; a generic stick glyph alone is ambiguous.
+    constexpr std::string_view up_keys[5]={"Up","Arriba","Su","Hoch","Haut"};
+    constexpr std::string_view down_keys[5]={"Down","Abajo","Gi\xf9","Runter","Bas"};
+    constexpr std::string_view up_labels[5]={" up"," hacia arriba"," in su"," nach oben"," vers le haut"};
+    constexpr std::string_view down_labels[5]={" down"," hacia abajo"," in gi\xf9"," nach unten"," vers le bas"};
     std::size_t cursor=0;
     if(glyphs.front()=='j') {
         constexpr std::string_view direction="/o800:p/o400:";
@@ -142,6 +124,15 @@ constexpr MurfyTutorialText rewrite_murfy_key_spans(std::string_view source,
             (action=='B'&&(core=="Space"||core=="SPACE"||core=="Spazio")) || (action=='D'&&core=="F1") ||
             (action=='L'&&(core=="W"||core=="Z"||core=="Y")) ||
             (action=='T'&&core=="Ctrl") || (action=='u'&&(core=="J"||core=="F1"));
+        if(action=='U' || action=='V') {
+            if(locale<0 || core!=(action=='U'?up_keys[locale]:down_keys[locale]) ||
+               !result.append(source.substr(cursor,open-cursor)) ||
+               !result.append("/o800:j/o400:") ||
+               !result.append(action=='U'?up_labels[locale]:down_labels[locale]) ||
+               !result.append(key.substr(trimmed+1)))return {};
+            cursor=end+6; // closing format already emitted with the glyph
+            continue;
+        }
         const char glyph=action=='T'?'L':action;
         if(!expected || !result.append(source.substr(cursor,open-cursor)) ||
            ((action=='D'||action=='u') && locale>=0 && !result.append(dpad_labels[locale])) ||
@@ -210,12 +201,88 @@ constexpr MurfyTutorialText rewrite_murfy_charged_shot(std::string_view source,u
     result.valid=true;
     return result;
 }
+// Bonus race uses alternate real directional key presses. Verify both
+// original spans before describing the shoulder aliases; some translations
+// imply holding a key, so use concise unambiguous localized instructions.
+constexpr MurfyTutorialText rewrite_murfy_race(std::string_view source,int locale,unsigned device) noexcept {
+    MurfyTutorialText result{};
+    if(locale<0 || locale>=5 || (device!=1 && device!=2) ||
+       source.empty() || source.size()>=kMurfyTutorialBufferSize ||
+       source.find('\0')!=std::string_view::npos)return {};
+    constexpr std::string_view keys[5][2]={
+        {"Left","Right"},{"Izquierda ","Derecha  "},{"Sinistra ","Destra "},
+        {"Links","Rechts "},{"Gauche","Droite"}
+    };
+    std::size_t cursor=0;
+    for(auto key:keys[locale]) {
+        const auto open=source.find("/o200:",cursor);
+        if(open==std::string_view::npos)return {};
+        const auto end=source.find("/o400:",open+6);
+        if(end==std::string_view::npos || source.substr(open+6,end-open-6)!=key)return {};
+        cursor=end+6;
+    }
+    if(source.find("/o200:",cursor)!=std::string_view::npos)return {};
+    constexpr std::string_view start[5]={
+        "Start with ", "Empieza con ", "Inizia con ", "Starte mit ", "Pour d""\xe9""marrer : "
+    };
+    constexpr std::string_view prefix[5]={
+        "Alternate ", "Alterna ", "Alterna ", "Wechsle zwischen ", "Alterne "
+    };
+    constexpr std::string_view conjunction[5]={" and "," y "," e "," und "," et "};
+    constexpr std::string_view suffix[5]={
+        "as fast as you can", "lo m\xe1s r\xe1pido posible", "il pi\xf9 rapidamente possibile",
+        "so schnell wie m\xf6glich", "le plus vite possible"
+    };
+    if(!result.append("/o400:") || !result.append(start[locale]) || !result.append("/o800:A/o400:/L:") ||
+       !result.append(prefix[locale]) ||
+       !result.append(device==2?"/o200:L1/o400:":"/o200:LB/o400:") ||
+       !result.append(conjunction[locale]) ||
+       !result.append(device==2?"/o200:R1/o400:":"/o200:RB/o400:") ||
+       !result.append("/L:") || !result.append(suffix[locale]) || !result.append(".:"))return {};
+    result.valid=true;
+    return result;
+}
+// South retries. East, Start and physical Escape open the native Pause menu.
+// Explain the menu route instead of implying a direct exit from the race.
+constexpr MurfyTutorialText rewrite_murfy_race_result(std::string_view source,int locale) noexcept {
+    MurfyTutorialText result{};
+    if(locale<0 || locale>=5 || source.empty() || source.size()>=kMurfyTutorialBufferSize ||
+       source.find('\0')!=std::string_view::npos)return {};
+    constexpr std::string_view enter[5]={"Enter","Enter","invio","Enter","Entree"};
+    constexpr std::string_view escape[5]={"ESC/o400:.:","ESC.:","Esc.:","ESC.:","ESC.:"};
+    const auto first=source.find("/o200:");
+    if(first==std::string_view::npos)return {};
+    const auto end=source.find("/o400:",first+6);
+    if(end==std::string_view::npos || source.substr(first+6,end-first-6)!=enter[locale])return {};
+    const auto second=source.find("/o200:",end+6);
+    if(second==std::string_view::npos || source.substr(second+6)!=escape[locale])return {};
+    constexpr std::string_view retry[5]={
+        "To retry, press ", "Para repetir, pulsa ", "Per riprovare, premi ",
+        "Neustart mit ", "Pour recommencer : "
+    };
+    constexpr std::string_view exit[5]={
+        "To quit, open the pause menu/L:with ", "Para salir, abre el men\xfa/L:de pausa con ",
+        "Per uscire, apri il menu/L:di pausa con ", "Zum Beenden, Pause-Men\xfc/L:\xf6""ffnen mit ",
+        "Pour quitter, ouvre le menu/L:Pause avec "
+    };
+    if(!result.append("/o400:") || !result.append(retry[locale]) ||
+       !result.append("/o800:A/o400:/L:") || !result.append(exit[locale]) ||
+       !result.append("/o800:B/o400:.:"))return {};
+    result.valid=true;
+    return result;
+}
 constexpr MurfyTutorialText adapt_murfy_tutorial(const MurfyTutorialPlan& plan,
                                                 std::string_view source,unsigned device=1) noexcept {
     const int locale=murfy_tutorial_locale(plan,source);
     if(locale<0 || (device!=1 && device!=2))return {};
+    if(plan.handle==488u && plan.glyphs=="R")return rewrite_murfy_race(source,locale,device);
+    if(plan.handle==489u && plan.glyphs=="C")return rewrite_murfy_race_result(source,locale);
     if(plan.handle==528u && plan.glyphs=="K")return rewrite_murfy_camera(source,locale,device);
     if(plan.glyphs=="H")return rewrite_murfy_charged_shot(source,plan.handle);
+    // Slowdown has an explicit down key in EN/FR, but the other three
+    // original localizations already specify direction around native p.
+    if(plan.handle==594u && plan.glyphs=="S")
+        return rewrite_murfy_key_spans(source,locale==0 || locale==4?"V":"j",locale);
     return rewrite_murfy_key_spans(source,plan.glyphs,locale);
 }
 // Immutable original and family-specific variants per locale/handle. Pointers remain valid for

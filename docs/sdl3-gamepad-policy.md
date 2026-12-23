@@ -621,3 +621,111 @@ passed Windows x86 and Linux. PR #56 merged into main as 5ba2a4c4.
 The preceding sections are historical checkpoints, not current blockers.
 Swimming and world knowledge remain pending actual gameplay validation;
 no speculative input edits or artistic changes are warranted.
+
+## Baby Globox bonus race (22 December 2026)
+
+Owner log 20261222-151011: direct level Bonux successfully reached native
+gameplay scene 55; repeated SDL left-axis reversals were sampled with no
+discrete native action, while physical keyboard arrows made the baby run.
+The result prompt explicitly requests Return to retry and Escape to leave.
+Use only this authenticated playable scene and the existing owner, focus,
+scene, Playing/pause and freshness guards. Stick horizontal or D-pad
+left/right now supply native DIK_LEFT/RIGHT via the existing verified
+DirectInput 256-byte keyboard merge; simultaneous opposing directions
+neutralize. South supplies Return; East or Start supplies native Escape
+through the existing pause/audio delivery path. Do not send normal analog
+movement or jump/fire/camera bindings in Bonux. No repeat generator or
+automatic alternation; the original game's keyboard state machine counts
+real player input. Native keyboard keys and verified pause menus are
+preserved. Log bounded RUNTIME-BONUX-INPUT delivery transitions.
+
+Full gamepad policy host tests pass, including native keyboard bytes,
+alternate directions, opposite inputs, no repeated press while held,
+scene/focus changes, Return/Escape, pause scope and unchanged normal
+gameplay. Dedicated tests pass with C++17 -Wall -Wextra -Werror; full
+existing suite passes with pre-existing GCC address/parentheses warnings
+not treated as errors. Windows build and in-game effect await owner test.
+Keep race strings 488/489 original until real controller behavior is
+confirmed. Direct test: Rayman2Fix.exe --level bonux, Log=1.
+
+### Shoulder aliases (owner test follow-up)
+
+Owner confirmed the race responds to stick alternation, but found winning difficult. Add L1/R1 (LB/RB) as left/right aliases in Bonux only, so the player can alternate using both hands. Keep existing left stick and D-pad controls; conflicting directions remain neutral, and matching aliases do not generate duplicate presses. No automatic repeat, speed or difficulty changes. Retry and exit remain South/East. Host input policy suite passes, including held shoulder, direct reversal, simultaneous shoulders, focus/scene guards and normal gameplay controls. Physical shoulder ergonomics and retry/exit still require an in-game check.
+
+### Native Bonux start/retry and exit (owner follow-up)
+
+The owner confirmed that physical Escape opens Pause even when the retry
+message is displayed. The supplied Bonux SNA was inspected offline:
+SHA-256 `35d9644b85b144207677754de9e71e8ccdd691b1506308e38d748c52ea0c3c07`.
+The race controller's normal behaviors 1 and 10 consume native input 11
+(Space/fire); normal behavior 4 consumes either input 9 (Return) or 11
+for retry. Its active reflex checks input 7 (Escape) and enters the native
+pause flow; normal behaviors 12 and 9 contain the native selection/exit
+transition. These are static structural observations, not live addresses
+or a runtime patch to the scripts.
+
+Map the Bonux-only South action to DIK_SPACE instead of DIK_RETURN through
+the shared keyboard state bridge; no secondary native IPT fire injection.
+The normal pause/menu context still uses Return for South. East and Start
+continue to open the original pause menu, from which the native exit
+selection is available. A controller-only direct exit has not been added:
+bypassing the native transition without a live validation could lose
+progress or leave the pause state inconsistent. Original keyboard input,
+normal gameplay and shoulder/stick/D-pad alternation are unchanged.
+Host tests pass; the actual start, retry, pause/exit and on-screen prompts
+must be tested in-game before merge.
+
+### Bonux keyboard-clock acquisition and overlapping directions (23 December 2026)
+
+Owner retest of build #2276: the race reacts to the controller but is
+too difficult to win compared with the physical keyboard. The supplied
+log confirms direction and Space delivery as well as native composite
+input 27 reacting (positive state samples); it does not measure end-to-end
+latency. The prior route refreshed SDL on camera/frame callbacks with a
+12 ms minimum interval and canceled both direction keys during overlap.
+Physical keyboard reads do not impose either of those additional rules.
+
+In the authenticated foreground Bonux gameplay only, update the existing
+SDL instance on its original camera-proven thread immediately after the
+successful native GetDeviceState(256) read, before merging the keys.
+Do not apply the render poll throttle there; keep render acquisition as
+a fallback when no fresh keyboard read has been seen for over 100 ms.
+Do not initialize SDL from the keyboard hook. Preserve the existing
+context/scene/device/focus gating, native return code and real keyboard
+state. Both shoulder/D-pad keys may overlap exactly as on a physical
+keyboard; independent direction edges are not canceled. Stick aliases,
+Space start/retry, Escape and all other contexts remain unchanged. The
+original race script, timing, input condition, NPC speed and difficulty
+are untouched; there is no auto-repeat or speed boost.
+
+Replace synchronous per-direction diagnostic output in this scene with
+a bounded two-second RUNTIME-BONUX-TIMING aggregate: native keyboard
+reads, refreshes, sample age, read gaps, controller and physical direction
+edges and overlapping controller reads. Native input effect still needs
+in-game confirmation. Host tests cover overlap in both orders, held
+buttons, original keyboard preservation, timer wrap/fallback, scene and
+focus isolation, and ordinary gameplay/menu controls.
+
+### Bonux native pause route retained (23 December 2026)
+
+In the owner's build #2277 retests, comparable active windows contained
+250 controller versus 293 physical keyboard direction presses
+(28.017 s versus 28.033 s, 8.92 versus 10.45 presses/s). The native keyboard
+clock was refreshed on every observed read; no extra cached sample lag
+was visible at millisecond resolution. The controller run included 550
+overlapping direction reads. The owner confirmed a win with the keyboard
+and a loss with L1/R1. This does not isolate end-to-end controller latency.
+Keep the #2278 read-only physical overlap and native input 27 diagnostics;
+no race timing, speed, or difficulty changes in this revision.
+
+The owner prefers the original pause/options menu route to quitting
+directly from the result. Remove #2278's experimental native transition
+rule, allocator, world traversal, authentication helpers and separate
+bonus_exit action entirely. East and Start both map to native Escape
+during Bonux gameplay, including after the race. The original pause menu
+handles exit; no direct map load or live script edits. South starts and
+retries via Space; the pause menu still uses Return for South and Escape
+for East/Start. Physical keyboard and ordinary gameplay are unchanged.
+Host tests cover native Escape delivery, release, independent Start,
+normal Circle/fire, the original menu route and input-scope isolation.
+In-game retest still required.
