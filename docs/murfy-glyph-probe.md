@@ -189,11 +189,10 @@ were checked against the owner source: 340 family adaptations,
 maximum output 131 bytes. No level/texture data is included. Rendering
 and the native exit option require the owner's in-game validation.
 
-### Bonux direct result exit
+### Bonux original pause route retained (23 December 2026)
 
-Handle 489 now shows South for retry and East for direct exit, in all
-five existing locales. The exit request is authenticated against the
-native Bonux result and exit behaviors; Start is independent. Keyboard
-versions remain unmodified. All 340 owner-source adaptations, mutation
-rejections and 170,000 pointer-selection cycles pass. Hardware validation
-of the native result exit is pending.
+Owner explicitly prefers the native pause/options menu to the experimental
+direct result exit in #2278. Restore the earlier localized wording of
+handle 489: South retries, East opens the Pause menu to quit. Start also
+opens Pause, and the original keyboard text remains byte-identical.
+No new art or glyphs; all five locales retain exact source fingerprints.

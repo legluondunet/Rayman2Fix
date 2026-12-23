@@ -10,7 +10,7 @@ namespace r2fix {
 enum class PadContext { inactive, gameplay, menu, video, controller_info, cinematic, pause_menu, first_cinematic, learn_cinematic, world_map };
 enum class PadAction : unsigned {
     left, right, up, down, jump, fire, pause, camera_left, camera_right,
-    target, statistics, world_knowledge, murphy, confirm, cancel, skip, bonus_start, bonus_exit
+    target, statistics, world_knowledge, murphy, confirm, cancel, skip, bonus_start
 };
 constexpr std::uint32_t pad_action_bit(PadAction a) noexcept {
     return std::uint32_t{1} << static_cast<unsigned>(a);
@@ -195,8 +195,7 @@ constexpr std::uint32_t pad_actions(const PadSample& s) noexcept {
         return bit(left,PadAction::left) |
                bit(right,PadAction::right) |
                bit(s.south,PadAction::confirm) |
-               bit(s.start,PadAction::pause) |
-               bit(s.east,PadAction::bonus_exit); // distinct, result-only native transition
+               bit(s.east || s.start,PadAction::pause); // native Escape opens the pause menu
     }
     // Dreamcast positions + modern horizontal right stick and shoulders.
     const bool cam_left = s.west || s.left_shoulder || s.right_x < -kPadAxisDeadzone;
