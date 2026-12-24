@@ -132,25 +132,35 @@ int main() {
     {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                      !disabled.rocket_enabled(), "disabled INI blocks normal vibration");
+                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && !normal.crush_enabled() &&
-                      normal.rocket_enabled(), "normal mode includes validated rocket effect, no research scan");
+                      normal.rocket_enabled() && normal.checkpoint_death_enabled(),
+                      "normal mode includes validated rocket and checkpoint death, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
-            check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u),
+            check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
+                  !selected.checkpoint_death_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                  !disabled.rocket_enabled(), "INI opt-out blocks all explicit probes");
+                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled(), "INI opt-out blocks all explicit probes");
         }
-        for(const auto invalid:{L"",L"0",L"00",L"23",L"99",L"222",L" 22",L"22x",L"abc"}) {
+        constexpr auto trial=select_rumble_mode(true,true,L"23");
+        static_assert(trial.mode==23u && trial.checkpoint_death_enabled() &&
+                      trial.rocket_enabled() && !trial.crush_enabled() &&
+                      !trial.shell_scan() && normal.checkpoint_death_enabled(),
+                      "checkpoint death probe uses standard effects without crush");
+        static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled(),
+                      "INI opt-out blocks checkpoint-death probe");
+        for(const auto invalid:{L"",L"0",L"00",L"24",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
-                  !selected.crush_enabled() && !selected.shell_scan(), "invalid and disabled overrides fail closed");
+                  !selected.crush_enabled() && !selected.shell_scan() &&
+                  !selected.checkpoint_death_enabled(), "invalid and disabled overrides fail closed");
         }
     }
     {
@@ -391,6 +401,58 @@ int main() {
         check(!unrelated.update(h,true),"unexpected behaviour clears pending");
         h.behaviour=21;
         check(!unrelated.update(h,true),"no late replay after unrelated state");
+    }
+    {
+        // Owner log 20261224-120101: 12->7 in 1->21, then
+        // 7->2 in 2->21. Neither loss exhausts remaining HP.
+        RumbleDamageGate gate{}, control{}, standard{};
+        constexpr auto enabled=select_rumble_mode(true,false,L"");
+        RumbleHealthSample h{5,100,200,1,12,30,110,1};
+        check(!standard.update(h,true,enabled.checkpoint_death_enabled()),"standard mode baseline");
+        auto water=h;water.hp=7;water.behaviour=21;
+        check(standard.update(water,true,enabled.checkpoint_death_enabled()) &&
+              !standard.update(water,true,enabled.checkpoint_death_enabled()),
+              "standard mode reproduces the validated single checkpoint death pulse");
+        check(!gate.update(h,true,true) && !control.update(h,true),"checkpoint death baseline");
+        h.hp=7;h.behaviour=21;
+        check(gate.update(h,true,true) && !control.update(h,true),"first hazard death only in trial");
+        check(!gate.update(h,true,true),"no repeat on death frame");
+        h.behaviour=0;
+        check(!gate.update(h,true,true),"respawn silent");
+        h.behaviour=2;
+        check(!gate.update(h,true,true),"resume gameplay silent");
+        h.hp=2;h.behaviour=21;
+        check(gate.update(h,true,true),"second hazard death with HP remaining");
+        h.hp=0;
+        check(!gate.update(h,true,true),"no duplicate if same death state reaches zero");
+        h.hp=15;h.behaviour=0;
+        check(!gate.update(h,true,true),"new life silent");
+        h.hp=12;h.behaviour=18;
+        check(gate.update(h,true,true),"ordinary damage retained");
+        h.behaviour=21;
+        check(!gate.update(h,true,true),"death state without new loss silent");
+        h.hp=10;
+        check(!gate.update(h,true,true),"already in death state: no positive-HP replay");
+        h.behaviour=1;
+        check(!gate.update(h,true,true),"return to gameplay silent");
+        h.hp=0;h.behaviour=21;
+        check(gate.update(h,true,true) && !gate.update(h,true,true),"normal fatal edge retained");
+        h.hp=15;h.behaviour=1;
+        check(!gate.update(h,true,true),"reset after true death");
+        h.hp=10;h.behaviour=21;h.device=2;
+        check(!gate.update(h,true,true),"new controller cannot inherit environmental death");
+        h.hp=15;h.behaviour=1;
+        check(!gate.update(h,true,true),"new controller baseline");
+        h.hp=10;h.behaviour=21;h.scene=6;
+        check(!gate.update(h,true,true),"scene transition cannot trigger environmental death");
+        check(!gate.update({},true,true),"context loss clears history");
+        h.hp=5;
+        check(!gate.update(h,true,true),"no replay on resume");
+        RumbleDamageGate zero_only{};
+        h.hp=10;h.behaviour=1;
+        check(!zero_only.update(h,false,true),"checkpoint flag alone baseline");
+        h.hp=5;h.behaviour=21;
+        check(!zero_only.update(h,false,true),"checkpoint flag requires death policy");
     }
     {
         RumbleImpactPriority priority{};

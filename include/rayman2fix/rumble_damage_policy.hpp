@@ -16,9 +16,11 @@ struct RumbleHealthSample {
 class RumbleDamageGate {
     RumbleHealthSample previous_{};
     bool fatal_hit_pending_=false;
+    bool checkpoint_death_sent_=false;
 public:
-    constexpr bool update(RumbleHealthSample next, bool include_death=false) noexcept {
-        if(!next.valid()) { previous_={}; fatal_hit_pending_=false; return false; }
+    constexpr bool update(RumbleHealthSample next, bool include_death=false,
+                          bool include_checkpoint_death=false) noexcept {
+        if(!next.valid()) { previous_={}; fatal_hit_pending_=checkpoint_death_sent_=false; return false; }
         const auto old=previous_;
         previous_=next;
         // Never replay effects after a context/owner/actor transition or
@@ -26,15 +28,26 @@ public:
         const bool same=old.valid() && old.scene==next.scene && old.actor==next.actor &&
             old.model==next.model && old.device==next.device &&
             old.max_hp==next.max_hp && old.cap==next.cap;
-        if(!same) {fatal_hit_pending_=false;return false;}
+        if(!same) {fatal_hit_pending_=checkpoint_death_sent_=false;return false;}
         const bool loss=old.hp>next.hp;
+        // A lethal environmental hazard may take HP but return Rayman to
+        // a checkpoint without exhausting his health. Only an observed
+        // HP loss on entry into the native death state is eligible.
+        if(!include_checkpoint_death || !include_death || next.behaviour!=21)
+            checkpoint_death_sent_=false;
+        if(include_death && include_checkpoint_death && next.hp>0 &&
+           loss && next.behaviour==21 && old.behaviour!=21) {
+            fatal_hit_pending_=false;
+            checkpoint_death_sent_=true;
+            return true;
+        }
         // Build 2250: the lethal HP edge occurred in behaviour 14;
         // behaviour 21 followed one poll later with HP already zero.
         // Retain only the observed lethal hit while it remains in that
         // same behaviour, until the native death state confirms it.
         // Never arm from a zero-HP baseline or replay on retry/respawn.
         if(include_death && next.hp==0) {
-            const bool death=next.behaviour==21 &&
+            const bool death=next.behaviour==21 && !checkpoint_death_sent_ &&
                 (loss || (fatal_hit_pending_ && old.hp==0 && old.behaviour==14));
             fatal_hit_pending_=next.behaviour==14 && (loss || fatal_hit_pending_);
             return death;

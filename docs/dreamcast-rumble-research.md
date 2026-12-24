@@ -406,3 +406,47 @@ Explicit modes 1–22 keep their prior behavior. The crush effect and
 shell discovery scan remain explicit-probe-only. Verify normal launch
 on the same map with GamepadVibration=1, Log=1, no override; the log
 should report mode=22 source=default crush=0 rocket=1 shell_scan=0.
+
+## Checkpoint death reference (mode 23)
+
+Owner log 20261224-120101 (main 4b70d5ef, learn_60, explicit mode 14):
+two reported deaths in polluted water, with authenticated Rayman health
+edges 12->7 (behaviour 1->21 at tick 4346242) and 7->2 (2->21 at
+4391642). No impact was requested: mode 14 requires zero current HP
+for the death pulse. Each was followed by a new behaviour-0 baseline
+at the reduced HP. No crush motor request was observed; the crush
+script signature was recognized, but this log does not trace every
+behaviour transition. Do not equate an ordinary fall with crush.
+
+Mode 23 explicitly compares standard mode 22 (without crush or shell
+research scan) plus one existing 500ms death pulse when the same
+verified actor, scene, device and health capacity enters behaviour 21
+with a new positive HP loss. No pulse merely for entering behaviour 21,
+for repeated positive-HP samples, or from a new baseline. A subsequent
+zero-HP sample in the same death episode is suppressed to avoid double
+feedback. Normal damage and zero-HP death policies are otherwise
+unchanged. This is a checkpoint-death approximation, not an exact
+reconstruction of an original Dreamcast motor command. The default,
+INI opt-out, amplitudes and historical modes 1–22 are unchanged.
+Unit tests reproduce both recorded edges and guard against repeats,
+context/controller/scene transitions and false death on an ordinary
+hit. Physical confirmation still required; launch explicitly with
+RAYMAN2FIX_RUMBLE_PROBE=23 and --level learn_60, then enter the polluted
+water. Expect one accepted DEATH request with positive HP per death,
+no pulse on respawn. Crush remains unvalidated and outside this trial.
+
+### Checkpoint death physical validation and default promotion
+
+Owner log 20261224-130055 (CI 2283, PR merge revision 59452741, mode
+23, learn_60): HP 12->7 entering behaviour 21 at tick 7969326,
+one accepted DEATH pulse, 500ms (65535/32768). No pulse at the
+behaviour-0 respawn with HP7. Ordinary damage 7->4 in behaviour 2
+at 7980626 produced one accepted DAMAGE pulse (250ms). HP 4->0
+entering behaviour 21 at 7986859 produced a second accepted DEATH
+pulse (500ms). Owner confirmed physically feeling both death pulses.
+Enable the identical checkpoint-death policy for standard mode 22
+(no override), keeping the INI opt-out, explicit modes 1–22 and mode
+23 behavior unchanged. No crush or research scan in default mode;
+rocket and all existing effects preserved. The next standard launch
+should report mode=22 source=default checkpoint_death=1 crush=0
+rocket=1 shell_scan=0. Physical validation was with explicit mode 23.

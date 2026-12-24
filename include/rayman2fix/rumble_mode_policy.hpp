@@ -19,7 +19,12 @@ struct RumbleModeSelection {
     // The owner confirmed sustained rocket-barrel feedback and strength
     // in mode 15; keep that same authenticated effect in default mode 22.
     constexpr bool rocket_enabled() const noexcept {
-        return mode>=15u && mode<=22u;
+        return mode>=15u && mode<=23u;
+    }
+    // The owner confirmed both checkpoint and zero-HP death in mode 23.
+    // Enable that same policy by default; keep explicit modes 1–22 historical.
+    constexpr bool checkpoint_death_enabled() const noexcept {
+        return (explicit_probe && mode==23u) || (!explicit_probe && mode==22u);
     }
 };
 
@@ -32,7 +37,7 @@ constexpr RumbleModeSelection select_rumble_mode(bool enabled,bool present,std::
         return {unsigned(value[0]-L'0'),true};
     if(value.size()==2u && value[0]==L'1' && value[1]>=L'0' && value[1]<=L'9')
         return {10u+unsigned(value[1]-L'0'),true};
-    if(value.size()==2u && value[0]==L'2' && value[1]>=L'0' && value[1]<=L'2')
+    if(value.size()==2u && value[0]==L'2' && value[1]>=L'0' && value[1]<=L'3')
         return {20u+unsigned(value[1]-L'0'),true};
     return {0u,true};
 }
