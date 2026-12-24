@@ -5546,7 +5546,7 @@ bool intro_impact_trace_enabled() {
         return GetEnvironmentVariableW(L"RAYMAN2FIX_INTRO_IMPACT_PROBE",value,2)==1u &&
                value[0]==L'1';
     }();
-    return enabled && g_log && !g_skip_cinematics;
+    return enabled && g_log;
 }
 void poll_intro_impact_trace() {
     if(!intro_impact_trace_enabled() ||
@@ -11551,15 +11551,24 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     g_hud_scale = r2fix::hud_4_3_scale(settings->output_width,
                                       settings->output_height);
     g_log = settings->logging != 0;
+    if(intro_impact_trace_enabled())
+        log_line("RUNTIME-INTRO-IMPACT: enabled=1 source=environment read-only=1 no_new_motors=1");
     g_gamepad_vibration=r2fix::runtime_vibration_enabled(*settings);
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
+    // A landing observation must reach the natural third cinematic.
+    // Preserve the owner's INI and the earlier Jail_20 skip, but suppress
+    // this process's F248 skip path while the explicit trace is active.
+    const bool landing_probe=intro_impact_trace_enabled();
     g_f248_enabled.store(
-        r2fix::learn10_f248_enabled_for_ini(settings->skip_cinematics,
+        !landing_probe && r2fix::learn10_f248_enabled_for_ini(settings->skip_cinematics,
                                             settings->skip_learn10),
         std::memory_order_release);
-    log_line(g_f248_enabled.load(std::memory_order_acquire)?
-        "RUNTIME-LEARN10-F248: enabled=1 source=Features.SkipCinematics+Debug.DisableLearn10Skip route=native-F248-temp-result exact-director-only=1 story_bit1188_readonly=1" :
-        "RUNTIME-LEARN10-F248: enabled=0 source=Features.SkipCinematics+Debug.DisableLearn10Skip (natural scene unchanged)");
+    if(landing_probe)
+        log_line("RUNTIME-LEARN10-F248: enabled=0 source=RAYMAN2FIX_INTRO_IMPACT_PROBE (natural Learn_10 scene; earlier skips unchanged)");
+    else
+        log_line(g_f248_enabled.load(std::memory_order_acquire)?
+            "RUNTIME-LEARN10-F248: enabled=1 source=Features.SkipCinematics+Debug.DisableLearn10Skip route=native-F248-temp-result exact-director-only=1 story_bit1188_readonly=1" :
+            "RUNTIME-LEARN10-F248: enabled=0 source=Features.SkipCinematics+Debug.DisableLearn10Skip (natural scene unchanged)");
 #endif
     if(settings->music_in_pause_menu>1u)return 5;
 #if RAYMAN2FIX_ESC_MUSIC_ACTIVE

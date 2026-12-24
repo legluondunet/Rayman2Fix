@@ -505,3 +505,22 @@ or save changes, and no new default behavior. Normal gameplay rumble
 is unchanged. An observed phase/position change is only a candidate
 for an impact; root position need not move during an animation. Request
 the owner log after the landing and the start of playable movement.
+
+### Autonomous landing diagnostic
+
+Owner logs 20261224-171840 and 20261224-172533 (PR #86 build 2288,
+merge revision 52a739b6) show the launcher still enabled SkipCinematics,
+the Jail_20 skip dispatched, and the Learn_10 F248 skip armed. The latter
+log includes an accepted South skip at native IPT index 20. Both contain
+zero landing-trace records because the original pilot required
+SkipCinematics=0.
+
+Remove that diagnostic-only INI dependency: exact environment opt-in
+plus Log=1 activates the same read-only trace regardless of the skip INI.
+For that process only, refuse F248 skip activation so Learn_10 plays
+naturally. The earlier Jail_20 skip retains the INI setting. Do not write
+the INI, game story or save files, or change ordinary rumble. Without the
+explicit probe the exact original F248 configuration path remains.
+The next log must contain the probe-enabled line and F248 disabled with
+source=RAYMAN2FIX_INTRO_IMPACT_PROBE at initialization. The owner may pass
+the earlier cinematic and then watch Learn_10 until control returns.
