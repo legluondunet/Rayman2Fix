@@ -6989,7 +6989,8 @@ bool emit_rumble_impact(const RumbleImpactRequest& r,r2fix::SdlGamepads& pads) n
 void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
                               std::uint32_t scene,const r2fix::PadSample& sample,
                               r2fix::SdlGamepads& pads,bool pilot,bool include_death=false,
-                              RumbleImpactRequest* deferred=nullptr) noexcept {
+                              RumbleImpactRequest* deferred=nullptr,
+                              bool include_checkpoint_death=false) noexcept {
     struct Observation {
         std::uint32_t scene=0,so=0,model=0;
         int hp=-1,max=-1,cap=-1,behaviour=-1;
@@ -7031,9 +7032,9 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         if(family==0 && model==0 && personal==0 && actor.count==46 &&
            sample.connected && sample.device_id)
             health={scene,ray,actor.model,sample.device_id,int(hp),int(max_hp),int(cap),behaviour};
-        const bool requested=damage_gate.update(health,include_death);
-        death_requested=requested && hp==0;
-        damage_requested=requested && hp>0;
+        const bool requested=damage_gate.update(health,include_death,include_checkpoint_death);
+        death_requested=requested && (hp==0 || (include_checkpoint_death && behaviour==21));
+        damage_requested=requested && !death_requested;
         if(requested) {
             // Previous HP-edge pilot amplitudes, not exact Dreamcast effects.
             const RumbleImpactRequest impact{true,death_requested,sample.device_id,scene,unsigned(hp),behaviour};
@@ -7892,10 +7893,11 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         if(g_log) {
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u",
                 selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
                 unsigned(g_gamepad_vibration),
-                unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()));
+                unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
+                unsigned(selected.checkpoint_death_enabled()));
             log_line(msg);
         }
         return selected;
@@ -7912,10 +7914,11 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         deliver_dc_helicopter(foreground,context,scene,sample,pads);
     if(rumble_probe==10u || rumble_probe==11u)
         observe_helicopter_reference(foreground,context,scene,sample,pads,rumble_probe==11u);
-    if(rumble_probe==12u || rumble_probe==13u || rumble_probe==14u || rumble_probe==15u || rumble_probe==16u || rumble_probe==17u || rumble_probe==18u || rumble_probe==19u || rumble_probe==20u || rumble_probe==21u || rumble_probe==22u) {
+    if(rumble_probe>=12u && rumble_probe<=23u) {
         static r2fix::RumbleImpactPriority priority{};
         RumbleImpactRequest impact{};
-        observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact);
+        observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact,
+            rumble_selection.checkpoint_death_enabled());
         const auto now=std::uint32_t(GetTickCount());
         const bool eligible=foreground && context==r2fix::PadContext::gameplay && sample.connected;
         const bool blocked=priority.blocks(eligible,scene,sample.device_id,now);
@@ -7925,7 +7928,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
             blocked || impact.requested,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
-            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe==22u);
+            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u);
         if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
         // reuse the existing death pulse, including its delivery policy.
