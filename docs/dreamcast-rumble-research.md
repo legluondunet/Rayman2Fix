@@ -434,3 +434,19 @@ hit. Physical confirmation still required; launch explicitly with
 RAYMAN2FIX_RUMBLE_PROBE=23 and --level learn_60, then enter the polluted
 water. Expect one accepted DEATH request with positive HP per death,
 no pulse on respawn. Crush remains unvalidated and outside this trial.
+
+### Checkpoint death physical validation and default promotion
+
+Owner log 20261224-130055 (CI 2283, PR merge revision 59452741, mode
+23, learn_60): HP 12->7 entering behaviour 21 at tick 7969326,
+one accepted DEATH pulse, 500ms (65535/32768). No pulse at the
+behaviour-0 respawn with HP7. Ordinary damage 7->4 in behaviour 2
+at 7980626 produced one accepted DAMAGE pulse (250ms). HP 4->0
+entering behaviour 21 at 7986859 produced a second accepted DEATH
+pulse (500ms). Owner confirmed physically feeling both death pulses.
+Enable the identical checkpoint-death policy for standard mode 22
+(no override), keeping the INI opt-out, explicit modes 1–22 and mode
+23 behavior unchanged. No crush or research scan in default mode;
+rocket and all existing effects preserved. The next standard launch
+should report mode=22 source=default checkpoint_death=1 crush=0
+rocket=1 shell_scan=0. Physical validation was with explicit mode 23.

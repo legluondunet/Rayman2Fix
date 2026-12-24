@@ -21,9 +21,10 @@ struct RumbleModeSelection {
     constexpr bool rocket_enabled() const noexcept {
         return mode>=15u && mode<=23u;
     }
-    // Mode 23 compares the standard validated effects plus checkpoint death.
+    // The owner confirmed both checkpoint and zero-HP death in mode 23.
+    // Enable that same policy by default; keep explicit modes 1–22 historical.
     constexpr bool checkpoint_death_enabled() const noexcept {
-        return explicit_probe && mode==23u;
+        return (explicit_probe && mode==23u) || (!explicit_probe && mode==22u);
     }
 };
 
