@@ -475,3 +475,33 @@ a normal launch of seat_10 with GamepadVibration=1 and Log=1, no
 RAYMAN2FIX_RUMBLE_PROBE override; expect mode=22 source=default
 shell_scan=0 crush=1 rocket=1 checkpoint_death=1. Physical validation
 was performed in mode 14, not yet in the combined default mode.
+
+## Third cinematic landing: passive first-visit investigation
+
+Owner requested a motor pulse on the actual landing from the pirate ship
+in the Learn_10 introduction (issue #71, 11 December). The previous
+default crush promotion was physically confirmed in mode 22, log
+20261224-165656, and merged in PR #85. No change to its motor policy.
+
+Read-only inventory of owner-supplied NTSC-U Dreamcast FIX.DAT and
+LEARN_10.DAT and PC learn_10.sna: the level-local DC file has no apparent
+procedure-527 nodes in the same 12-byte layout as the authenticated
+FIX.DAT calls. This does not exclude calls in shared FIX or another
+scene. The PC scene includes a cinematic stand-in; the previously
+validated intro director links it through its own variable 4 while
+the gameplay Rayman actor is suspended. Do not equate its landing with
+the gameplay crush state or replay an arbitrary pulse after a timer.
+
+Opt-in `RAYMAN2FIX_INTRO_IMPACT_PROBE=1` with `[Features] SkipCinematics=0`
+and `[Debug] Log=1`. Observe a natural first visit only (uncompleted
+story bit 1091, NOMOVIES bit clear, verified director and stand-in, native
+Playing and foreground, camera-proven game thread). Sample scalar
+director phases 16/95/96/110, director and stand-in behaviour, verified
+stand-in IDs and root position at most every 50 ms, up to 800 records
+per process, with at most 24 scene searches spaced at least 500 ms apart.
+Reuse the existing authenticated frame-flip hook for gaps in camera
+polling. This is diagnostic only: no cinematic motor output, no script
+or save changes, and no new default behavior. Normal gameplay rumble
+is unchanged. An observed phase/position change is only a candidate
+for an impact; root position need not move during an animation. Request
+the owner log after the landing and the start of playable movement.
