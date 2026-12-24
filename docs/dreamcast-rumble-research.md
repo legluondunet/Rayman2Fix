@@ -450,3 +450,28 @@ Enable the identical checkpoint-death policy for standard mode 22
 rocket and all existing effects preserved. The next standard launch
 should report mode=22 source=default checkpoint_death=1 crush=0
 rocket=1 shell_scan=0. Physical validation was with explicit mode 23.
+
+
+## Crush: owner validation and default activation (24 December 2026)
+
+Owner log 20261224-145932 (main 502e7ad1, build #2285, explicit
+mode 14, seat_10, Xbox 360 controller 045e:028e): the authenticated
+30-node crush rule matched.
+Three behaviour-17 episodes followed the gorilla pirate attacks with
+HP edges 12->9, 9->6 and 6->3. Twelve accepted start/renewal requests
+(low=35577, high=29958, duration 750ms) and three accepted stops
+were recorded; the first two intervals lasted about 2.6s each,
+and the third was interrupted by pause after about 1.2s. The owner
+confirmed sustained physical vibration throughout the crush and
+appropriate intensity. Ordinary falling alone was not a reliable
+trigger for this native behaviour.
+
+Enable the same authenticated behaviour-17 effect in default mode 22,
+without changing amplitude, 600ms renewal, 750ms watchdog, impact
+priority, scene/device/focus guards or the INI opt-out. Explicit modes
+1–23 are unchanged; mode 23 remains the checkpoint-death control
+without crush. The research shell scan stays off by default. Verify
+a normal launch of seat_10 with GamepadVibration=1 and Log=1, no
+RAYMAN2FIX_RUMBLE_PROBE override; expect mode=22 source=default
+shell_scan=0 crush=1 rocket=1 checkpoint_death=1. Physical validation
+was performed in mode 14, not yet in the combined default mode.

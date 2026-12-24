@@ -12,9 +12,11 @@ struct RumbleModeSelection {
     constexpr bool shell_scan() const noexcept {
         return explicit_probe && mode>=16u && mode<=22u;
     }
-    // Crush remains explicit-probe-only until physically validated.
+    // The owner confirmed sustained crush feedback and strength in mode 14.
+    // Preserve historical explicit probes, including the mode-23 control.
     constexpr bool crush_enabled() const noexcept {
-        return explicit_probe && mode>=14u && mode<=22u;
+        return (explicit_probe && mode>=14u && mode<=22u) ||
+               (!explicit_probe && mode==22u);
     }
     // The owner confirmed sustained rocket-barrel feedback and strength
     // in mode 15; keep that same authenticated effect in default mode 22.

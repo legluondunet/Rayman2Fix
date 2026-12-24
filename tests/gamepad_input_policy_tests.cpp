@@ -135,9 +135,9 @@ int main() {
                       !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
-                      !normal.shell_scan() && !normal.crush_enabled() &&
+                      !normal.shell_scan() && normal.crush_enabled() &&
                       normal.rocket_enabled() && normal.checkpoint_death_enabled(),
-                      "normal mode includes validated rocket and checkpoint death, no research scan");
+                      "normal mode includes validated crush, rocket and checkpoint death, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
@@ -154,7 +154,8 @@ int main() {
                       trial.rocket_enabled() && !trial.crush_enabled() &&
                       !trial.shell_scan() && normal.checkpoint_death_enabled(),
                       "checkpoint death probe uses standard effects without crush");
-        static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled(),
+        static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
+                      !select_rumble_mode(false,true,L"23").crush_enabled(),
                       "INI opt-out blocks checkpoint-death probe");
         for(const auto invalid:{L"",L"0",L"00",L"24",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
@@ -284,8 +285,6 @@ int main() {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(!r2fix::select_dc_reference(19,true,true,true,false,
             disabled.crush_enabled(),disabled.rocket_enabled(),true).output.valid);
-        static_assert(!r2fix::select_dc_reference(17,true,true,true,false,
-            normal.crush_enabled(),normal.rocket_enabled(),true).output.valid);
         static_assert(rocket.behaviour==19 && rocket.output.valid &&
             rocket.output.low==11770 && rocket.output.high==6954 && rocket.output.duration_ms==750);
         static_assert(!r2fix::select_dc_reference(19,true,true,true,false,true).output.valid);
@@ -301,7 +300,23 @@ int main() {
         check(!ref.update(false,31,1,19,rocket.output,702,19).start,"rocket unauthenticated");
     }
     {
-        constexpr auto crush=r2fix::select_dc_reference(17,false,false,true,false,true);
+        constexpr auto normal=select_rumble_mode(true,false,L"");
+        constexpr auto historical=select_rumble_mode(true,true,L"14");
+        constexpr auto disabled=select_rumble_mode(false,false,L"");
+        constexpr auto control=select_rumble_mode(true,true,L"23");
+        constexpr auto crush=r2fix::select_dc_reference(17,false,false,true,false,
+            normal.crush_enabled(),normal.rocket_enabled(),true);
+        constexpr auto previous=r2fix::select_dc_reference(17,false,false,true,false,historical.crush_enabled());
+        static_assert(crush.output.low==previous.output.low && crush.output.high==previous.output.high &&
+            crush.output.duration_ms==previous.output.duration_ms);
+        static_assert(!r2fix::select_dc_reference(17,true,true,true,false,
+            disabled.crush_enabled(),disabled.rocket_enabled(),true).output.valid);
+        static_assert(!r2fix::select_dc_reference(17,true,true,true,false,
+            control.crush_enabled(),control.rocket_enabled(),true).output.valid);
+        static_assert(!r2fix::select_dc_reference(17,true,true,true,true,
+            normal.crush_enabled(),normal.rocket_enabled(),true).output.valid);
+        static_assert(!r2fix::select_dc_reference(17,true,true,true,false,false,
+            normal.rocket_enabled(),true).output.valid);
         static_assert(crush.behaviour==17 && crush.output.valid &&
             crush.output.low==35577 && crush.output.high==29958 && crush.output.duration_ms==750);
         static_assert(r2fix::select_dc_reference(17,true,true,true,false).behaviour==-1);
@@ -340,7 +355,7 @@ int main() {
         check(e.behaviour==39 && e.output.valid && e.output.low==0 &&
               e.output.high==65535 && e.output.duration_ms==750,"original electric strength");
         check(!select_dc_reference(39,true,true,true,true).output.valid,"impact suppresses electric");
-        check(!select_dc_reference(17,true,true,true,false).output.valid,"crush not yet enabled");
+        check(!select_dc_reference(17,true,true,true,false).output.valid,"crush requires its own verified rule");
         check(!select_dc_reference(21,true,true,true,false).output.valid,"death not a sustained effect");
         auto h=select_dc_reference(4,true,true,true,false);
         check(h.behaviour==4 && h.output.low==15247 && h.output.high==12839,"helicopter unchanged");
