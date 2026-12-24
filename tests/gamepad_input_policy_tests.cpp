@@ -136,20 +136,21 @@ int main() {
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && !normal.crush_enabled() &&
-                      !normal.rocket_enabled(), "normal mode uses validated effects, no research scan");
+                      normal.rocket_enabled(), "normal mode includes validated rocket effect, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u),
-                  "unvalidated references retain only explicit mode behavior");
+                  "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
                   !disabled.rocket_enabled(), "INI opt-out blocks all explicit probes");
         }
         for(const auto invalid:{L"",L"0",L"00",L"23",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
-            check(selected.mode==0u && selected.explicit_probe, "invalid and disabled overrides fail closed");
+            check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
+                  !selected.crush_enabled() && !selected.shell_scan(), "invalid and disabled overrides fail closed");
         }
     }
     {
@@ -267,7 +268,14 @@ int main() {
         static_assert(!r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar^1u));
     }
     {
-        constexpr auto rocket=r2fix::select_dc_reference(19,false,false,true,false,false,true);
+        constexpr auto normal=select_rumble_mode(true,false,L"");
+        constexpr auto rocket=r2fix::select_dc_reference(19,false,false,true,false,
+            normal.crush_enabled(),normal.rocket_enabled(),true);
+        constexpr auto disabled=select_rumble_mode(false,false,L"");
+        static_assert(!r2fix::select_dc_reference(19,true,true,true,false,
+            disabled.crush_enabled(),disabled.rocket_enabled(),true).output.valid);
+        static_assert(!r2fix::select_dc_reference(17,true,true,true,false,
+            normal.crush_enabled(),normal.rocket_enabled(),true).output.valid);
         static_assert(rocket.behaviour==19 && rocket.output.valid &&
             rocket.output.low==11770 && rocket.output.high==6954 && rocket.output.duration_ms==750);
         static_assert(!r2fix::select_dc_reference(19,true,true,true,false,true).output.valid);
