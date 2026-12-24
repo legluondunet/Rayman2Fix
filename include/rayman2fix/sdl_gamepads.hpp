@@ -15,7 +15,12 @@ public:
     SdlGamepads(const SdlGamepads&) = delete;
     SdlGamepads& operator=(const SdlGamepads&) = delete;
     bool initialize(const std::filesystem::path& dll, SdlPadLogger logger) noexcept;
-    PadSample poll(bool foreground, PadContext context) noexcept;
+    // The optional route is granted only by the authenticated first-visit
+    // intro observer. It permits ONLY the dedicated finite landing pulse.
+    PadSample poll(bool foreground, PadContext context, bool intro_impact=false) noexcept;
+    static constexpr std::uint16_t intro_impact_low=49152u, intro_impact_high=49152u;
+    static constexpr std::uint32_t intro_impact_ms=250u;
+    bool rumble_intro_impact() noexcept;
     // Short, bounded pulse on the current foreground gameplay owner only.
     static constexpr std::uint32_t max_rumble_ms = 250u;
     static constexpr std::uint32_t death_rumble_ms = 500u;
@@ -38,7 +43,7 @@ private:
     std::array<Slot,8> slots_{};
     void* pad_ = nullptr;
     void* rumble_pad_ = nullptr;
-    bool rumble_eligible_ = false;
+    bool rumble_eligible_ = false, intro_impact_eligible_ = false, rumble_is_intro_ = false;
     unsigned long rumble_started_ = 0;
     std::uint32_t rumble_duration_ = 0;
     unsigned rumble_stop_reports_ = 0;

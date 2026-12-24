@@ -524,3 +524,35 @@ explicit probe the exact original F248 configuration path remains.
 The next log must contain the probe-enabled line and F248 disabled with
 source=RAYMAN2FIX_INTRO_IMPACT_PROBE at initialization. The owner may pass
 the earlier cinematic and then watch Learn_10 until control returns.
+
+### Landing motor trial (explicit mode 2)
+
+Owner log 20261224-180820, CI 2289 (runtime 4f7689e4, Xbox 360
+045e:028e): validated first-visit director behaviour 3, stand-in
+family/model/personal 22/31/51, 2 behaviours, active behaviour 1.
+386 samples, native handover complete. Initial stationary root Z
+32.682 with V95=2000; V95=1200 at 4047ms, vertical descent with
+fixed X/Y; at 5297ms V95 returns to 2000, Z=12.363; at 5360ms
+Z=12.128 and remains settled for about two seconds. V16=1, V96=0
+and V110=0 throughout the fall. This is a strong landing candidate,
+not a native collision callback. Offline script review indicates V95
+is a duration operand of the native cinematic text procedure, so
+the phase edge alone does not establish a physical impact.
+
+Mode 2 (RAYMAN2FIX_INTRO_IMPACT_PROBE=2) plays the natural third
+cinematic as mode 1 does and allows one provisional 250ms pulse
+(49152/49152, same strength as ordinary damage) on the observed
+2000->1200->2000 phase sequence only after at least 10 units of
+continuous vertical descent with the authenticated actor identities.
+No trigger based on absolute elapsed time or world coordinates.
+Reject baseline-midfall, stale samples, interrupted route, upward or
+lateral movement, scene changes and duplicate edges. Scope the SDL
+backend to a separate dedicated finite landing call; generic rumble
+permissions remain gameplay-only. Require GamepadVibration=1,
+standard gameplay mode (no RAYMAN2FIX_RUMBLE_PROBE override), current
+foreground owner, native Playing, no pause, scene 1 and a fresh verified
+intro sample. Stop on focus/context/owner loss or expiration; consume
+a request without replay if delivery is refused. No default change.
+Mode 1 still logs the candidate but does not request motors. This
+trial must be checked visually for synchronization and physical
+strength; it is not asserted to be an authentic Dreamcast amplitude.

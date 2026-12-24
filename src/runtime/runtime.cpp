@@ -23,6 +23,7 @@
 #include "rayman2fix/scene_script_probe.hpp"
 #include "rayman2fix/intro_gate_timeline.hpp"
 #include "rayman2fix/intro_integer_reader.hpp"
+#include "rayman2fix/intro_landing_policy.hpp"
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
 #include "rayman2fix/learn10_f248_result_scope.hpp"
 #endif
@@ -5536,17 +5537,25 @@ int jail20_behaviour(const Jail20TraceActor& a) {
     const auto delta=current-a.table;
     return delta%12==0 && delta/12<a.count ? int(delta/12) : -1;
 }
-// Explicit, read-only first-visit landing research. Never enable cinematic
-// controller output or change story bits, animation, script or input.
+// Explicit first-visit landing research. Mode 1 is read-only; mode 2
+// queues one narrowly authenticated finite pulse. No native state writes.
 // Use the actual verified director->stand-in relationship; do not assume
 // that the gameplay Rayman actor performs the scripted fall.
-bool intro_impact_trace_enabled() {
-    static const bool enabled=[] {
+unsigned intro_impact_probe_mode() {
+    static const unsigned mode=[] {
         wchar_t value[2]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_INTRO_IMPACT_PROBE",value,2)==1u &&
-               value[0]==L'1';
+        if(GetEnvironmentVariableW(L"RAYMAN2FIX_INTRO_IMPACT_PROBE",value,2)!=1u)return 0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:0u;
     }();
-    return enabled && g_log;
+    return g_log?mode:0u;
+}
+bool intro_impact_trace_enabled() { return intro_impact_probe_mode()!=0u; }
+r2fix::IntroLandingGate g_intro_landing_gate{};
+bool g_intro_landing_route=false,g_intro_landing_pending=false;
+DWORD g_intro_landing_sample_tick=0,g_intro_landing_pending_tick=0;
+void invalidate_intro_landing_route() noexcept {
+    g_intro_landing_route=g_intro_landing_pending=false;
+    g_intro_landing_gate.invalidate();
 }
 void poll_intro_impact_trace() {
     if(!intro_impact_trace_enabled() ||
@@ -5567,18 +5576,23 @@ void poll_intro_impact_trace() {
         if(started && !finished)log_line("RUNTIME-INTRO-IMPACT: end=level-left");
         in_level=started=sampled=scanned=finished=false;
         scans=0;director_so=words=0;
+        invalidate_intro_landing_route();
+        g_intro_landing_gate={};
         return;
     }
     const DWORD now=GetTickCount();
     if(!in_level) {
         in_level=true;entry=now;
-        log_line("RUNTIME-INTRO-IMPACT: stage=learn_10-entry read-only=1 motors=unchanged");
+        log_line(intro_impact_probe_mode()==2u?
+            "RUNTIME-INTRO-IMPACT: stage=learn_10-entry finite-motor-trial=1":
+            "RUNTIME-INTRO-IMPACT: stage=learn_10-entry read-only=1 motors=unchanged");
     }
-    if(finished || reports>=800u)return;
+    if(finished || reports>=800u) {invalidate_intro_landing_route();return;}
+    std::uint8_t pause=1;
     if(intro_native_engine_mode(base)!=int(kIntroEnginePlaying) ||
-       !game_window_is_foreground()) {
+       !game_window_is_foreground() || !read_u8(base+0xB9BC8u,pause) || pause) {
         director_so=words=0;sampled=scanned=false;
-        return;
+        invalidate_intro_landing_route();return;
     }
     if(sampled && DWORD(now-last_sample)<50u)return;
     sampled=true;last_sample=now;
@@ -5586,16 +5600,18 @@ void poll_intro_impact_trace() {
     bool handed_over=false,nomovies=false;
     if(!game_story_bit(words,kLearnHandoverBit,handed_over) ||
        !game_story_bit(words,kNoMoviesCheatBit,nomovies)) {
-        words=0;return;
+        words=0;invalidate_intro_landing_route();return;
     }
     if(handed_over || nomovies) {
         log_line(handed_over?"RUNTIME-INTRO-IMPACT: end=native-handover-or-already-playable":
                              "RUNTIME-INTRO-IMPACT: end=nomovies-active");
         finished=true;director_so=words=0;
-        return;
+        invalidate_intro_landing_route();return;
     }
     std::uint32_t ray=0;
-    if(!read_u32(base+kRaymanSuperObjectRva,ray) || !ray)return;
+    if(!read_u32(base+kRaymanSuperObjectRva,ray) || !ray) {
+        invalidate_intro_landing_route();return;
+    }
     if(!director_so) {
         if(scanned && DWORD(now-last_scan)<500u)return;
         if(scans>=24u) {
@@ -5604,7 +5620,9 @@ void poll_intro_impact_trace() {
         }
         ++scans;scanned=true;last_scan=now;
         const auto candidate=sample_natural_director(ray);
-        if(candidate.matches!=1 || !candidate.superobject)return;
+        if(candidate.matches!=1 || !candidate.superobject) {
+            invalidate_intro_landing_route();return;
+        }
         director_so=candidate.superobject;
     }
     r2fix::IntroDirectorScanStats stats{};
@@ -5613,14 +5631,14 @@ void poll_intro_impact_trace() {
         [](std::uintptr_t p,std::uint8_t& v){return read_u8(p,v);},&stats);
     if(!director.valid()) {
         director_so=0;
-        return;
+        invalidate_intro_landing_route();return;
     }
     if(!started) {
         started=true;
         log_line("RUNTIME-INTRO-IMPACT: stage=verified-director read-only=1");
     }
-    // Animation phases and position are observations, not an impact
-    // criterion. A stand-in can animate without translating its root.
+    // Observe the actual phases and position. The conservative trial
+    // below combines the measured phase edge with the complete fall.
     unsigned k16=0,k95=0,k96=0,k110=0;
     std::int32_t v16=0,v95=0,v96=0,v110=0;
     const unsigned valid=
@@ -5635,12 +5653,34 @@ void poll_intro_impact_trace() {
     std::uint32_t family=0,model=0,personal=0;
     const bool ids=actor_ok && jail20_field(standin.standard,0,family) &&
         jail20_field(standin.standard,4,model) && jail20_field(standin.standard,8,personal);
+    const int standin_b=actor_ok?jail20_behaviour(standin):-1;
+    // The observed initial scripted fall has a distinct authenticated
+    // director/stand-in and phase edge, not any ordinary gameplay fall.
+    const bool landing_scope=ids && family==22u && model==31u && personal==51u &&
+        standin.count==2u && standin_b==1 && stats.current_behaviour_index==3 &&
+        valid==0xFu && v16==1 && v96==0 && v110==0 && pos_ok;
+    if(!landing_scope)invalidate_intro_landing_route();
+    else {
+        g_intro_landing_route=true;
+        g_intro_landing_sample_tick=now;
+        if(g_intro_landing_gate.update({std::uint32_t(director.superobject),
+            std::uint32_t(director.standin_superobject),std::uint32_t(now),int(v95),
+            pos[0],pos[1],pos[2]})) {
+            g_intro_landing_pending=intro_impact_probe_mode()==2u;
+            g_intro_landing_pending_tick=now;
+            char mark[200]{};
+            std::snprintf(mark,sizeof(mark),
+                "RUNTIME-INTRO-IMPACT: candidate=landing t_ms=%u phase=1200-to-2000 z=%.3f motor_trial=%u",
+                unsigned(DWORD(now-entry)),double(pos[2]),unsigned(g_intro_landing_pending));
+            log_line(mark);
+        }
+    }
     char line[340]{};
     std::snprintf(line,sizeof(line),
         "RUNTIME-INTRO-IMPACT: t_ms=%u director=%d phases=0x%X v16=%d v95=%d v96=%d v110=%d standin_ids=%u family=%u model=%u personal=%u behaviours=%u standin_b=%d pos_valid=%u pos=(%.3f,%.3f,%.3f) read-only=1",
         unsigned(DWORD(now-entry)),stats.current_behaviour_index,valid,int(v16),int(v95),int(v96),int(v110),
         unsigned(ids),unsigned(family),unsigned(model),unsigned(personal),actor_ok?unsigned(standin.count):0u,
-        actor_ok?jail20_behaviour(standin):-1,unsigned(pos_ok),double(pos[0]),double(pos[1]),double(pos[2]));
+        standin_b,unsigned(pos_ok),double(pos[0]),double(pos[1]),double(pos[2]));
     log_line(line);
     if(++reports==800u)log_line("RUNTIME-INTRO-IMPACT: end=sample-budget");
 }
@@ -7972,24 +8012,6 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         bonus_keyboard_seen=true;
         last_bonus_keyboard_poll=poll_now;
     }
-    auto sample = pads.poll(foreground, context);
-    sample.scene_id=scene;
-#if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
-    g_controller_connected=sample.connected;
-    g_controller_family=pads.family();
-    g_controller_activity=r2fix::pad_info_activity(sample);
-    g_controller_activity_tick=GetTickCount();
-#endif
-    static bool first_sample = true;
-    if (first_sample) {
-        first_sample = false;
-        char msg[140]{};
-        std::snprintf(msg, sizeof(msg), "RUNTIME-SDL3: first-sample=1 connected=%u context=%u foreground=%u",
-            unsigned(sample.connected), unsigned(context), unsigned(foreground));
-        log_line(msg);
-    }
-    const auto transitions = gate.update(sample);
-    update_murfy_prompt_probe(sample,transitions,pads.family());
     // The absent override selects the validated gameplay feedback candidate.
     // Explicit values preserve the old diagnostic modes (0 disables rumble).
     static const auto rumble_selection=[] {
@@ -8012,6 +8034,36 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         return selected;
     }();
     const auto rumble_probe=rumble_selection.mode;
+    // Do not give the generic gameplay rumble methods cinematic access.
+    // Grant only the dedicated finite landing route, while its fresh
+    // authenticated sample and current native state still agree.
+    const bool intro_trial=intro_impact_probe_mode()==2u;
+    const auto intro_base=intro_trial?intro_game_base():0u;
+    std::uint8_t intro_pause=1;
+    const bool intro_scope=intro_trial &&
+        !rumble_selection.explicit_probe && rumble_probe==22u &&
+        foreground && context==r2fix::PadContext::inactive && scene==1u &&
+        g_intro_landing_route && DWORD(poll_now-g_intro_landing_sample_tick)<=120u &&
+        intro_base && intro_native_engine_mode(intro_base)==int(kIntroEnginePlaying) &&
+        read_u8(intro_base+0xB9BC8u,intro_pause) && !intro_pause;
+    auto sample = pads.poll(foreground, context,intro_scope);
+    sample.scene_id=scene;
+#if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
+    g_controller_connected=sample.connected;
+    g_controller_family=pads.family();
+    g_controller_activity=r2fix::pad_info_activity(sample);
+    g_controller_activity_tick=GetTickCount();
+#endif
+    static bool first_sample = true;
+    if (first_sample) {
+        first_sample = false;
+        char msg[140]{};
+        std::snprintf(msg, sizeof(msg), "RUNTIME-SDL3: first-sample=1 connected=%u context=%u foreground=%u",
+            unsigned(sample.connected), unsigned(context), unsigned(foreground));
+        log_line(msg);
+    }
+    const auto transitions = gate.update(sample);
+    update_murfy_prompt_probe(sample,transitions,pads.family());
     if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,
                                 rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
@@ -8064,6 +8116,22 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                     shell_exit.before,shell_exit.after,unsigned(output.low),unsigned(output.high),duration,rumble_probe);
                 log_line(msg);
             }
+        }
+    }
+    if(g_intro_landing_pending) {
+        g_intro_landing_pending=false; // consume once, never replay after a boundary
+        const bool current=intro_scope &&
+            DWORD(poll_now-g_intro_landing_pending_tick)<=100u &&
+            sample.connected && !sample.fresh_owner_activity;
+        const bool ok=current && pads.rumble_intro_impact();
+        if(g_log) {
+            char line[250]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-SDL3-RUMBLE-INTRO-IMPACT: result=%s device=%u scene=%u low=%u high=%u duration_ms=%u pilot=1",
+                ok?"accepted":current?"unavailable":"suppressed",unsigned(sample.device_id),unsigned(scene),
+                unsigned(r2fix::SdlGamepads::intro_impact_low),unsigned(r2fix::SdlGamepads::intro_impact_high),
+                unsigned(r2fix::SdlGamepads::intro_impact_ms));
+            log_line(line);
         }
     }
     static bool rumble_tested=false;
@@ -8338,15 +8406,12 @@ int __cdecl native_frame_flip_for_intro(int first,int second) {
     }
 #endif
     if(!intro && !audio_pending) {
+        poll_intro_impact_trace();
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
         // Independent read/merge snapshot refresh; does not run audio or
         // native level changes outside the pre-existing fallback scopes.
         poll_sdl3_native();
 #endif
-        // Explicit passive intro trace also sees frames where no camera
-        // or viewport callback ran. Its own thread, scene and rate guards
-        // are independent of skip/audio authorization.
-        poll_intro_impact_trace();
         return result;
     }
     const DWORD current_tid=GetCurrentThreadId();
@@ -11552,7 +11617,9 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
                                       settings->output_height);
     g_log = settings->logging != 0;
     if(intro_impact_trace_enabled())
-        log_line("RUNTIME-INTRO-IMPACT: enabled=1 source=environment read-only=1 no_new_motors=1");
+        log_line(intro_impact_probe_mode()==2u?
+            "RUNTIME-INTRO-IMPACT: enabled=2 source=environment finite-motor-trial=1":
+            "RUNTIME-INTRO-IMPACT: enabled=1 source=environment read-only=1 no_new_motors=1");
     g_gamepad_vibration=r2fix::runtime_vibration_enabled(*settings);
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
     // A landing observation must reach the natural third cinematic.
