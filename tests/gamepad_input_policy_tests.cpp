@@ -1179,6 +1179,18 @@ int main() {
           !map_transition_full_width(true,false,0,0,100,100)&&
           !map_transition_full_width(true,true,14,61.6f,94,73.4f),
           "only full Mapmonde frame exempt from HUD centering");
+    check(world_transition_full_width(true,true,0,0,100,100)&&
+          world_transition_full_width(true,true,0.01f,-0.01f,99.99f,100.01f)&&
+          !world_transition_full_width(false,true,0,0,100,100)&&
+          !world_transition_full_width(true,false,0,0,100,100)&&
+          !world_transition_full_width(true,true,0.1f,0,100,100)&&
+          !world_transition_full_width(true,true,0,0,100,99.9f)&&
+          !world_transition_full_width(true,true,0,0,100,20)&&
+          !world_transition_full_width(true,true,14,81,94,94)&&
+          !world_transition_full_width(true,true,std::nanf(""),0,100,100)&&
+          black_frame_kind(0,0,100,100)==BlackFrameKind::Preserve&&
+          !remove_black_frame(true,true,true,0,0,100,100),
+          "world fades preserve full viewport; menus, unknown scenes, non-frame producers, bars, dialogue and invalid geometry remain unchanged");
     const auto transparent=pad_overlay_from_dib(0,0xffffffu);
     check(!transparent.ar&&!transparent.ag&&!transparent.ab,"black/white empty overlay");
     const auto red=pad_overlay_from_dib(0xff0000u,0xff0000u);

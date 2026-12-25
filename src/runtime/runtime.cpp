@@ -9104,40 +9104,34 @@ void __cdecl native_2d_percent_sprite(void* viewport,
         if(!reported){reported=true;log_line("RUNTIME-MAP-TRANSITION: full-width=1 source=GLI-Frame original-material-preserved=1");}
     }
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
-    // Build 2234 owner log: the death starts in behaviour 21 but the
-    // exact full-screen GLI frame is drawn in behaviours 43 and 44
-    // (HP 0, same authenticated player). Only those observed frame
-    // states are exempt. No changes to glyphs, material or timing.
-    // The full-screen source geometry alone is not an authorization.
-    if(r2fix::map_transition_full_width(true,producer==Native2DProducer::Frame,
-                                      xmin,ymin,xmax,ymax)) {
+    // Exact 0..100 screen-space GLI Frames in a verified playable
+    // scene include live cinematic fades (seat_10 behavior 0),
+    // checkpoint transitions, and death/retry fades. Keep every other
+    // native 2D producer on the same centered 4:3 HUD canvas.
+    if(r2fix::world_transition_full_width(true,producer==Native2DProducer::Frame,
+                                        xmin,ymin,xmax,ymax)) {
         std::uint32_t scene=0;
         const auto context=sdl_native_context(&scene);
         if(scene && context==r2fix::PadContext::gameplay) {
-            const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-            std::uint32_t ray=0;
-            Jail20TraceActor actor{};
-            std::uint8_t hp=255;
-            const bool valid=base && read_u32(base+kRaymanSuperObjectRva,ray) &&
-                jail20_actor(ray,actor) && jail20_ids(actor,0,0,0) &&
-                actor.count==46 && actor.standard<=0xffffffffu-0x21u &&
-                read_u8(std::uintptr_t(actor.standard)+0x21u,hp);
-            const int behaviour=valid?jail20_behaviour(actor):-1;
-            const bool retry=valid && hp==0 && (behaviour==43 || behaviour==44);
-            if(retry) { left=xmin; right=xmax; }
-            // Bounded report on state changes, including rejected frames.
-            static unsigned retry_reports=0;
-            static unsigned prev_scene=0;
-            static int prev_hp=-1,prev_b=-2;
-            if(g_log && retry_reports<24u &&
-               (prev_scene!=scene || prev_hp!=int(hp) || prev_b!=behaviour)) {
-                ++retry_reports;
-                prev_scene=scene;prev_hp=int(hp);prev_b=behaviour;
-                char msg[220]{};
-                std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-RETRY-FRAME: scene=%u identity=%u hp=%u behaviour=%d full-width=%u source=GLI-Frame original-material-preserved=1",
-                    unsigned(scene),unsigned(valid),unsigned(hp),behaviour,unsigned(retry));
-                log_line(msg);
+            left=xmin; right=xmax;
+            // Report distinct full-screen frame episodes, not each
+            // fade-animation draw. No material/actor reads or edits.
+            if(g_log) {
+                static unsigned reports=0;
+                static std::uint32_t prev_scene=0;
+                static DWORD last_frame_tick=0;
+                const DWORD now=GetTickCount();
+                if(reports<32u && (prev_scene!=scene ||
+                                   DWORD(now-last_frame_tick)>250u)) {
+                    ++reports;
+                    char msg[220]{};
+                    std::snprintf(msg,sizeof(msg),
+                        "RUNTIME-WORLD-TRANSITION: scene=%u full-width=1 source=GLI-Frame original-material-preserved=1 x=%.2f..%.2f y=%.2f..%.2f",
+                        unsigned(scene),double(xmin),double(xmax),double(ymin),double(ymax));
+                    log_line(msg);
+                }
+                prev_scene=scene;
+                last_frame_tick=now;
             }
         }
     }
