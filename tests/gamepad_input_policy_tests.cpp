@@ -3,6 +3,7 @@
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/trampoline_trace_policy.hpp"
+#include "rayman2fix/boundary_death_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -717,6 +718,59 @@ int main() {
         check(!disabled.update(h,false,true,true),"death disabled baseline");
         h.behaviour=21;
         check(!disabled.update(h,false,true,true),"native-state detection obeys disabled death");
+    }
+    {
+        static_assert(boundary_model_shape(6,1,1));
+        static_assert(!boundary_model_shape(5,1,1) && !boundary_model_shape(6,2,1));
+        static_assert(boundary_flag_layout(57,9,56,0));
+        static_assert(!boundary_flag_layout(57,9,55,0) && !boundary_flag_layout(57,9,56,1));
+        static_assert(!authenticate_boundary_rules(BoundaryDeactivateRule{},BoundaryRespawnRule{}));
+        static_assert(boundary_death_active(10,4,1));
+        static_assert(!boundary_death_active(10,3,1) && !boundary_death_active(10,4,0) &&
+                      !boundary_death_active(2,4,1) && !boundary_death_active(10,4,2));
+        // Reproduce the observed normal jump -> disabled -> init -> init
+        // suite -> control sequence, including delayed producer confirmation.
+        for(unsigned scene : {1u,13u,27u}) {
+            RumbleDamageGate gate{},historical{};
+            RumbleHealthSample h{scene,100,200,1,12,30,110,2};
+            check(!gate.update(h,true,true,true) && !historical.update(h,true,true),"boundary baseline");
+            h.behaviour=10;
+            check(!gate.update(h,true,true,true),"plain disabled state silent");
+            check(!historical.update(h,true,true,false,true),"historical mode unchanged");
+            check(gate.update(h,true,true,true,true),"authenticated delayed boundary death");
+            check(!gate.update(h,true,true,true),"sample gap silent");
+            check(!gate.update(h,true,true,true,true),"pending native flag silent");
+            h.behaviour=21;
+            check(!gate.update(h,true,true,true),"death state in same episode silent");
+            h.behaviour=0;
+            check(!gate.update(h,true,true,true),"checkpoint init silent");
+            h.behaviour=45;
+            check(!gate.update(h,true,true,true),"checkpoint init suite silent");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"new life silent");
+            h.behaviour=10;
+            check(gate.update(h,true,true,true,true),"second boundary death");
+            check(!gate.update({},true,true,true),"context loss silent");
+            check(!gate.update(h,true,true,true,true),"no replay on return in boundary death");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"ordinary gameplay silent");
+            h.behaviour=10;h.device=2;
+            check(!gate.update(h,true,true,true,true),"no replay on controller change");
+            check(!gate.update(h,true,true,true,true),"no delayed replay for new controller");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"control restored");
+            h.behaviour=10;
+            check(!gate.update(h,true,true,true),"ordinary disabled transition");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"ordinary disabled exit");
+            h.behaviour=10;
+            check(gate.update(h,true,true,true,true),"ordinary disabled transition does not prevent real death");
+        }
+        RumbleDamageGate disabled{};
+        RumbleHealthSample h{13,100,200,1,12,30,110,2};
+        check(!disabled.update(h,false,true,true),"boundary death disabled baseline");
+        h.behaviour=10;
+        check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
     }
     {
         RumbleImpactPriority priority{};

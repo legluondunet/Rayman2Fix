@@ -749,3 +749,26 @@ inside each supplied file, and reports candidate counts, not proof of
 live contact. A matching other scene still needs physical validation;
 different native rules or dynamically spawned/nested actors are outside
 the authenticated discovery scope. No Dreamcast resource is required.
+
+### Native boundary/checkpoint death (physical validation pending)
+
+Owner log 20261225-083252 showed a death with HP still 12/30, from
+YLT_SautReception (2) to YLT_Desactive (10), followed roughly 2 seconds
+later by YLT_Init (0) and BNT_InitSuiteEtFin (45). No state 21 or HP
+edge occurred; the second reported death was beyond the detailed trace
+budget. The log still contains five accepted web motor requests.
+
+The owner-supplied PC Ly_10 contains six instances of one HorsLimite
+model. Its 79-node rule 3 deactivates the common player, sets boolean
+DSG variable 6 and enters behaviour 4. Its 75-node rule 4 clears the
+flag after 2000 ms, restores the checkpoint and initializes the common
+player. The shared bounded world inventory authenticates both rules,
+their common-player behaviour targets and the nine-variable 57-byte
+DSG layout (boolean at byte 56). No scene or local actor ID identifies
+the effect. A disabled player alone never authorizes a vibration:
+require the authenticated actor's live behaviour 4 and pending flag.
+Reuse the existing 500ms death effect and latch the native death episode
+through the death/respawn states. No replay on context/owner changes.
+Keep historical explicit probe modes and the master INI switch intact.
+Log the new event and native death/respawn transitions even after the
+web trace sample budget. Other boundary models remain unverified.

@@ -40,6 +40,7 @@
 #include "rayman2fix/dc_rumble_private_script.hpp"
 #include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/trampoline_trace_policy.hpp"
+#include "rayman2fix/boundary_death_policy.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -7189,7 +7190,8 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
                               r2fix::SdlGamepads& pads,bool pilot,bool include_death=false,
                               RumbleImpactRequest* deferred=nullptr,
                               bool include_checkpoint_death=false,
-                              bool include_state_death=false) noexcept {
+                              bool include_state_death=false,
+                              bool boundary_death=false) noexcept {
     struct Observation {
         std::uint32_t scene=0,so=0,model=0;
         int hp=-1,max=-1,cap=-1,behaviour=-1;
@@ -7231,8 +7233,9 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         if(family==0 && model==0 && personal==0 && actor.count==46 &&
            sample.connected && sample.device_id)
             health={scene,ray,actor.model,sample.device_id,int(hp),int(max_hp),int(cap),behaviour};
-        const bool requested=damage_gate.update(health,include_death,include_checkpoint_death,include_state_death);
-        death_requested=requested && (hp==0 || ((include_checkpoint_death || include_state_death) && behaviour==21));
+        const bool requested=damage_gate.update(health,include_death,include_checkpoint_death,include_state_death,boundary_death);
+        death_requested=requested && (hp==0 || ((include_checkpoint_death || include_state_death) && behaviour==21) ||
+            (include_state_death && behaviour==10 && boundary_death));
         damage_requested=requested && !death_requested;
         if(requested) {
             // Previous HP-edge pilot amplitudes, not exact Dreamcast effects.
@@ -7246,14 +7249,18 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
     const bool health_changed=hp!=previous.hp || max_hp!=previous.max || cap!=previous.cap;
     const bool hit_candidate_edge=(behaviour==14)!=(previous.behaviour==14);
     const bool death_candidate_edge=(behaviour==21)!=(previous.behaviour==21);
-    if(g_log && reports<240u && (baseline || health_changed || hit_candidate_edge || death_candidate_edge)) {
-        char msg[360]{};
+    const auto death_route=[](int b) {return b==10 || b==21 || b==43 || b==44 || b==0 || b==45;};
+    const bool native_edge=include_state_death && behaviour!=previous.behaviour &&
+        (death_route(behaviour) || death_route(previous.behaviour));
+    if(g_log && reports<240u && (baseline || health_changed || hit_candidate_edge || death_candidate_edge ||
+                                 native_edge || death_requested)) {
+        char msg[420]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u pilot=%u damage_requested=%u death_requested=%u diagnostic-only=1",
+            "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u pilot=%u damage_requested=%u death_requested=%u boundary_death=%u diagnostic-only=1",
             static_cast<unsigned long>(GetTickCount()),unsigned(scene),
             unsigned(family),unsigned(model),unsigned(personal),unsigned(actor.count),
             unsigned(hp),unsigned(max_hp),unsigned(cap),behaviour,
-            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline),unsigned(pilot),unsigned(damage_requested),unsigned(death_requested));
+            baseline?-1:previous.hp,baseline?-1:previous.behaviour,unsigned(baseline),unsigned(pilot),unsigned(damage_requested),unsigned(death_requested),unsigned(boundary_death));
         log_line(msg);
         ++reports;
     }
@@ -7601,9 +7608,78 @@ bool authenticate_trampoline_actor(const Jail20TraceActor& a,TrampolineTraceActo
        !jail20_field(a.standard,8,personal))return false;
     out={a,family,model_id,personal,nodes};return true;
 }
-bool find_trampoline_trace_actors(const r2fix::TrampolineWorldKey& key,
-    TrampolineActors& out,unsigned& count,unsigned& visited) noexcept {
-    out={};count=visited=0;
+// A second native event class uses exactly the same world inventory. No
+// local family/model/personal numbers authorize the checkpoint death.
+struct BoundaryDeathActor {
+    Jail20TraceActor actor{};
+    std::uint32_t family=0,model_id=0,personal=0,deactivate=0,respawn=0;
+};
+using BoundaryDeathActors=std::array<BoundaryDeathActor,r2fix::trampoline_max_candidates>;
+bool boundary_flag_address(const Jail20TraceActor& a,std::uint32_t& address) noexcept {
+    std::uint32_t mem=0,ref=0,decl=0,infos=0,bytes=0,buffer=0,off=0,kind=0;
+    std::uint8_t count=0;
+    if(!jail20_field(a.mind,12,mem) || !jail20_field(mem,0,ref) ||
+       !jail20_field(ref,0,decl) || !jail20_field(decl,4,infos) ||
+       !jail20_field(decl,8,bytes) || decl>0xffffffffu-12u ||
+       !read_u8(std::uintptr_t(decl)+12,count) ||
+       !jail20_field(infos,96u,off) || !jail20_field(infos,100u,kind) ||
+       !r2fix::boundary_flag_layout(bytes,count,off,kind) ||
+       !jail20_field(mem,8,buffer) || buffer<0x10000u || buffer>0xffffffffu-bytes)return false;
+    address=buffer+off;return true;
+}
+bool boundary_player_targets(const Jail20TraceActor& player,std::uint32_t deactivate,
+                             std::uint32_t respawn) noexcept {
+    // Relocated pointers must resolve to the live common player's normal
+    // behaviour table, not a local model. Both rules target the same actor.
+    std::uint32_t target=0,other=0;
+    return player.count==46u && player.table<=0xffffffffu-120u &&
+        jail20_field(deactivate,30u*8u,target) && target>=0x10000u &&
+        jail20_field(respawn,43u*8u,other) && other==target &&
+        jail20_node(deactivate,31,player.table+120u,4,28) &&
+        jail20_node(respawn,44,player.table,3,28);
+}
+bool authenticate_boundary_actor(const Jail20TraceActor& a,const Jail20TraceActor& player,
+                                 BoundaryDeathActor& out) noexcept {
+    std::uint8_t rules3=0,rules4=0;
+    std::uint32_t n3=0,n4=0,address=0,family=0,model_id=0,personal=0;
+    if(a.count!=6u || a.table>0xffffffffu-56u ||
+       !read_u8(std::uintptr_t(a.table)+44u,rules3) ||
+       !read_u8(std::uintptr_t(a.table)+56u,rules4) ||
+       !r2fix::boundary_model_shape(a.count,rules3,rules4) ||
+       !jail20_rule(a,3,0,n3) || !jail20_rule(a,4,0,n4) ||
+       !jail20_node(n3,78,0,0,8) || !jail20_node(n4,74,0,0,8))return false;
+    r2fix::BoundaryDeactivateRule deactivate{};
+    r2fix::BoundaryRespawnRule respawn{};
+    if(!read_shell_rule(n3,deactivate) || !read_shell_rule(n4,respawn) ||
+       !r2fix::authenticate_boundary_rules(deactivate,respawn) ||
+       !boundary_player_targets(player,n3,n4) || !boundary_flag_address(a,address) ||
+       !jail20_field(a.standard,0,family) || !jail20_field(a.standard,4,model_id) ||
+       !jail20_field(a.standard,8,personal))return false;
+    out={a,family,model_id,personal,n3,n4};return true;
+}
+bool read_boundary_death(const BoundaryDeathActors& candidates,unsigned count,
+                         const Jail20TraceActor& player) noexcept {
+    if(jail20_behaviour(player)!=10)return false;
+    for(unsigned i=0;i<count;++i) {
+        const auto& e=candidates[i];
+        Jail20TraceActor a{};
+        std::uint32_t n3=0,n4=0,address=0;
+        std::uint8_t flag=0;
+        if(!jail20_actor(e.actor.so,a) || a.standard!=e.actor.standard ||
+           a.model!=e.actor.model || a.mind!=e.actor.mind || a.table!=e.actor.table ||
+           a.count!=6u || !jail20_ids(a,e.family,e.model_id,e.personal) ||
+           jail20_behaviour(a)!=4 || !jail20_rule(a,3,0,n3) || n3!=e.deactivate ||
+           !jail20_rule(a,4,0,n4) || n4!=e.respawn ||
+           !boundary_player_targets(player,n3,n4) || !boundary_flag_address(a,address) ||
+           !read_u8(address,flag))continue;
+        if(r2fix::boundary_death_active(10,4,flag))return true;
+    }
+    return false;
+}
+bool find_native_rumble_actors(const r2fix::TrampolineWorldKey& key,const Jail20TraceActor& player,
+    TrampolineActors& out,unsigned& count,BoundaryDeathActors& boundaries,unsigned& boundary_count,
+    unsigned& visited) noexcept {
+    out={};boundaries={};count=boundary_count=visited=0;
     if(!key.valid())return false;
     for(const auto root:{key.dynamic,key.inactive}) {
         std::uint32_t child=0,prev=0;
@@ -7622,10 +7698,18 @@ bool find_trampoline_trace_actors(const r2fix::TrampolineWorldKey& key,
             if(so[0]==2u) {
                 Jail20TraceActor a{};
                 TrampolineTraceActor candidate{};
-                if(jail20_actor(child,a) && authenticate_trampoline_actor(a,candidate)) {
+                if(!jail20_actor(child,a)) {prev=child;child=so[5];continue;}
+                if(authenticate_trampoline_actor(a,candidate)) {
                     if(count>=out.size())return false;
                     for(unsigned i=0;i<count;++i)if(out[i].actor.so==child)return false;
                     out[count++]=candidate;
+                } else {
+                    BoundaryDeathActor boundary{};
+                    if(authenticate_boundary_actor(a,player,boundary)) {
+                        if(boundary_count>=boundaries.size())return false;
+                        for(unsigned i=0;i<boundary_count;++i)if(boundaries[i].actor.so==child)return false;
+                        boundaries[boundary_count++]=boundary;
+                    }
                 }
             }
             prev=child;child=so[5];
@@ -7635,17 +7719,20 @@ bool find_trampoline_trace_actors(const r2fix::TrampolineWorldKey& key,
     return visited!=0u; // empty, not-yet-populated roots are not a completed inventory
 }
 r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fix::PadContext context,
-                              std::uint32_t scene,const r2fix::PadSample& sample,bool motor) noexcept {
+                              std::uint32_t scene,const r2fix::PadSample& sample,bool motor,
+                              bool& boundary_death) noexcept {
+    boundary_death=false;
     static TrampolineActors candidates{};
+    static BoundaryDeathActors boundaries{};
     static std::array<r2fix::TrampolineBounceGate,r2fix::trampoline_max_candidates> gates{};
     static r2fix::TrampolineDiscoveryGate discovery{};
-    static unsigned count=0,scan_reports=0,reports=0;
+    static unsigned count=0,boundary_count=0,scan_reports=0,reports=0;
     static std::uint32_t last_sample=0,sample_scene=0,sample_device=0;
     static bool sampled=false;
     const bool trace=trampoline_trace_requested() && g_log;
     const bool live=r2fix::trampoline_live_scope(trace || motor,
         foreground,context,scene,sample.connected,sample.device_id);
-    const auto reset=[&] {candidates={};gates={};count=0;};
+    const auto reset=[&] {candidates={};boundaries={};gates={};count=boundary_count=0;};
     if(!live) {
         if(discovery.bind({}))reset();
         sampled=false;sample_scene=sample_device=0;return {};
@@ -7673,7 +7760,7 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
     if(discovery.due(now)) {
         unsigned visited=0;
         const auto started=GetTickCount();
-        const bool ok=find_trampoline_trace_actors(key,candidates,count,visited);
+        const bool ok=find_native_rumble_actors(key,player,candidates,count,boundaries,boundary_count,visited);
         discovery.attempted(now,ok);
         gates={};
         if(!ok){reset();}
@@ -7681,12 +7768,13 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
             ++scan_reports;
             char msg[256]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-TRAMPOLINE-SCAN: t_ms=%u scene=%u complete=%u matched=%u visited=%u scan_ms=%u generic=1 read-only=1",
-                unsigned(now),unsigned(scene),unsigned(ok),count,visited,
+                "RUNTIME-TRAMPOLINE-SCAN: t_ms=%u scene=%u complete=%u matched=%u boundaries=%u visited=%u scan_ms=%u generic=1 read-only=1",
+                unsigned(now),unsigned(scene),unsigned(ok),count,boundary_count,visited,
                 unsigned(GetTickCount()-started));
             log_line(msg);
         }
     }
+    if(motor && boundary_count)boundary_death=read_boundary_death(boundaries,boundary_count,player);
     if(!count)return {};
     float raypos[3]{};
     const int rb=jail20_behaviour(player);
@@ -8332,8 +8420,9 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     sample.scene_id=scene;
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
     r2fix::TrampolineBounceObservation trampoline_bounce{};
+    bool boundary_death=false;
     if(trampoline_trace_requested() || trampoline_motor)
-        trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor);
+        trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor,boundary_death);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
     g_controller_connected=sample.connected;
     g_controller_family=pads.family();
@@ -8366,7 +8455,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         RumbleImpactRequest impact{};
         observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact,
             rumble_selection.checkpoint_death_enabled(),
-            !rumble_selection.explicit_probe);
+            !rumble_selection.explicit_probe,boundary_death);
         const auto now=std::uint32_t(GetTickCount());
         const bool eligible=foreground && context==r2fix::PadContext::gameplay && sample.connected;
         const bool blocked=priority.blocks(eligible,scene,sample.device_id,now);
