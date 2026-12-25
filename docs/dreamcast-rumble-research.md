@@ -809,13 +809,14 @@ plank candidates, fail closed for the trace on overflow/incomplete
 walk, and sample the native states and contact edges at the pad-poll
 cadence (at most once per 16ms). Separate 900 state and 350 contact
 record budgets. No new motor request, no INI option, no game writes.
-No additional plank reads when the opt-in trace is not active.
+At this initial diagnostic stage, there were no additional plank reads
+when the opt-in trace was not active.
 User test: direct nave_15, step onto a board, wait if possible on it
 until it breaks, then repeat; include jumping away before a board
 breaks. Verify live support pointers and state timing before enabling
 the original-style effects.
 
-### Plank contact pilot (physical motor validation pending)
+### Plank contact feedback — physically validated, standard mode
 
 Owner log 20261225-094304 (build #2306) records six complete inventories
 of 37 candidates, 54 reported grounded-plank contact changes. The PC
@@ -828,8 +829,8 @@ edges with support, six 3->4 rupture edges with support and three
 contact can change at an adjacent board edge without leaving the
 ground. No position-only trigger is authorized.
 
-An explicit RAYMAN2FIX_PLANK_RUMBLE=1 trial in standard mode 22
-(master INI opt-out remains authoritative) requests ongoing weak
+The first physical trial used an explicit RAYMAN2FIX_PLANK_RUMBLE=1
+override in standard mode 22. The validated standard policy requests ongoing weak
 (DC reference 20,2 -> SDL 18724/0) only for the current authenticated
 support in behaviours 2..7, not idle/waiting states. A fresh same-board
 3->4 edge with support on both samples (at most 100ms apart) requests
@@ -842,5 +843,12 @@ Reuse the existing single continuous route, explicit stop/restart
 the weak feedback before the rupture and resume only if still
 supported after the finite priority window. Sample only current
 support for the motor path, not all distant actors every poll.
-Separate opt-in plank trace remains available. No standard default
-change; physical test required for perceived timing and intensity.
+Owner log 20261225-101750 (build #2307) and gameplay validation
+confirm three accepted rupture pulses with current support, two silent
+ruptures without current support, 18 accepted continuous start/refresh
+requests and 13 stops. The ordinary death pulse also remained functional.
+The owner requested integration; standard mode 22 now enables plank
+feedback via Features.GamepadVibration (on by default), with no separate
+INI key or motor trial environment variable. Explicit historical probe
+modes remain unchanged; the master opt-out disables plank feedback.
+RAYMAN2FIX_PLANK_TRACE=1 remains an independent read-only diagnostic.

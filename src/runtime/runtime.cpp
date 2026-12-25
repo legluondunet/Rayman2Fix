@@ -5554,11 +5554,11 @@ const r2fix::RumbleModeSelection& gamepad_rumble_selection() {
         if(g_log) {
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u",
                 selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
                 unsigned(g_gamepad_vibration),
                 unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
-                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()));
+                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()));
             log_line(msg);
         }
         return selected;
@@ -7688,13 +7688,6 @@ bool plank_trace_requested() noexcept {
     }();
     return enabled;
 }
-bool plank_motor_requested() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[2]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_PLANK_RUMBLE",value,2)==1u && value[0]==L'1';
-    }();
-    return enabled;
-}
 struct PlankTraceActor {
     Jail20TraceActor actor{};
     std::uint32_t family=0,model_id=0,personal=0,start_nodes=0,rupture_nodes=0,activate_nodes=0;
@@ -7912,18 +7905,18 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
     static bool sampled=false,web_sampled=false,plank_trace_sampled=false;
     const bool trace=trampoline_trace_requested() && g_log;
     const bool plank_trace=plank_trace_requested() && g_log;
-    const bool live=r2fix::trampoline_live_scope(trace || motor || plank_trace,
+    const bool live=r2fix::trampoline_live_scope(trace || motor || plank_trace || plank_motor,
         foreground,context,scene,sample.connected,sample.device_id);
     const auto reset=[&] {candidates={};boundaries={};planks={};gates={};count=boundary_count=0;web_sampled=plank_trace_sampled=false;};
     if(!live) {
         if(discovery.bind({}))reset();
         sampled=false;sample_scene=sample_device=0;return {};
     }
-    if(!motor && !plank_trace && reports>=700u)return {};
+    if(!motor && !plank_trace && !plank_motor && reports>=700u)return {};
     const auto now=std::uint32_t(GetTickCount());
     // Fast sampling with candidates; no expensive polling in normal
     // levels whose complete scan found no matching trampolines.
-    // When the pilot has live plank candidates, read the current support
+    // When standard rumble has live plank candidates, read the current support
     // each owner poll; never reuse yesterday's or even the prior poll's
     // ground pointer to keep a continuous motor active.
     if(!(plank_motor && planks.count) && sampled && sample_scene==scene && sample_device==sample.device_id &&
@@ -8652,17 +8645,11 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     auto sample = pads.poll(foreground, context,intro_scope);
     sample.scene_id=scene;
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
-    const bool plank_motor=trampoline_motor && plank_motor_requested();
-    static bool plank_config_reported=false;
-    if(!plank_config_reported && plank_motor_requested() && g_log) {
-        plank_config_reported=true;
-        log_line(plank_motor?"RUNTIME-PLANK-RUMBLE-CONFIG: enabled=1 pilot=1":
-                             "RUNTIME-PLANK-RUMBLE-CONFIG: enabled=0 requires-standard-rumble=1");
-    }
+    const bool plank_motor=rumble_selection.plank_enabled();
     r2fix::TrampolineBounceObservation trampoline_bounce{};
     r2fix::PlankMotorObservation plank_effect{};
     bool boundary_death=false;
-    if(trampoline_trace_requested() || plank_trace_requested() || trampoline_motor)
+    if(trampoline_trace_requested() || plank_trace_requested() || trampoline_motor || plank_motor)
         trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor,
                                                  boundary_death,plank_motor,plank_effect);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
@@ -8747,7 +8734,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                 ++rupture_reports;
                 char msg[270]{};
                 std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-SDL3-RUMBLE-PLANK-RUPTURE: result=%s t_ms=%u scene=%u device=%u personal=%u low=%u high=%u duration_ms=%u pilot=1",
+                    "RUNTIME-SDL3-RUMBLE-PLANK-RUPTURE: result=%s t_ms=%u scene=%u device=%u personal=%u low=%u high=%u duration_ms=%u validated=1",
                     ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
                     plank_effect.personal,unsigned(output.low),unsigned(output.high),duration);
                 log_line(msg);
