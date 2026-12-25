@@ -998,3 +998,23 @@ the trial-only motor environment variable. Preserve explicit
 historical probe modes and the optional read-only pontoon trace.
 The original Dreamcast animation-end edge remains unverified;
 do not claim exact animation timing from these contact logs.
+
+## Remaining contact models — local PC inventory
+
+The independent Dreamcast inventory at the pinned reference identifies
+three other contact-reflex families: STN_varappe (climbing wall),
+STN_pitibastion (bastion), STN_pont (bridge), with a reported (20,2)
+request while the original reflex is active. The owner-provided
+local PC scene files Ly_10, Nave_15, Bonux, Learn_10 and Rodeo_10
+contain no matching model declaration in their native module-4 names.
+
+Run tools/find_remaining_contact_scenes.py over the owner's installation
+alongside inspect_rayman2_sna.py. This first-pass read-only inventory
+checks complete native name records and self-referencing name pointers,
+then counts named instances of exact model labels. It does NOT prove
+live actor identity, actual contact, behaviour fingerprints, or motor
+timing. --include-known is a positive control: independently observed
+Ly_10 four pontoons and Nave_15 four nets and 37 named planks.
+No decoded blocks or original assets are emitted. Request a candidate
+level SNA to authenticate the native rules before implementing any
+additional runtime feedback.
