@@ -7552,152 +7552,176 @@ bool trampoline_trace_requested() noexcept {
     static const bool enabled=[] {
         wchar_t value[2]{};
         const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_TRAMPOLINE_TRACE",value,2)==1u && value[0]==L'1';
-        if(requested && g_log)log_line("RUNTIME-TRAMPOLINE-CONFIG: enabled=1 scene=ly_10 read-only=1 motors=unchanged");
+        if(requested && g_log)log_line("RUNTIME-TRAMPOLINE-CONFIG: enabled=1 scope=playable-scenes read-only=1 motors=unchanged");
         return requested;
     }();
     return enabled;
 }
 struct TrampolineTraceActor {
     Jail20TraceActor actor{};
-    unsigned personal=0;
+    std::uint32_t family=0,model_id=0,personal=0,nodes=0;
 };
-int trampoline_live_slot(const Jail20TraceActor& a,unsigned& personal) noexcept {
-    std::uint32_t family=0,model=0,p=0;
-    if(!jail20_field(a.standard,0,family) ||
-       !jail20_field(a.standard,4,model) ||
-       !jail20_field(a.standard,8,p))return -1;
-    personal=p;
-    return r2fix::trampoline_slot(family,model,personal,a.count);
-}
-bool find_trampoline_trace_actors(std::uintptr_t base,
-    std::array<TrampolineTraceActor,7>& out,unsigned& count) noexcept {
-    out={};count=0;
-    for(const auto rva:{0x100FD0u,0x100FC4u}) {
-        std::uint32_t root=0,child=0,prev=0;
-        if(!read_u32(base+rva,root) || !jail20_field(root,8,child))return false;
-        unsigned n=0;
-        for(;child && n<4096u;++n) {
-            std::uint32_t type=0,next=0,parent=0,back=0;
-            if(!jail20_field(child,0,type) || !jail20_field(child,20,next) ||
-               !jail20_field(child,24,back) || back!=prev ||
-               !jail20_field(child,28,parent) || parent!=root || next==child)return false;
-            if(type==2u) {
-                Jail20TraceActor a{};
-                unsigned personal=0;
-                if(jail20_actor(child,a)) {
-                    const int slot=trampoline_live_slot(a,personal);
-                    if(slot>=0) {
-                        auto& entry=out[unsigned(slot)];
-                        if(entry.actor.so)return false;
-                        std::uint32_t nodes=0;
-                        r2fix::DcTrampolineOriginal source{};
-                        if(!jail20_rule(a,0,0,nodes) || !read_shell_rule(nodes,source) ||
-                           !r2fix::authenticate_dc_trampoline(source))return false;
-                        entry={a,personal};
-                        ++count;
-                    }
-                }
-            }
-            prev=child;child=next;
-        }
-        if(child)return false;
-    }
-    return true;
-}
-bool read_trampoline_trace_vector(const Jail20TraceActor& a,float (&v)[3]) noexcept {
-    // Exact read-only DSG declaration from the owner level: three variables,
+using TrampolineActors=std::array<TrampolineTraceActor,r2fix::trampoline_max_candidates>;
+bool trampoline_vector_address(const Jail20TraceActor& a,std::uint32_t& address) noexcept {
+    // Exact read-only DSG declaration from the verified rule: three variables,
     // a 20-byte buffer, vector kind 11 at byte 8. No pointer-valued reads.
     std::uint32_t mem=0,ref=0,decl=0,infos=0,bytes=0,buffer=0,off=0,kind=0;
     std::uint8_t count=0;
     if(!jail20_field(a.mind,12,mem) || !jail20_field(mem,0,ref) ||
        !jail20_field(ref,0,decl) || !jail20_field(decl,4,infos) ||
-       !jail20_field(decl,8,bytes) || bytes!=20u || decl>0xffffffffu-12u ||
-       !read_u8(std::uintptr_t(decl)+12,count) || count!=3u ||
-       !jail20_field(mem,8,buffer) || buffer<0x10000u || buffer>0xffffffffu-bytes ||
-       !jail20_field(infos,32u,off) || off!=8u ||
-       !jail20_field(infos,36u,kind) || kind!=11u)return false;
-    for(unsigned i=0;i<3u;++i) {
-        std::uint32_t bits=0;
-        if(!read_u32(std::uintptr_t(buffer)+off+4u*i,bits))return false;
-        std::memcpy(&v[i],&bits,sizeof(bits));
-        if(!std::isfinite(v[i]) || std::fabs(v[i])>100000.f)return false;
-    }
+       !jail20_field(decl,8,bytes) || decl>0xffffffffu-12u ||
+       !read_u8(std::uintptr_t(decl)+12,count) ||
+       !jail20_field(infos,32u,off) || !jail20_field(infos,36u,kind) ||
+       !r2fix::trampoline_vector_layout(bytes,count,off,kind) ||
+       !jail20_field(mem,8,buffer) || buffer<0x10000u || buffer>0xffffffffu-bytes)return false;
+    address=buffer+off;return true;
+}
+bool read_trampoline_trace_vector(const Jail20TraceActor& a,float (&v)[3]) noexcept {
+    std::uint32_t address=0;
+    if(!trampoline_vector_address(a,address))return false;
+    SIZE_T got=0;
+    if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(address)),
+                          v,sizeof(v),&got) || got!=sizeof(v))return false;
+    for(float value:v)if(!std::isfinite(value) || std::fabs(value)>100000.f)return false;
     return true;
 }
-unsigned observe_trampoline_trace(bool foreground,r2fix::PadContext context,
-                              std::uint32_t scene,const r2fix::PadSample& sample,bool motor) noexcept {
-    static std::array<TrampolineTraceActor,7> candidates{};
-    static unsigned count=0,scan_reports=0,reports=0;
-    static std::uint32_t last_device=0,last_scan=0,last_sample=0;
-    static bool scanned=false,sampled=false;
-    static std::array<r2fix::TrampolineBounceGate,7> gates{};
-    static std::uint32_t last_ray=0,last_model=0;
-    const bool trace=trampoline_trace_requested() && g_log;
-    const bool live=r2fix::trampoline_trace_scope(trace || motor,true,
-        foreground,context,scene,sample.connected,sample.device_id);
-    if(!live || last_device!=sample.device_id) {
-        candidates={};gates={};last_ray=last_model=0;count=0;scanned=false;sampled=false;last_scan=last_sample=0;
-        last_device=live?sample.device_id:0;
+bool authenticate_trampoline_actor(const Jail20TraceActor& a,TrampolineTraceActor& out) noexcept {
+    // Local numbering can change between levels. An exact native rule and
+    // declaration layout are the only authorization for a candidate.
+    std::uint8_t rules=0;
+    std::uint32_t nodes=0,address=0,family=0,model_id=0,personal=0;
+    if(a.count!=1u || a.table>0xffffffffu-8u ||
+       !read_u8(std::uintptr_t(a.table)+8u,rules) ||
+       !r2fix::trampoline_model_shape(a.count,rules) ||
+       !jail20_rule(a,0,0,nodes) || !jail20_node(nodes,69,0,0,8))return false;
+    r2fix::DcTrampolineOriginal source{};
+    if(!read_shell_rule(nodes,source) || !r2fix::authenticate_dc_trampoline(source) ||
+       !trampoline_vector_address(a,address) ||
+       !jail20_field(a.standard,0,family) || !jail20_field(a.standard,4,model_id) ||
+       !jail20_field(a.standard,8,personal))return false;
+    out={a,family,model_id,personal,nodes};return true;
+}
+bool find_trampoline_trace_actors(const r2fix::TrampolineWorldKey& key,
+    TrampolineActors& out,unsigned& count,unsigned& visited) noexcept {
+    out={};count=visited=0;
+    if(!key.valid())return false;
+    for(const auto root:{key.dynamic,key.inactive}) {
+        std::uint32_t child=0,prev=0;
+        if(!jail20_field(root,8,child))return false;
+        unsigned n=0;
+        for(;child && n<4096u;++n) {
+            // One bounded contiguous read rather than four process-memory
+            // calls per sibling. Require complete, consistent hierarchies.
+            std::uint32_t so[8]{};
+            SIZE_T got=0;
+            if(child<0x10000u || child>0xffffffffu-sizeof(so) ||
+               !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(child)),
+                                  so,sizeof(so),&got) || got!=sizeof(so) ||
+               so[6]!=prev || so[7]!=root || so[5]==child)return false;
+            ++visited;
+            if(so[0]==2u) {
+                Jail20TraceActor a{};
+                TrampolineTraceActor candidate{};
+                if(jail20_actor(child,a) && authenticate_trampoline_actor(a,candidate)) {
+                    if(count>=out.size())return false;
+                    for(unsigned i=0;i<count;++i)if(out[i].actor.so==child)return false;
+                    out[count++]=candidate;
+                }
+            }
+            prev=child;child=so[5];
+        }
+        if(child)return false;
     }
-    if(!live || (!motor && reports>=700u))return 0;
+    return visited!=0u; // empty, not-yet-populated roots are not a completed inventory
+}
+r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fix::PadContext context,
+                              std::uint32_t scene,const r2fix::PadSample& sample,bool motor) noexcept {
+    static TrampolineActors candidates{};
+    static std::array<r2fix::TrampolineBounceGate,r2fix::trampoline_max_candidates> gates{};
+    static r2fix::TrampolineDiscoveryGate discovery{};
+    static unsigned count=0,scan_reports=0,reports=0;
+    static std::uint32_t last_sample=0,sample_scene=0,sample_device=0;
+    static bool sampled=false;
+    const bool trace=trampoline_trace_requested() && g_log;
+    const bool live=r2fix::trampoline_live_scope(trace || motor,
+        foreground,context,scene,sample.connected,sample.device_id);
+    const auto reset=[&] {candidates={};gates={};count=0;};
+    if(!live) {
+        if(discovery.bind({}))reset();
+        sampled=false;sample_scene=sample_device=0;return {};
+    }
+    if(!motor && reports>=700u)return {};
     const auto now=std::uint32_t(GetTickCount());
-    if(sampled && std::uint32_t(now-last_sample)<40u)return 0;
-    sampled=true;last_sample=now;
+    // Fast sampling with candidates; no expensive polling in normal
+    // levels whose complete scan found no matching trampolines.
+    if(sampled && sample_scene==scene && sample_device==sample.device_id &&
+       std::uint32_t(now-last_sample)<(count?40u:250u))return {};
+    sampled=true;last_sample=now;sample_scene=scene;sample_device=sample.device_id;
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    if(!base)return 0;
-    if(!scanned || (!count && std::uint32_t(now-last_scan)>=1000u)) {
-        if(!motor && scan_reports>=16u && !count)return 0;
-        scanned=true;last_scan=now;
-        const bool ok=find_trampoline_trace_actors(base,candidates,count);
+    r2fix::TrampolineWorldKey key{scene,sample.device_id};
+    Jail20TraceActor player{};
+    if(!base || !read_u32(base+0x100FD0u,key.dynamic) ||
+       !read_u32(base+0x100FC4u,key.inactive) ||
+       !read_u32(base+kRaymanSuperObjectRva,key.ray) ||
+       !jail20_actor(key.ray,player) || player.count!=46u || !jail20_ids(player,0,0,0)) {
+        if(discovery.bind({}))reset();
+        return {};
+    }
+    key.model=player.model;
+    if(discovery.bind(key))reset();
+    if(!key.valid())return {};
+    if(discovery.due(now)) {
+        unsigned visited=0;
+        const auto started=GetTickCount();
+        const bool ok=find_trampoline_trace_actors(key,candidates,count,visited);
+        discovery.attempted(now,ok);
         gates={};
-        if(!ok){candidates={};count=0;}
-        if(g_log && scan_reports<16u) {
+        if(!ok){reset();}
+        if(g_log && scan_reports<120u) {
             ++scan_reports;
-            char msg[210]{};
+            char msg[256]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-TRAMPOLINE-SCAN: t_ms=%u scene=%u complete=%u matched=%u expected=7 read-only=1",
-                unsigned(now),unsigned(scene),unsigned(ok),count);
+                "RUNTIME-TRAMPOLINE-SCAN: t_ms=%u scene=%u complete=%u matched=%u visited=%u scan_ms=%u generic=1 read-only=1",
+                unsigned(now),unsigned(scene),unsigned(ok),count,visited,
+                unsigned(GetTickCount()-started));
             log_line(msg);
         }
     }
-    if(!count || (motor && count!=7u))return 0;
-    std::uint32_t ray=0;
-    Jail20TraceActor player{};
+    if(!count)return {};
     float raypos[3]{};
-    if(!read_u32(base+kRaymanSuperObjectRva,ray) || !jail20_actor(ray,player) ||
-       player.count!=46u || !jail20_ids(player,0,0,0) ||
-       !read_superobject_position(ray,raypos)) {gates={};return 0;}
     const int rb=jail20_behaviour(player);
-    if(rb<0){gates={};return 0;}
-    if(last_ray!=ray || last_model!=player.model){gates={};last_ray=ray;last_model=player.model;}
+    if(rb<0 || !read_superobject_position(key.ray,raypos)){gates={};return {};}
     // Track each authenticated nearby web; keep the trace limited to
     // the nearest and emit at most one candidate per observation.
     int nearest=-1;
     float distance=1600.1f,relative_z=0,webvec[3]{};
     bool vector_valid=false;
-    unsigned personal=0,bounce=0;
+    unsigned personal=0;
+    r2fix::TrampolineBounceObservation bounce{};
     float bounce_distance=1600.1f;
-    for(unsigned i=0;i<candidates.size();++i) {
+    for(unsigned i=0;i<count;++i) {
         const auto& e=candidates[i];
-        if(!e.actor.so)continue;
         Jail20TraceActor a{};
-        unsigned p=0;
         float pos[3]{};
-        if(!jail20_actor(e.actor.so,a) || a.model!=e.actor.model ||
-           a.mind!=e.actor.mind || a.table!=e.actor.table ||
-           trampoline_live_slot(a,p)!=int(i) || p!=e.personal ||
+        if(!jail20_actor(e.actor.so,a) || a.standard!=e.actor.standard ||
+           a.model!=e.actor.model || a.mind!=e.actor.mind || a.table!=e.actor.table ||
+           a.count!=1u || !jail20_ids(a,e.family,e.model_id,e.personal) ||
            !read_superobject_position(a.so,pos)) {
-            candidates={};gates={};count=0;return 0;
+            reset();discovery.stale(now);return {};
         }
         const float dx=raypos[0]-pos[0],dy=raypos[1]-pos[1],dz=raypos[2]-pos[2];
         const float d=dx*dx+dy*dy;
         if(!r2fix::trampoline_trace_near(d,dz)){gates[i].update({});continue;}
+        std::uint32_t nodes=0;
+        if(!jail20_rule(a,0,0,nodes) || nodes!=e.nodes) {
+            reset();discovery.stale(now);return {};
+        }
         float v[3]{};
         const bool valid=read_trampoline_trace_vector(a,v);
         if(motor && gates[i].update({valid,now,rb,raypos[2],{v[0],v[1],v[2]}}) &&
-           d<bounce_distance) {bounce=p;bounce_distance=d;}
+           d<bounce_distance) {bounce={true,e.personal};bounce_distance=d;}
         if(d>=distance)continue;
-        distance=d;relative_z=dz;nearest=int(i);personal=p;
+        distance=d;relative_z=dz;nearest=int(i);personal=e.personal;
         vector_valid=valid;
         for(unsigned j=0;j<3u;++j)webvec[j]=valid?v[j]:0.f;
     }
@@ -8307,7 +8331,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     auto sample = pads.poll(foreground, context,intro_scope);
     sample.scene_id=scene;
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
-    unsigned trampoline_bounce=0;
+    r2fix::TrampolineBounceObservation trampoline_bounce{};
     if(trampoline_trace_requested() || trampoline_motor)
         trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
@@ -8351,7 +8375,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         // the motors. The original modes keep their independent paths.
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
-            blocked || impact.requested || trampoline_bounce!=0u,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
+            blocked || impact.requested || trampoline_bounce.requested,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
             rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u);
         if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
@@ -8379,7 +8403,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                     shell_exit.before,shell_exit.after,unsigned(output.low),unsigned(output.high),duration,rumble_probe);
                 log_line(msg);
             }
-        } else if(!impact.requested && !blocked && trampoline_bounce) {
+        } else if(!impact.requested && !blocked && trampoline_bounce.requested) {
             // Owner-validated short contact feedback; not a measured DC profile.
             constexpr std::uint16_t low=16000u,high=20000u;
             constexpr unsigned duration=160u;
@@ -8392,7 +8416,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                 std::snprintf(msg,sizeof(msg),
                     "RUNTIME-SDL3-RUMBLE-TRAMPOLINE: result=%s t_ms=%u scene=%u device=%u personal=%u low=%u high=%u duration_ms=%u validated=1",
                     ok?"accepted":"unavailable",unsigned(now),unsigned(scene),
-                    unsigned(sample.device_id),trampoline_bounce,unsigned(low),unsigned(high),duration);
+                    unsigned(sample.device_id),trampoline_bounce.personal,unsigned(low),unsigned(high),duration);
                 log_line(msg);
             }
         }

@@ -365,18 +365,28 @@ int main() {
     }
     {
         static_assert(!authenticate_dc_trampoline(DcTrampolineOriginal{}));
-        static_assert(trampoline_slot(14,20,24,1)==0 && trampoline_slot(14,20,54,1)==6);
-        static_assert(trampoline_slot(14,20,29,1)==-1 && trampoline_slot(14,21,24,1)==-1 &&
-                      trampoline_slot(14,20,24,2)==-1 && trampoline_slot(15,20,24,1)==-1);
+        static_assert(trampoline_model_shape(1,1) && !trampoline_model_shape(2,1) &&
+                      !trampoline_model_shape(1,0) && !trampoline_model_shape(1,2));
+        static_assert(trampoline_vector_layout(20,3,8,11) &&
+                      !trampoline_vector_layout(20,4,8,11) &&
+                      !trampoline_vector_layout(20,3,4,11) &&
+                      !trampoline_vector_layout(20,3,8,12) &&
+                      !trampoline_vector_layout(24,3,8,11));
         constexpr auto ly=pad_playable_scene_id("ly_10");
-        static_assert(trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,1));
-        static_assert(!trampoline_trace_scope(false,true,true,PadContext::gameplay,ly,true,1) &&
-                      !trampoline_trace_scope(true,false,true,PadContext::gameplay,ly,true,1) &&
-                      !trampoline_trace_scope(true,true,false,PadContext::gameplay,ly,true,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::pause_menu,ly,true,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,1,true,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,false,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,0));
+        static_assert(trampoline_live_scope(true,true,PadContext::gameplay,ly,true,1));
+        static_assert(trampoline_live_scope(true,true,PadContext::gameplay,
+                      pad_playable_scene_id("ly_20"),true,1));
+        static_assert(trampoline_live_scope(true,true,PadContext::gameplay,
+                      pad_playable_scene_id("learn_10"),true,1));
+        static_assert(!trampoline_live_scope(false,true,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_live_scope(true,false,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::pause_menu,ly,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,0,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,999u,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,ly,false,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,ly,true,0));
+        static_assert(TrampolineBounceObservation{true,0}.requested,
+                      "personal ID zero is not a request sentinel");
         static_assert(trampoline_trace_near(1600.f,45.f) && trampoline_trace_near(0.f,-45.f) &&
                       !trampoline_trace_near(1601.f,0.f) && !trampoline_trace_near(0.f,46.f) &&
                       !trampoline_trace_near(-1.f,0.f));
@@ -389,6 +399,40 @@ int main() {
         }();
         static_assert(r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar));
         static_assert(!r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar^1u));
+    }
+    {
+        TrampolineDiscoveryGate scan{};
+        TrampolineWorldKey key{13,1,0x10000,0x20000,0x30000,0x40000};
+        check(!scan.due(0),"no valid world");
+        check(scan.bind(key) && scan.due(0),"new world scans immediately");
+        scan.attempted(0,true);
+        check(!scan.due(10000) && !scan.bind(key),"complete empty scan is stable");
+        key.scene=14;
+        check(scan.bind(key) && scan.due(10000),"different scene without context loss");
+        scan.attempted(10000,false);
+        check(!scan.due(10999) && scan.due(11000),"incomplete scan throttled");
+        scan.attempted(11000,false);
+        check(scan.due(12000),"third attempt");
+        scan.attempted(12000,false);
+        check(!scan.due(100000),"bounded failures do not rescan forever");
+        key.dynamic=0x50000;
+        check(scan.bind(key) && scan.due(100000),"different roots reset budget");
+        scan.attempted(100000,true);
+        scan.stale(100010);
+        check(!scan.due(101009) && scan.due(101010),"stale actor invalidation throttled");
+        scan.attempted(101010,true);
+        key.ray=0x60000;
+        check(scan.bind(key) && scan.due(101011),"new player resets world");
+        scan.attempted(101011,true);
+        key.device=2;
+        check(scan.bind(key) && scan.due(101012),"new owner resets world");
+        scan.attempted(101012,true);
+        check(scan.bind({}) && !scan.due(101013),"context loss invalidates world");
+        check(scan.bind(key) && scan.due(101014),"resume starts fresh scan");
+        scan.attempted(0xfffffff0u,false);
+        check(!scan.due(0x20u) && scan.due(0x400u),"unsigned scan timer wrap");
+        key.inactive=key.dynamic;
+        check(scan.bind(key) && !scan.due(0x500u),"aliased roots rejected");
     }
     {
         TrampolineBounceGate gate{};

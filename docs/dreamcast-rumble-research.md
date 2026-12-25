@@ -716,3 +716,36 @@ The authenticated Ly_10 discovery scope remains unchanged until
 generic model discovery across scenes is tested independently;
 the native death-state policy is global. Trace remains optional,
 bounded and independent of motor delivery.
+
+### Generic trampoline discovery
+
+Remove the scene-specific Ly_10 clause, the family/model/personal list and
+the requirement for precisely seven objects. In standard mode every
+recognized gameplay scene can now discover instances of the *same*
+authenticated 70-node native rule (one normal behaviour and one rule,
+matching shape/scalar fingerprints, the original three-variable 20-byte
+DSG declaration with vector at offset 8). Actor identity/pointers are
+rechecked live, never used as cross-level identifiers. There is no
+proximity-only authorization for motor feedback. Personal ID zero is
+allowed; motor-request presence is separate from the ID.
+
+Read only the dynamic/inactive world direct-child lists, with consistent
+parent/back links, a cap of 4096 siblings per root, unique actor addresses
+and a 64-candidate cap. Reject incomplete scans. Cache the complete scan
+(including zero matches) for the scene/root/player/model/controller
+epoch, invalidate on context loss or changed roots/identity, and allow at
+most three throttled attempts for incomplete/stale scans; empty roots are
+not a completed inventory. Zero-candidate scenes check the epoch at
+250ms rather than sample contacts at 40ms. No scanning every second in
+normal levels after a successful zero result. The existing per-web
+descent/vector/upward-confirmation gate and 160ms 16000/20000 effect,
+impact priorities, default-mode and master-INI rules are unchanged.
+
+`tools/find_trampoline_scenes.py` is a read-only offline inventory of the
+owner's local PC .sna files: no decoded game content is written or
+reported. Local test on owner files: Ly_10 = 7, Learn_10 = 0, Bonux = 0.
+It uses the same rule and layout fingerprints, resolves only pointers
+inside each supplied file, and reports candidate counts, not proof of
+live contact. A matching other scene still needs physical validation;
+different native rules or dynamically spawned/nested actors are outside
+the authenticated discovery scope. No Dreamcast resource is required.
