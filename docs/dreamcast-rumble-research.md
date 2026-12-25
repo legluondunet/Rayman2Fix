@@ -571,8 +571,10 @@ Promote that unchanged effect to the standard vibration policy,
 including with Log=0. No new INI key: Features.GamepadVibration=0
 or an explicit RAYMAN2FIX_RUMBLE_PROBE override suppresses this
 effect. Ordinary launches respect SkipCinematics and
-DisableLearn10Skip unchanged; if the landing is skipped, the full
-observed fall cannot arm the gate. Retain the old explicit landing
+DisableLearn10Skip unchanged; the dedicated motor scope supports both
+inactive (skip disabled) and learn_cinematic (skip available) input
+contexts only with the same authenticated first-visit landing route. If
+the landing is skipped, the full observed fall cannot arm the gate. Retain the old explicit landing
 diagnostics (1 read-only, 2 verbose with motors under standard
 rumble policy; natural scene forced only for an explicitly logged
 probe). Ordinary Log=1 records the candidate and the SDL result,

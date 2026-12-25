@@ -33,6 +33,16 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        static_assert(pad_intro_impact_context(PadContext::inactive));
+        static_assert(pad_intro_impact_context(PadContext::learn_cinematic));
+        static_assert(!pad_intro_impact_context(PadContext::gameplay));
+        static_assert(!pad_intro_impact_context(PadContext::menu));
+        static_assert(!pad_intro_impact_context(PadContext::pause_menu));
+        static_assert(!pad_intro_impact_context(PadContext::first_cinematic));
+        static_assert(!pad_intro_impact_context(PadContext::cinematic));
+        static_assert(!pad_intro_impact_context(PadContext::world_map));
+        static_assert(!pad_intro_impact_context(PadContext::video));
+        static_assert(!pad_intro_impact_context(PadContext::controller_info));
         constexpr auto normal=select_rumble_mode(true,false,L"");
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         constexpr auto override=select_rumble_mode(true,true,L"22");

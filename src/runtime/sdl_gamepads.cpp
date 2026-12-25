@@ -121,7 +121,7 @@ PadSample SdlGamepads::poll(bool foreground, PadContext context, bool intro_impa
     PadSample sample{};
     if (!api_ || owner_ != GetCurrentThreadId()) return sample;
     rumble_eligible_ = intro_impact_eligible_ = false;
-    const bool intro_scope=intro_impact && context==PadContext::inactive;
+    const bool intro_scope=intro_impact && pad_intro_impact_context(context);
     if (!foreground || (rumble_is_intro_ ? !intro_scope : context!=PadContext::gameplay) ||
         (rumble_pad_ && DWORD(GetTickCount()-rumble_started_)>=rumble_duration_))
         stop_rumble();

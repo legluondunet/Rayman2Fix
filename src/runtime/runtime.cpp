@@ -8070,7 +8070,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     std::uint8_t intro_pause=1;
     const bool intro_scope=intro_motor &&
         !rumble_selection.explicit_probe && rumble_probe==22u &&
-        foreground && context==r2fix::PadContext::inactive && scene==1u &&
+        foreground && r2fix::pad_intro_impact_context(context) && scene==1u &&
         g_intro_landing_route && DWORD(poll_now-g_intro_landing_sample_tick)<=120u &&
         intro_base && intro_native_engine_mode(intro_base)==int(kIntroEnginePlaying) &&
         read_u8(intro_base+0xB9BC8u,intro_pause) && !intro_pause;
