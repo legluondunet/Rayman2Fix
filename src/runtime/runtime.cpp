@@ -23,6 +23,7 @@
 #include "rayman2fix/scene_script_probe.hpp"
 #include "rayman2fix/intro_gate_timeline.hpp"
 #include "rayman2fix/intro_integer_reader.hpp"
+#include "rayman2fix/intro_landing_policy.hpp"
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
 #include "rayman2fix/learn10_f248_result_scope.hpp"
 #endif
@@ -5536,6 +5537,202 @@ int jail20_behaviour(const Jail20TraceActor& a) {
     const auto delta=current-a.table;
     return delta%12==0 && delta/12<a.count ? int(delta/12) : -1;
 }
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+const r2fix::RumbleModeSelection& gamepad_rumble_selection() {
+    // The absent override selects the validated gameplay feedback candidate.
+    // Explicit values preserve the old diagnostic modes (0 disables rumble).
+    static const auto selection=[] {
+        wchar_t value[4]{};
+        SetLastError(ERROR_SUCCESS);
+        const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
+        const bool present=length!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        const auto selected=r2fix::select_rumble_mode(g_gamepad_vibration,present,
+            length<4u?std::wstring_view(value,length):std::wstring_view{});
+        if(g_log) {
+            char msg[220]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u",
+                selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
+                unsigned(g_gamepad_vibration),
+                unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
+                unsigned(selected.checkpoint_death_enabled()));
+            log_line(msg);
+        }
+        return selected;
+    }();
+    return selection;
+}
+#endif
+
+// First-visit landing feedback. Optional mode 1 observes without motors;
+// mode 2 retains verbose diagnostics. No native state writes.
+// Use the actual verified director->stand-in relationship; do not assume
+// that the gameplay Rayman actor performs the scripted fall.
+unsigned intro_impact_probe_mode() {
+    static const unsigned mode=[] {
+        wchar_t value[2]{};
+        if(GetEnvironmentVariableW(L"RAYMAN2FIX_INTRO_IMPACT_PROBE",value,2)!=1u)return 0u;
+        return value[0]==L'1'?1u:value[0]==L'2'?2u:0u;
+    }();
+    return mode;
+}
+r2fix::IntroLandingPolicy intro_landing_policy() {
+    // All callers run after launcher settings are initialized.
+    static const auto policy=[] {
+        bool standard_motors=false;
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+        const auto& rumble=gamepad_rumble_selection();
+        standard_motors=!rumble.explicit_probe && rumble.mode==22u;
+#endif
+        return r2fix::select_intro_landing_policy(standard_motors,g_log,intro_impact_probe_mode());
+    }();
+    return policy;
+}
+r2fix::IntroLandingGate g_intro_landing_gate{};
+bool g_intro_landing_route=false,g_intro_landing_pending=false;
+DWORD g_intro_landing_sample_tick=0,g_intro_landing_pending_tick=0;
+void invalidate_intro_landing_route() noexcept {
+    g_intro_landing_route=g_intro_landing_pending=false;
+    g_intro_landing_gate.invalidate();
+}
+void poll_intro_landing() {
+    const auto policy=intro_landing_policy();
+    if(!policy.observe() ||
+       g_game_camera_thread_id.load(std::memory_order_acquire)!=GetCurrentThreadId())
+        return;
+    static bool in_level=false, started=false, sampled=false, scanned=false, finished=false;
+    static DWORD entry=0,last_sample=0,last_scan=0;
+    static unsigned reports=0,scans=0;
+    static std::uintptr_t director_so=0,words=0;
+    const DWORD now=GetTickCount();
+    // Avoid a native level-name read at render frequency when there is
+    // no active first-visit observer. Never throttle the actual fall.
+    static bool checked_level=false;
+    static DWORD last_level_check=0;
+    if((!in_level || finished) && checked_level && DWORD(now-last_level_check)<250u)return;
+    checked_level=true;last_level_check=now;
+    const auto base=intro_game_base();
+    char level[30]{};
+    SIZE_T copied=0;
+    const bool learn=base && ReadProcessMemory(GetCurrentProcess(),
+        reinterpret_cast<const void*>(base+kLevelNameRva),level,sizeof(level),&copied) &&
+        copied==sizeof(level) && std::memchr(level,0,sizeof(level)) &&
+        r2fix::is_first_playable_level(level);
+    if(!learn) {
+        if(started && !finished)log_line("RUNTIME-INTRO-IMPACT: end=level-left");
+        in_level=started=sampled=scanned=finished=false;
+        scans=0;director_so=words=0;
+        if(!policy.trace)reports=0;
+        invalidate_intro_landing_route();
+        g_intro_landing_gate={};
+        return;
+    }
+    if(!in_level) {
+        in_level=true;entry=now;
+        log_line(policy.motor?
+            "RUNTIME-INTRO-IMPACT: stage=learn_10-entry motor=1":
+            "RUNTIME-INTRO-IMPACT: stage=learn_10-entry read-only=1 motors=unchanged");
+    }
+    if(finished || reports>=800u) {invalidate_intro_landing_route();return;}
+    std::uint8_t pause=1;
+    if(intro_native_engine_mode(base)!=int(kIntroEnginePlaying) ||
+       !game_window_is_foreground() || !read_u8(base+0xB9BC8u,pause) || pause) {
+        director_so=words=0;sampled=scanned=false;
+        invalidate_intro_landing_route();return;
+    }
+    if(sampled && DWORD(now-last_sample)<50u)return;
+    sampled=true;last_sample=now;
+    if(!words)words=find_story_words();
+    bool handed_over=false,nomovies=false;
+    if(!game_story_bit(words,kLearnHandoverBit,handed_over) ||
+       !game_story_bit(words,kNoMoviesCheatBit,nomovies)) {
+        words=0;invalidate_intro_landing_route();return;
+    }
+    if(handed_over || nomovies) {
+        log_line(handed_over?"RUNTIME-INTRO-IMPACT: end=native-handover-or-already-playable":
+                             "RUNTIME-INTRO-IMPACT: end=nomovies-active");
+        finished=true;director_so=words=0;
+        invalidate_intro_landing_route();return;
+    }
+    std::uint32_t ray=0;
+    if(!read_u32(base+kRaymanSuperObjectRva,ray) || !ray) {
+        invalidate_intro_landing_route();return;
+    }
+    if(!director_so) {
+        if(scanned && DWORD(now-last_scan)<500u)return;
+        if(scans>=24u) {
+            log_line("RUNTIME-INTRO-IMPACT: end=director-search-budget");
+            finished=true;invalidate_intro_landing_route();return;
+        }
+        ++scans;scanned=true;last_scan=now;
+        const auto candidate=sample_natural_director(ray);
+        if(candidate.matches!=1 || !candidate.superobject) {
+            invalidate_intro_landing_route();return;
+        }
+        director_so=candidate.superobject;
+    }
+    r2fix::IntroDirectorScanStats stats{};
+    const auto director=r2fix::recognize_intro_director(director_so,ray,
+        [](std::uintptr_t p,std::uint32_t& v){return read_u32(p,v);},
+        [](std::uintptr_t p,std::uint8_t& v){return read_u8(p,v);},&stats);
+    if(!director.valid()) {
+        director_so=0;
+        invalidate_intro_landing_route();return;
+    }
+    if(!started) {
+        started=true;
+        log_line("RUNTIME-INTRO-IMPACT: stage=verified-director read-only=1");
+    }
+    // The validated route combines the measured phase edge with the
+    // complete fall; a phase change on its own is not a collision event.
+    unsigned k16=0,k95=0,k96=0,k110=0;
+    std::int32_t v16=0,v95=0,v96=0,v110=0;
+    const unsigned valid=
+        (read_director_phase_integer(director.superobject,16,k16,v16)?1u:0u) |
+        (read_director_phase_integer(director.superobject,95,k95,v95)?2u:0u) |
+        (read_director_phase_integer(director.superobject,96,k96,v96)?4u:0u) |
+        (read_director_phase_integer(director.superobject,110,k110,v110)?8u:0u);
+    float pos[3]{};
+    const bool pos_ok=read_superobject_position(director.standin_superobject,pos);
+    Jail20TraceActor standin{};
+    const bool actor_ok=jail20_actor(std::uint32_t(director.standin_superobject),standin);
+    std::uint32_t family=0,model=0,personal=0;
+    const bool ids=actor_ok && jail20_field(standin.standard,0,family) &&
+        jail20_field(standin.standard,4,model) && jail20_field(standin.standard,8,personal);
+    const int standin_b=actor_ok?jail20_behaviour(standin):-1;
+    // The observed initial scripted fall has a distinct authenticated
+    // director/stand-in and phase edge, not any ordinary gameplay fall.
+    const bool landing_scope=ids && family==22u && model==31u && personal==51u &&
+        standin.count==2u && standin_b==1 && stats.current_behaviour_index==3 &&
+        valid==0xFu && v16==1 && v96==0 && v110==0 && pos_ok;
+    if(!landing_scope)invalidate_intro_landing_route();
+    else {
+        g_intro_landing_route=true;
+        g_intro_landing_sample_tick=now;
+        if(g_intro_landing_gate.update({std::uint32_t(director.superobject),
+            std::uint32_t(director.standin_superobject),std::uint32_t(now),int(v95),
+            pos[0],pos[1],pos[2]})) {
+            g_intro_landing_pending=policy.motor;
+            g_intro_landing_pending_tick=now;
+            char mark[200]{};
+            std::snprintf(mark,sizeof(mark),
+                "RUNTIME-INTRO-IMPACT: candidate=landing t_ms=%u phase=1200-to-2000 z=%.3f motor=%u",
+                unsigned(DWORD(now-entry)),double(pos[2]),unsigned(g_intro_landing_pending));
+            log_line(mark);
+        }
+    }
+    if(policy.trace) {
+        char line[340]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-INTRO-IMPACT: t_ms=%u director=%d phases=0x%X v16=%d v95=%d v96=%d v110=%d standin_ids=%u family=%u model=%u personal=%u behaviours=%u standin_b=%d pos_valid=%u pos=(%.3f,%.3f,%.3f) read-only=1",
+            unsigned(DWORD(now-entry)),stats.current_behaviour_index,valid,int(v16),int(v95),int(v96),int(v110),
+            unsigned(ids),unsigned(family),unsigned(model),unsigned(personal),actor_ok?unsigned(standin.count):0u,
+            standin_b,unsigned(pos_ok),double(pos[0]),double(pos[1]),double(pos[2]));
+        log_line(line);
+    }
+    if(++reports==800u)log_line("RUNTIME-INTRO-IMPACT: end=sample-budget");
+}
+
 struct Jail20TraceValues {
     int hp=-1,owner_b=-1,p1_b=-1,p1_idx=-1,p1_command=0,p1_match=-1,
         p2_b=-1,p2_idx=-1,p2_command=0,p2_match=-1;
@@ -7863,7 +8060,21 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         bonus_keyboard_seen=true;
         last_bonus_keyboard_poll=poll_now;
     }
-    auto sample = pads.poll(foreground, context);
+    const auto& rumble_selection=gamepad_rumble_selection();
+    const auto rumble_probe=rumble_selection.mode;
+    // Do not give the generic gameplay rumble methods cinematic access.
+    // Grant only the dedicated finite landing route, while its fresh
+    // authenticated sample and current native state still agree.
+    const bool intro_motor=intro_landing_policy().motor;
+    const auto intro_base=intro_motor && g_intro_landing_route?intro_game_base():0u;
+    std::uint8_t intro_pause=1;
+    const bool intro_scope=intro_motor &&
+        !rumble_selection.explicit_probe && rumble_probe==22u &&
+        foreground && r2fix::pad_intro_impact_context(context) && scene==1u &&
+        g_intro_landing_route && DWORD(poll_now-g_intro_landing_sample_tick)<=120u &&
+        intro_base && intro_native_engine_mode(intro_base)==int(kIntroEnginePlaying) &&
+        read_u8(intro_base+0xB9BC8u,intro_pause) && !intro_pause;
+    auto sample = pads.poll(foreground, context,intro_scope);
     sample.scene_id=scene;
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
     g_controller_connected=sample.connected;
@@ -7881,28 +8092,6 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     }
     const auto transitions = gate.update(sample);
     update_murfy_prompt_probe(sample,transitions,pads.family());
-    // The absent override selects the validated gameplay feedback candidate.
-    // Explicit values preserve the old diagnostic modes (0 disables rumble).
-    static const auto rumble_selection=[] {
-        wchar_t value[4]{};
-        SetLastError(ERROR_SUCCESS);
-        const auto length=GetEnvironmentVariableW(L"RAYMAN2FIX_RUMBLE_PROBE",value,4);
-        const bool present=length!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
-        const auto selected=r2fix::select_rumble_mode(g_gamepad_vibration,present,
-            length<4u?std::wstring_view(value,length):std::wstring_view{});
-        if(g_log) {
-            char msg[220]{};
-            std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u",
-                selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
-                unsigned(g_gamepad_vibration),
-                unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
-                unsigned(selected.checkpoint_death_enabled()));
-            log_line(msg);
-        }
-        return selected;
-    }();
-    const auto rumble_probe=rumble_selection.mode;
     if(rumble_probe==2u || rumble_probe==3u || rumble_probe==6u)
         observe_rumble_gameplay(foreground,context,scene,sample,pads,
                                 rumble_probe==3u || rumble_probe==6u,rumble_probe==6u);
@@ -7955,6 +8144,22 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                     shell_exit.before,shell_exit.after,unsigned(output.low),unsigned(output.high),duration,rumble_probe);
                 log_line(msg);
             }
+        }
+    }
+    if(g_intro_landing_pending) {
+        g_intro_landing_pending=false; // consume once, never replay after a boundary
+        const bool current=intro_scope &&
+            DWORD(poll_now-g_intro_landing_pending_tick)<=100u &&
+            sample.connected && !sample.fresh_owner_activity;
+        const bool ok=current && pads.rumble_intro_impact();
+        if(g_log) {
+            char line[250]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-SDL3-RUMBLE-INTRO-IMPACT: result=%s device=%u scene=%u low=%u high=%u duration_ms=%u",
+                ok?"accepted":current?"unavailable":"suppressed",unsigned(sample.device_id),unsigned(scene),
+                unsigned(r2fix::SdlGamepads::intro_impact_low),unsigned(r2fix::SdlGamepads::intro_impact_high),
+                unsigned(r2fix::SdlGamepads::intro_impact_ms));
+            log_line(line);
         }
     }
     static bool rumble_tested=false;
@@ -8180,6 +8385,7 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
     poll_learn10_extra_cinematics();
 #endif
+    poll_intro_landing();
     if(poll_direct_level_launch())return;
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
     poll_sdl3_native();
@@ -8228,6 +8434,7 @@ int __cdecl native_frame_flip_for_intro(int first,int second) {
     }
 #endif
     if(!intro && !audio_pending) {
+        poll_intro_landing();
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
         // Independent read/merge snapshot refresh; does not run audio or
         // native level changes outside the pre-existing fallback scopes.
@@ -10174,7 +10381,7 @@ void install_native_2d_percent_hook() {
 // exact original entry (6-byte instruction) only after the approved
 // camera and GLI hooks are installed. Never patch unknown executables.
 void install_native_frame_flip_hook() {
-    bool needed=g_skip_cinematics;
+    bool needed=g_skip_cinematics || intro_landing_policy().observe();
 #if RAYMAN2FIX_ESC_MUSIC_ACTIVE
     needed=needed || g_proto_enabled.load(std::memory_order_acquire);
 #endif
@@ -10222,6 +10429,8 @@ void install_native_frame_flip_hook() {
     entry[5]=0x90;
     FlushInstructionCache(GetCurrentProcess(),entry,kCopied);
     VirtualProtect(entry,kCopied,prior,&unused);
+    if(intro_landing_policy().observe())
+        log_line("RUNTIME-INTRO-IMPACT: frame-flip-observer=installed read-only=1");
     if(g_skip_cinematics)
         log_line("RUNTIME-INTRO: original game GLI frame-flip fallback "
                  "armed for jail_20 (same camera thread, 4:3 input gap)");
@@ -11436,14 +11645,30 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
                                       settings->output_height);
     g_log = settings->logging != 0;
     g_gamepad_vibration=r2fix::runtime_vibration_enabled(*settings);
+    const auto landing_policy=intro_landing_policy();
+    if(g_log) {
+        char line[180]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-INTRO-IMPACT: motor=%u trace=%u source=%s",
+            unsigned(landing_policy.motor),unsigned(landing_policy.trace),
+            intro_impact_probe_mode()?"environment":"standard-rumble-policy");
+        log_line(line);
+    }
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
+    // A landing observation must reach the natural third cinematic.
+    // Preserve the owner's INI and the earlier Jail_20 skip, but suppress
+    // this process's F248 skip path while the explicit trace is active.
+    const bool landing_probe=landing_policy.force_natural_scene();
     g_f248_enabled.store(
-        r2fix::learn10_f248_enabled_for_ini(settings->skip_cinematics,
+        !landing_probe && r2fix::learn10_f248_enabled_for_ini(settings->skip_cinematics,
                                             settings->skip_learn10),
         std::memory_order_release);
-    log_line(g_f248_enabled.load(std::memory_order_acquire)?
-        "RUNTIME-LEARN10-F248: enabled=1 source=Features.SkipCinematics+Debug.DisableLearn10Skip route=native-F248-temp-result exact-director-only=1 story_bit1188_readonly=1" :
-        "RUNTIME-LEARN10-F248: enabled=0 source=Features.SkipCinematics+Debug.DisableLearn10Skip (natural scene unchanged)");
+    if(landing_probe)
+        log_line("RUNTIME-LEARN10-F248: enabled=0 source=RAYMAN2FIX_INTRO_IMPACT_PROBE (natural Learn_10 scene; earlier skips unchanged)");
+    else
+        log_line(g_f248_enabled.load(std::memory_order_acquire)?
+            "RUNTIME-LEARN10-F248: enabled=1 source=Features.SkipCinematics+Debug.DisableLearn10Skip route=native-F248-temp-result exact-director-only=1 story_bit1188_readonly=1" :
+            "RUNTIME-LEARN10-F248: enabled=0 source=Features.SkipCinematics+Debug.DisableLearn10Skip (natural scene unchanged)");
 #endif
     if(settings->music_in_pause_menu>1u)return 5;
 #if RAYMAN2FIX_ESC_MUSIC_ACTIVE

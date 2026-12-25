@@ -117,11 +117,12 @@ bool SdlGamepads::initialize(const std::filesystem::path& path,
     }
 }
 
-PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
+PadSample SdlGamepads::poll(bool foreground, PadContext context, bool intro_impact) noexcept {
     PadSample sample{};
     if (!api_ || owner_ != GetCurrentThreadId()) return sample;
-    rumble_eligible_ = false;
-    if (!foreground || context != PadContext::gameplay ||
+    rumble_eligible_ = intro_impact_eligible_ = false;
+    const bool intro_scope=intro_impact && pad_intro_impact_context(context);
+    if (!foreground || (rumble_is_intro_ ? !intro_scope : context!=PadContext::gameplay) ||
         (rumble_pad_ && DWORD(GetTickCount()-rumble_started_)>=rumble_duration_))
         stop_rumble();
     api_->update();
@@ -201,7 +202,9 @@ PadSample SdlGamepads::poll(bool foreground, PadContext context) noexcept {
         slot.armed=foreground&&!active;
     }
     if (rumble_pad_ && rumble_pad_ != pad_) stop_rumble();
-    rumble_eligible_ = pad_ && sample.connected && sample.device_id && foreground && context==PadContext::gameplay;
+    const bool active_owner=pad_ && sample.connected && sample.device_id && foreground;
+    rumble_eligible_ = active_owner && context==PadContext::gameplay;
+    intro_impact_eligible_ = active_owner && intro_scope;
     if(pad_&&pad_!=previous) {
         const int type=api_->type(pad_);
         family_=(type==2||type==3)?PadLabelFamily::xbox:
@@ -229,6 +232,7 @@ void SdlGamepads::stop_rumble() noexcept {
                       "RUNTIME-SDL3-RUMBLE: stop=disconnected");
     }
     rumble_pad_ = nullptr;
+    rumble_is_intro_=false;
     rumble_started_=0;
     rumble_duration_=0;
 }
@@ -244,6 +248,18 @@ bool SdlGamepads::rumble(std::uint16_t low,std::uint16_t high,std::uint32_t ms,b
     rumble_pad_=pad_;
     rumble_started_=GetTickCount();
     rumble_duration_=ms;
+    return true;
+}
+
+bool SdlGamepads::rumble_intro_impact() noexcept {
+    if(!api_ || owner_!=GetCurrentThreadId() || !api_->rumble ||
+       !intro_impact_eligible_ || !pad_ || !api_->connected(pad_))return false;
+    if(rumble_pad_)stop_rumble();
+    if(!api_->rumble(pad_,intro_impact_low,intro_impact_high,intro_impact_ms))return false;
+    rumble_pad_=pad_;
+    rumble_is_intro_=true;
+    rumble_started_=GetTickCount();
+    rumble_duration_=intro_impact_ms;
     return true;
 }
 
@@ -269,7 +285,7 @@ bool SdlGamepads::rumble_dc(std::uint16_t low,std::uint16_t high,bool force_refr
 void SdlGamepads::shutdown() noexcept {
     if (!api_ || owner_ != GetCurrentThreadId()) return;
     stop_rumble();
-    rumble_eligible_ = false;
+    rumble_eligible_ = intro_impact_eligible_ = false;
     for(auto& slot:slots_){if(slot.pad)api_->close(slot.pad);slot={};}
     pad_ = nullptr;
     delete api_;

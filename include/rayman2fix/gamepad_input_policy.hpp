@@ -8,6 +8,14 @@
 namespace r2fix {
 
 enum class PadContext { inactive, gameplay, menu, video, controller_info, cinematic, pause_menu, first_cinematic, learn_cinematic, world_map };
+// The authenticated initial Learn_10 scene is inactive when skip is off
+// and learn_cinematic when the optional input-to-skip route is enabled.
+// This predicate is NOT sufficient for rumble; the caller must also
+// verify the live scene, director, fall, foreground and motor policy.
+constexpr bool pad_intro_impact_context(PadContext context) noexcept {
+    return context==PadContext::inactive || context==PadContext::learn_cinematic;
+}
+
 enum class PadAction : unsigned {
     left, right, up, down, jump, fire, pause, camera_left, camera_right,
     target, statistics, world_knowledge, murphy, confirm, cancel, skip, bonus_start

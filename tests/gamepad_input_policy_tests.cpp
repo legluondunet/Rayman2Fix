@@ -2,6 +2,7 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_mode_policy.hpp"
+#include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_policy.hpp"
@@ -31,6 +32,93 @@ PadSample active(PadContext context = PadContext::gameplay) {
     return s;
 }
 int main() {
+    {
+        static_assert(pad_intro_impact_context(PadContext::inactive));
+        static_assert(pad_intro_impact_context(PadContext::learn_cinematic));
+        static_assert(!pad_intro_impact_context(PadContext::gameplay));
+        static_assert(!pad_intro_impact_context(PadContext::menu));
+        static_assert(!pad_intro_impact_context(PadContext::pause_menu));
+        static_assert(!pad_intro_impact_context(PadContext::first_cinematic));
+        static_assert(!pad_intro_impact_context(PadContext::cinematic));
+        static_assert(!pad_intro_impact_context(PadContext::world_map));
+        static_assert(!pad_intro_impact_context(PadContext::video));
+        static_assert(!pad_intro_impact_context(PadContext::controller_info));
+        constexpr auto normal=select_rumble_mode(true,false,L"");
+        constexpr auto disabled=select_rumble_mode(false,false,L"");
+        constexpr auto override=select_rumble_mode(true,true,L"22");
+        constexpr auto standard=[](RumbleModeSelection mode) {
+            return mode.mode==22u && !mode.explicit_probe;
+        };
+        constexpr auto release=select_intro_landing_policy(standard(normal),false,0);
+        static_assert(release.motor && release.observe() && !release.trace &&
+                      !release.force_natural_scene(),"landing default works at Log=0 without changing skips");
+        constexpr auto logged=select_intro_landing_policy(standard(normal),true,0);
+        static_assert(logged.motor && !logged.trace && !logged.force_natural_scene(),
+                      "normal logging never changes skip settings");
+        static_assert(!select_intro_landing_policy(standard(disabled),true,0).observe(),
+                      "master switch disables landing observer and motors");
+        static_assert(!select_intro_landing_policy(standard(override),true,0).observe(),
+                      "explicit gameplay override isolates historical probe");
+        constexpr auto diagnostic=select_intro_landing_policy(standard(normal),true,1);
+        static_assert(!diagnostic.motor && diagnostic.trace && diagnostic.force_natural_scene(),
+                      "mode 1 stays read-only and can observe the natural scene");
+        static_assert(!select_intro_landing_policy(standard(normal),false,1).observe(),
+                      "mode 1 cannot emit motors even without logging");
+        constexpr auto trial=select_intro_landing_policy(standard(normal),true,2);
+        static_assert(trial.motor && trial.trace && trial.force_natural_scene(),
+                      "mode 2 retains the confirmed diagnostic path");
+        static_assert(!select_intro_landing_policy(standard(disabled),true,2).motor,
+                      "master switch overrides explicit landing trial");
+        static_assert(!select_intro_landing_policy(standard(override),true,2).motor,
+                      "explicit gameplay override disables intro motors");
+    }
+    {
+        const auto initial=[] {return IntroLandingSample{1,2,3985,2000,64.382f,248.707f,32.682f};};
+        const auto falling=[] {return IntroLandingSample{1,2,4047,1200,64.382f,248.707f,32.675f};};
+        IntroLandingGate gate{};
+        auto s=initial();
+        check(!gate.update(s),"intro initial phase silent");
+        s=falling();
+        check(!gate.update(s),"intro fall entry silent");
+        // Replay the actual measured decline with bounded adjacent steps.
+        for(int i=1;i<=19;++i) {
+            s.tick=4047u+unsigned(i)*62u;
+            s.z=32.675f-float(i)*(32.675f-14.432f)/19.f;
+            check(!gate.update(s),"intro descending silently");
+        }
+        s={1,2,5297,2000,64.382f,248.707f,12.363f};
+        check(gate.update(s),"intro observed landing phase edge emits one pulse");
+        s.tick=5360;s.z=12.128f;
+        check(!gate.update(s),"intro settled position no duplicate");
+        gate.invalidate();
+        check(!gate.update(initial()) && !gate.update(falling()),"intro no re-arm within completed visit");
+        IntroLandingGate mid{};
+        check(!mid.update(falling()),"intro midfall baseline not armed");
+        s=falling();s.tick+=62;s.phase=2000;s.z=12.3f;
+        check(!mid.update(s),"intro midfall phase edge silent");
+        IntroLandingGate short_fall{};
+        check(!short_fall.update(initial()) && !short_fall.update(falling()),"intro short fall baseline");
+        s=falling();s.tick+=62;s.phase=2000;s.z=30.f;
+        check(!short_fall.update(s),"intro rejects short fall");
+        IntroLandingGate discontinuity{};
+        check(!discontinuity.update(initial()) && !discontinuity.update(falling()),"intro continuity baseline");
+        s=falling();s.tick+=62;s.phase=2000;s.z=12.3f;s.standin=3;
+        check(!discontinuity.update(s),"intro stand-in change rejects landing");
+        IntroLandingGate stale{};
+        check(!stale.update(initial()) && !stale.update(falling()),"intro stale baseline");
+        s=falling();s.tick+=151;s.phase=2000;s.z=12.3f;
+        check(!stale.update(s),"intro stale sample rejects landing");
+        IntroLandingGate focus{};
+        check(!focus.update(initial()) && !focus.update(falling()),"intro focus baseline");
+        focus.invalidate();
+        s=falling();s.tick+=62;s.phase=2000;s.z=12.3f;
+        check(!focus.update(s),"intro focus loss discards partial fall");
+        IntroLandingGate horizontal{};
+        check(!horizontal.update(initial()) && !horizontal.update(falling()),"intro horizontal baseline");
+        s=falling();s.tick+=62;s.phase=2000;s.z=12.3f;s.x+=0.5f;
+        check(!horizontal.update(s),"intro lateral motion rejects landing");
+    }
+
     {
         constexpr auto bonus=pad_playable_scene_id("bonux");
         static_assert(bonus==55u && pad_bonus_race_scene(bonus));
