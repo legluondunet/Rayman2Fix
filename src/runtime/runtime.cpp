@@ -5552,11 +5552,11 @@ const r2fix::RumbleModeSelection& gamepad_rumble_selection() {
         if(g_log) {
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u",
                 selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
                 unsigned(g_gamepad_vibration),
                 unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
-                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()));
+                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()));
             log_line(msg);
         }
         return selected;
@@ -7546,22 +7546,13 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
 // Owner ly_10.sna: the seven trampoline actors share a single verified
 // 70-node normal rule. Its DC counterpart is reported in the independent
 // vibration inventory, but there is no owner DC level-local data yet.
-// Trace and opt-in contact pilot: sample live positions and the declared
+// Trace and validated contact feedback: sample live positions and the declared
 // vector; never intercept the interpreter or write native game data.
 bool trampoline_trace_requested() noexcept {
     static const bool enabled=[] {
         wchar_t value[2]{};
         const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_TRAMPOLINE_TRACE",value,2)==1u && value[0]==L'1';
         if(requested && g_log)log_line("RUNTIME-TRAMPOLINE-CONFIG: enabled=1 scene=ly_10 read-only=1 motors=unchanged");
-        return requested;
-    }();
-    return enabled;
-}
-bool trampoline_pilot_requested() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[2]{};
-        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_TRAMPOLINE_PILOT",value,2)==1u && value[0]==L'1';
-        if(requested && g_log)log_line("RUNTIME-TRAMPOLINE-PILOT: requested=1 scene=ly_10 duration_ms=160 default-mode-only=1");
         return requested;
     }();
     return enabled;
@@ -8315,8 +8306,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         read_u8(intro_base+0xB9BC8u,intro_pause) && !intro_pause;
     auto sample = pads.poll(foreground, context,intro_scope);
     sample.scene_id=scene;
-    const bool trampoline_motor=trampoline_pilot_requested() && rumble_probe==22u &&
-        !rumble_selection.explicit_probe;
+    const bool trampoline_motor=rumble_selection.trampoline_enabled();
     unsigned trampoline_bounce=0;
     if(trampoline_trace_requested() || trampoline_motor)
         trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor);
@@ -8390,7 +8380,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                 log_line(msg);
             }
         } else if(!impact.requested && !blocked && trampoline_bounce) {
-            // Provisional short contact feedback; not a measured DC profile.
+            // Owner-validated short contact feedback; not a measured DC profile.
             constexpr std::uint16_t low=16000u,high=20000u;
             constexpr unsigned duration=160u;
             const bool ok=pads.rumble(low,high,duration);
@@ -8400,7 +8390,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                 ++reports;
                 char msg[250]{};
                 std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-SDL3-RUMBLE-TRAMPOLINE: result=%s t_ms=%u scene=%u device=%u personal=%u low=%u high=%u duration_ms=%u pilot=1",
+                    "RUNTIME-SDL3-RUMBLE-TRAMPOLINE: result=%s t_ms=%u scene=%u device=%u personal=%u low=%u high=%u duration_ms=%u validated=1",
                     ok?"accepted":"unavailable",unsigned(now),unsigned(scene),
                     unsigned(sample.device_id),trampoline_bounce,unsigned(low),unsigned(high),duration);
                 log_line(msg);

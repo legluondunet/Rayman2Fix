@@ -702,3 +702,17 @@ for the web models only, not for the global death effect. Trace remains
 read-only and optional, and its report budget does not disable the pilot.
 A contact producing an identical vector could be missed; physical
 feedback and broader authentic model discovery are still unverified.
+
+### Owner validation and release promotion
+
+Owner validated physical feedback on build 2300. Log
+20261225-081025 records two accepted 160ms web effects (personal 27,
+952645500 and 952659484 ms) and two accepted 500ms deaths at 12/30 HP
+in behaviour 21. All three live scans matched the seven known webs.
+Promote the identical effect to standard mode 22 without requiring
+RAYMAN2FIX_TRAMPOLINE_PILOT; preserve the master INI and explicit
+historical modes. The 160ms and 16000/20000 strengths are unchanged.
+The authenticated Ly_10 discovery scope remains unchanged until
+generic model discovery across scenes is tested independently;
+the native death-state policy is global. Trace remains optional,
+bounded and independent of motor delivery.

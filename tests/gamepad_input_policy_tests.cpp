@@ -221,27 +221,27 @@ int main() {
     {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled(), "disabled INI blocks normal vibration");
+                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && normal.crush_enabled() &&
-                      normal.rocket_enabled() && normal.checkpoint_death_enabled(),
-                      "normal mode includes validated crush, rocket and checkpoint death, no research scan");
+                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled(),
+                      "normal mode includes validated crush, rocket, checkpoint death and trampoline, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
-                  !selected.checkpoint_death_enabled() && !selected.seat_enabled(),
+                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled(), "INI opt-out blocks all explicit probes");
+                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled(), "INI opt-out blocks all explicit probes");
         }
         constexpr auto trial=select_rumble_mode(true,true,L"23");
         static_assert(trial.mode==23u && trial.checkpoint_death_enabled() &&
                       trial.rocket_enabled() && !trial.crush_enabled() &&
-                      !trial.shell_scan() && normal.checkpoint_death_enabled(),
+                      !trial.shell_scan() && !trial.trampoline_enabled() && normal.checkpoint_death_enabled(),
                       "checkpoint death probe uses standard effects without crush");
         static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
                       !select_rumble_mode(false,true,L"23").crush_enabled(),
@@ -249,7 +249,7 @@ int main() {
         constexpr auto seat=select_rumble_mode(true,true,L"24");
         static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
                       seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
-                      !seat.shell_scan(),"chair trial preserves normal gameplay effects");
+                      !seat.shell_scan() && !seat.trampoline_enabled(),"chair trial preserves normal gameplay effects");
         static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
                       !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled(),
                       "validated chair is enabled normally and respects master INI");
@@ -257,7 +257,7 @@ int main() {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
                   !selected.crush_enabled() && !selected.shell_scan() &&
-                  !selected.checkpoint_death_enabled(), "invalid and disabled overrides fail closed");
+                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled(), "invalid and disabled overrides fail closed");
         }
     }
     {
