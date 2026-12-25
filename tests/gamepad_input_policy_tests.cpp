@@ -4,6 +4,7 @@
 #include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/boundary_death_policy.hpp"
+#include "rayman2fix/plank_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -222,43 +223,45 @@ int main() {
     {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled(), "disabled INI blocks normal vibration");
+                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && normal.crush_enabled() &&
-                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled(),
-                      "normal mode includes validated crush, rocket, checkpoint death and trampoline, no research scan");
+                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled() && normal.plank_enabled(),
+                      "normal mode includes validated crush, rocket, checkpoint death, trampoline and planks, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
-                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled(),
+                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled(), "INI opt-out blocks all explicit probes");
+                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled(), "INI opt-out blocks all explicit probes");
         }
         constexpr auto trial=select_rumble_mode(true,true,L"23");
         static_assert(trial.mode==23u && trial.checkpoint_death_enabled() &&
                       trial.rocket_enabled() && !trial.crush_enabled() &&
-                      !trial.shell_scan() && !trial.trampoline_enabled() && normal.checkpoint_death_enabled(),
+                      !trial.shell_scan() && !trial.trampoline_enabled() && !trial.plank_enabled() && normal.checkpoint_death_enabled(),
                       "checkpoint death probe uses standard effects without crush");
         static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
-                      !select_rumble_mode(false,true,L"23").crush_enabled(),
+                      !select_rumble_mode(false,true,L"23").crush_enabled() &&
+                      !select_rumble_mode(false,true,L"23").plank_enabled(),
                       "INI opt-out blocks checkpoint-death probe");
         constexpr auto seat=select_rumble_mode(true,true,L"24");
         static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
                       seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
-                      !seat.shell_scan() && !seat.trampoline_enabled(),"chair trial preserves normal gameplay effects");
+                      !seat.shell_scan() && !seat.trampoline_enabled() && !seat.plank_enabled(),"chair trial preserves normal gameplay effects");
         static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
-                      !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled(),
+                      !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled() &&
+                      !select_rumble_mode(false,true,L"24").plank_enabled(),
                       "validated chair is enabled normally and respects master INI");
         for(const auto invalid:{L"",L"0",L"00",L"25",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
                   !selected.crush_enabled() && !selected.shell_scan() &&
-                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled(), "invalid and disabled overrides fail closed");
+                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled(), "invalid and disabled overrides fail closed");
         }
     }
     {
@@ -771,6 +774,92 @@ int main() {
         check(!disabled.update(h,false,true,true),"boundary death disabled baseline");
         h.behaviour=10;
         check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
+    }
+    {
+        static_assert(plank_model_shape(9,1,1,1));
+        static_assert(!plank_model_shape(8,1,1,1) && !plank_model_shape(9,2,1,1));
+        static_assert(plank_dsg_layout(30,9,29,0,28,0));
+        static_assert(!plank_dsg_layout(30,9,28,0,29,0) && !plank_dsg_layout(30,9,29,1,28,0));
+        static_assert(!authenticate_plank_rules(PlankStartRule{},PlankBreakRule{},PlankActivationRule{}));
+        static_assert(plank_report_flags(0x4087u) && !plank_report_flags(0x87u) &&
+                      !plank_report_flags(0x4000u));
+        std::array<std::uint32_t,plank_report_word_count> words{};
+        words[0]=4;words[1]=0x10001;words[11]=0x10000;words[21]=0x20000;
+        words[31]=0x30000;words[41]=0x40000;
+        const auto report=decode_plank_contact_report(words);
+        check(report.valid && report.grounded() && report.surface==0x10001 &&
+              report.previous_surface==4 && report.ground==0x20000 && report.obstacle==0x10000 &&
+              report.wall==0x30000 && report.character==0x40000,"physics report pointer fields");
+        words[1]=4;
+        check(!decode_plank_contact_report(words).grounded(),"stale ground pointer without ground bit");
+        words[1]=0x80000001u;
+        check(!decode_plank_contact_report(words).valid && !decode_plank_contact_report(words).grounded(),
+              "collision error bit invalidates report");
+        words[1]=1;words[21]=0;
+        check(!decode_plank_contact_report(words).grounded(),"missing support pointer");
+        PlankTraceGate gate{};
+        check(gate.update({1,false}),"plank baseline");
+        check(!gate.update({1,false}),"quiet actor silent");
+        check(gate.update({6,true}) && gate.previous().ground_contact,"contact and activation");
+        check(gate.update({5,true}),"new behavior with retained contact");
+        check(!gate.update({5,true}),"stable standing silent");
+        check(gate.update({5,false}),"contact exit");
+        check(gate.update({3,false}),"remote break still logged, not a motor request");
+        check(!gate.update({-1,false}),"invalid state clears baseline");
+        check(gate.update({0,false}),"new baseline after invalid data");
+    }
+    {
+        static_assert(plank_contact_output.low==18724 && plank_contact_output.high==0 &&
+                      plank_contact_output.duration_ms==750);
+        static_assert(plank_rupture_output.low>plank_contact_output.low &&
+                      plank_rupture_output.high>0 && plank_rupture_ms==250);
+        static_assert(!plank_active_behaviour(0) && !plank_active_behaviour(1) &&
+                      !plank_active_behaviour(8) && plank_active_behaviour(3) &&
+                      plank_active_behaviour(5) && plank_active_behaviour(7));
+        constexpr std::uint32_t a=0x10000,b=0x20000;
+        PlankMotorGate gate{};
+        auto poll=[&](unsigned tick,bool contact,std::uint32_t actor,int state,int ray=36) {
+            return gate.update(contact,actor,0u,state,ray,tick);
+        };
+        check(!poll(100,true,a,0).continuous,"stationary plank quiet");
+        check(!poll(120,true,a,1).continuous,"waiting plank quiet");
+        check(poll(140,true,a,5).continuous,"verified active plank standing feedback");
+        check(!poll(160,false,a,5).continuous,"jump or wall-only contact stops");
+        check(poll(180,true,a,3).continuous,"standing on cracking plank");
+        const auto rupture=poll(195,true,a,4);
+        check(rupture.rupture && rupture.continuous && rupture.personal==0u,
+              "native 3 to 4 on same support produces one stronger event");
+        check(!poll(212,true,a,4).rupture,"no duplicate on held state");
+        check(poll(230,true,a,7).continuous,"falling plank still supporting Rayman");
+        poll(250,true,a,3);
+        check(!poll(265,false,a,4).rupture,"jumped away before rupture");
+        check(!poll(282,true,a,4).rupture,"no replay on re-entry");
+        poll(300,true,a,3);
+        check(!poll(316,true,b,4).rupture,"different adjacent plank cannot break from old observation");
+        poll(330,true,a,3);
+        check(!poll(450,true,a,4).rupture,"stale 3 to 4 edge rejected");
+        poll(470,true,a,3);
+        check(!poll(485,true,a,4,21).continuous && !poll(500,true,a,4,21).rupture,
+              "death state suppresses all plank feedback");
+        check(!poll(520,true,a,4,45).continuous,"respawn state silent");
+        check(!poll(536,true,a,4).rupture,"no replay on returning to gameplay");
+        poll(550,true,a,3);
+        gate={};
+        check(!poll(565,true,a,4).rupture,"world reset suppresses rupture replay");
+        // Shared continuous route: cancel before the finite rupture; no
+        // repeated stops while it owns the motor; renew after its window.
+        DcHelicopterReference ref{};
+        const auto low=plank_contact_output;
+        check(ref.update_active(true,1,7,true,low,100).start,"plank starts in shared route");
+        ref.attempted(low,100,true);
+        check(!ref.update_active(true,1,7,true,low,699).start,"plank no redundant refresh");
+        check(ref.update_active(true,1,7,true,low,700).start,"plank 600ms refresh");
+        ref.attempted(low,700,true);
+        check(ref.update_active(true,1,7,false,{},710).stop,"stop before rupture priority");
+        check(!ref.update_active(true,1,7,false,{},750).stop,"no stop during finite pulse");
+        check(ref.update_active(true,1,7,true,low,960).start,"resume if still standing");
+        ref.attempted(low,960,true);
+        check(ref.update_active(false,1,7,false,{},970).stop,"invalidated support stops");
     }
     {
         RumbleImpactPriority priority{};

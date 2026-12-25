@@ -64,16 +64,23 @@ class DcHelicopterReference {
     DcRumbleRenewal renewal_{};
     bool active_=false;
 public:
-    constexpr DcHelicopterReferenceDecision update(bool verified,std::uint32_t scene,
-        std::uint32_t device,int behaviour,DcRumbleOutput output,std::uint32_t now,
-        int target_behaviour=4) noexcept {
+    // A verified non-player contact can share the same single continuous
+    // motor route without pretending its state is a Rayman behaviour.
+    constexpr DcHelicopterReferenceDecision update_active(bool verified,std::uint32_t scene,
+        std::uint32_t device,bool requested,DcRumbleOutput output,std::uint32_t now) noexcept {
         const bool boundary=route_.update(verified,scene,device);
-        const bool active=route_.armed && behaviour==target_behaviour &&
-            (target_behaviour==5 || target_behaviour==4 || target_behaviour==39 || target_behaviour==17 || target_behaviour==19 || target_behaviour==25) && output.valid && !output.stopped();
+        const bool active=route_.armed && requested && output.valid && !output.stopped();
         const bool stop=active_ && (boundary || !active);
         if(boundary || !active)renewal_.reset();
         active_=active;
         return {stop,active && renewal_.due(output,now)};
+    }
+    constexpr DcHelicopterReferenceDecision update(bool verified,std::uint32_t scene,
+        std::uint32_t device,int behaviour,DcRumbleOutput output,std::uint32_t now,
+        int target_behaviour=4) noexcept {
+        return update_active(verified,scene,device,behaviour==target_behaviour &&
+            (target_behaviour==5 || target_behaviour==4 || target_behaviour==39 ||
+             target_behaviour==17 || target_behaviour==19 || target_behaviour==25),output,now);
     }
     constexpr void attempted(DcRumbleOutput output,std::uint32_t now,bool accepted) noexcept {
         renewal_.attempted(output,now,accepted);

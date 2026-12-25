@@ -34,6 +34,12 @@ struct RumbleModeSelection {
     constexpr bool trampoline_enabled() const noexcept {
         return !explicit_probe && mode==22u;
     }
+    // Owner log 20261225-101750 and physical gameplay validation:
+    // use authenticated current support and rupture feedback in normal mode.
+    // Preserve all explicit comparison modes and the master INI opt-out.
+    constexpr bool plank_enabled() const noexcept {
+        return !explicit_probe && mode==22u;
+    }
     // The owner confirmed both checkpoint and zero-HP death in mode 23.
     // Enable that same policy by default; keep explicit modes 1–22 historical.
     constexpr bool checkpoint_death_enabled() const noexcept {

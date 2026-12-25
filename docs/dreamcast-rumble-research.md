@@ -772,3 +772,83 @@ through the death/respawn states. No replay on context/owner changes.
 Keep historical explicit probe modes and the master INI switch intact.
 Log the new event and native death/respawn transitions even after the
 web trace sample budget. Other boundary models remain unverified.
+
+Owner physical validation of the boundary trial (build #2304, log
+20261225-085039): complete scan with 7 webs and 6 boundary actors,
+11 accepted bounce pulses and 5 accepted death pulses with HP unchanged,
+one per native disabled/respawn episode. PR #90 merged.
+
+### Breakable planks — opt-in, read-only contact trace
+
+Owner PC Nave_15.sna (SHA256
+361f3153bd11d6ac26184a72bf028e8f147abcb5df759c60417d9c5dca4cfa57)
+contains 37 STN_planches instances sharing one 9-normal-behaviour
+model and 4 STN_filetGI instances (the latter are not part of the trial).
+Authenticate the three exact normal rules 1, 3 and 6 (9, 19, 15
+nodes inclusive, with native transitions resolving to the same table),
+and the original nine-variable, 30-byte DSG layout. No local scene or
+actor ID authorizes discovery. Independent Dreamcast inventory
+(PLAN.md pinned earlier) reports stronger contact-conditional break
+feedback and a sustained standing-on-plank reflex; the owner's DC
+Nave data are not supplied.
+
+The retail PC common Fix.sna player's dynamics pointer chain and
+collision report pointer at dynamics+0x150, end flags at +12, were
+checked offline against the supplied retail data. The PC collision
+report field layout is cross-referenced against the public DNMRepor.h,
+DNMObsta.h and dnmdynam.h reference at the same pinned revision.
+Only the bounded report header/obstacle/ground/wall/character prefix
+is read (0xa8 bytes). A ground pointer without the current ground
+bit is not contact. Resolve a matching actor or its bounded native
+parent chain; reauthenticate identity before reporting. This is
+diagnostic only: it is not yet a live validation of ground ownership.
+
+With Log=1 and RAYMAN2FIX_PLANK_TRACE=1, share the existing discovery
+walk and its context/epoch guards; collect up to 128 authenticated
+plank candidates, fail closed for the trace on overflow/incomplete
+walk, and sample the native states and contact edges at the pad-poll
+cadence (at most once per 16ms). Separate 900 state and 350 contact
+record budgets. No new motor request, no INI option, no game writes.
+At this initial diagnostic stage, there were no additional plank reads
+when the opt-in trace was not active.
+User test: direct nave_15, step onto a board, wait if possible on it
+until it breaks, then repeat; include jumping away before a board
+breaks. Verify live support pointers and state timing before enabling
+the original-style effects.
+
+### Plank contact feedback — physically validated, standard mode
+
+Owner log 20261225-094304 (build #2306) records six complete inventories
+of 37 candidates, 54 reported grounded-plank contact changes. The PC
+ground field resolves to a physical child (type 8) of the authenticated
+plank; ground bit clears when jumping or contacting its side, while
+the obstacle and character pointers may retain the prior plank.
+Ten 1->5 activation edges with current support, eight 0->3 cracking
+edges with support, six 3->4 rupture edges with support and three
+3->4 edges without support were independently observed. Ground
+contact can change at an adjacent board edge without leaving the
+ground. No position-only trigger is authorized.
+
+The first physical trial used an explicit RAYMAN2FIX_PLANK_RUMBLE=1
+override in standard mode 22. The validated standard policy requests ongoing weak
+(DC reference 20,2 -> SDL 18724/0) only for the current authenticated
+support in behaviours 2..7, not idle/waiting states. A fresh same-board
+3->4 edge with support on both samples (at most 100ms apart) requests
+a single stronger 250ms pulse (DC reference 50,4, translated; PC
+duration chosen for the trial). If contact was already lost, the
+rupture is silent even if a stale obstacle pointer refers to that
+board. No replay on rescan/focus/owner change or death/respawn.
+Reuse the existing single continuous route, explicit stop/restart
+600ms refresh and 750ms watchdog; death/damage take precedence, stop
+the weak feedback before the rupture and resume only if still
+supported after the finite priority window. Sample only current
+support for the motor path, not all distant actors every poll.
+Owner log 20261225-101750 (build #2307) and gameplay validation
+confirm three accepted rupture pulses with current support, two silent
+ruptures without current support, 18 accepted continuous start/refresh
+requests and 13 stops. The ordinary death pulse also remained functional.
+The owner requested integration; standard mode 22 now enables plank
+feedback via Features.GamepadVibration (on by default), with no separate
+INI key or motor trial environment variable. Explicit historical probe
+modes remain unchanged; the master opt-out disables plank feedback.
+RAYMAN2FIX_PLANK_TRACE=1 remains an independent read-only diagnostic.
