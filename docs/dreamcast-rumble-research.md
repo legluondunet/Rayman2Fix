@@ -927,3 +927,33 @@ trial-only motor environment variable. Keep the optional read-only
 RAYMAN2FIX_NET_TRACE diagnostic and historical explicit modes.
 No separate activation pulse; grounded net support is not part
 of the validated attachment effect.
+
+### Moving pontoon — contact/behaviour diagnostic
+
+The independent Dreamcast inventory (Torisutan/rayman2-pc-sdl,
+docs/PLAN.md at 889950e35dd0d968e76615415a8aaaec2b8778ee) describes a
+pontoon reflex with (30,3) on and a stop in the animation/condition
+path. The original DC level bytes are not supplied; do not infer
+a trigger from these names or translate the strength before verifying
+the PC behaviour. The owner's retail PC ly_10 contains four
+OLD_ponton actors (personal 37–40). They share three normal behaviours
+with rule counts 2/1/1, four entire rule shape/scalar fingerprints,
+three live transition targets, and a one-byte boolean declaration.
+Authenticate by the model structure, never the scene or actor ID.
+The four positions are in a line close to one another around
+(-4870,-8550,-8305), below the nearby trampoline elevations.
+The read-only tools/find_pontoon_scenes.py inventories this exact
+model in other owner-held PC SNA files as well.
+
+With Log=1 and RAYMAN2FIX_PONTOON_TRACE=1, use the same bounded
+discovery walk and current native collision report as the planks
+and nets, with separate inventory and reporting budgets.
+Log behaviour and contact edges (including actor identity,
+relative Z, ground and obstacle references, Rayman behaviour).
+No new motor, no gameplay writes, no scene-specific triggers.
+Only this explicit diagnostic activates pontoon discovery/sampling.
+Requested owner test: step onto a moving pontoon, stay through its
+movement/stop, jump away, repeat and send the log. This is a first
+measurement of behaviour/contact; animation-level refinements may
+be necessary if behaviour transitions alone do not identify the
+original DC timing.

@@ -6,6 +6,7 @@
 #include "rayman2fix/boundary_death_policy.hpp"
 #include "rayman2fix/plank_trace_policy.hpp"
 #include "rayman2fix/net_trace_policy.hpp"
+#include "rayman2fix/pontoon_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -779,6 +780,13 @@ int main() {
         check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
     }
     {
+        static_assert(pontoon_model_shape(3,{2,1,1}) && !pontoon_model_shape(4,{2,1,1}) &&
+                      !pontoon_model_shape(3,{1,2,1}));
+        static_assert(pontoon_dsg_layout(1,1,0,2) && !pontoon_dsg_layout(4,1,0,2) &&
+                      !pontoon_dsg_layout(1,2,0,2) && !pontoon_dsg_layout(1,1,1,2) &&
+                      !pontoon_dsg_layout(1,1,0,5));
+        static_assert(!authenticate_pontoon_rules(PontoonIdleRule{},PontoonActivationRule{},
+                                                PontoonMotionRule{},PontoonResetRule{}));
         static_assert(net_model_shape(4,{1,1,1,2}) && !net_model_shape(9,{1,1,1,2}) &&
                       !net_model_shape(4,{1,1,1,1}));
         static_assert(net_dsg_layout(32,4,{0,5,4,5,8,11,20,11}) &&
