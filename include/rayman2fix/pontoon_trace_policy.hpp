@@ -1,5 +1,5 @@
 #pragma once
-#include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/plank_trace_policy.hpp"
 
 namespace r2fix {
 // Owner retail PC ly_10, four instances of the same model. Match the
@@ -21,5 +21,26 @@ constexpr bool pontoon_model_shape(unsigned behaviours,const std::array<unsigned
 }
 constexpr bool pontoon_dsg_layout(unsigned bytes,unsigned count,unsigned offset,unsigned kind) noexcept {
     return bytes==1u && count==1u && offset==0u && kind==2u;
+}
+// First opt-in PC contact trial (owner log 20261225-130857).
+// Both current support and both physical references must resolve to one
+// authenticated actor. The observed contact spans behaviours 1 and 2;
+// behaviour 1 alone is NOT evidence of an active ride. The precise
+// Dreamcast animation-end edge remains to be verified.
+constexpr bool pontoon_support_contact(bool grounded,std::uint32_t surface,int player_b,
+        int ground,int obstacle,int character) noexcept {
+    return grounded && (surface&0x80010011u)==0x00010001u &&
+           plank_player_live(player_b) && ground>=0 && ground==obstacle && ground==character;
+}
+inline constexpr auto pontoon_contact_output=translate_dc_rumble({30,3,0});
+struct PontoonMotorObservation {
+    bool continuous=false;
+    unsigned personal=0;
+    int behaviour=-1;
+};
+constexpr PontoonMotorObservation select_pontoon_contact(bool supported,bool authenticated,
+        unsigned personal,int b) noexcept {
+    return supported && authenticated && (b==1 || b==2)
+        ? PontoonMotorObservation{true,personal,b}:PontoonMotorObservation{};
 }
 } // namespace r2fix

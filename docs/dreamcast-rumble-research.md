@@ -957,3 +957,31 @@ movement/stop, jump away, repeat and send the log. This is a first
 measurement of behaviour/contact; animation-level refinements may
 be necessary if behaviour transitions alone do not identify the
 original DC timing.
+
+### Moving pontoon — opt-in support motor trial
+
+Owner log 20261225-130857, build #2314: complete two inventories of
+four actors; initial 0->1 transitions occur remotely, at horizontal
+distances 57–96 units, so behaviour 1 or proximity alone must not trigger.
+Four exact support episodes: personal 37 (1625 ms), 39 (1953 ms),
+38 (1703 ms), 40 (2281 ms). On report 0x00010001, all three current
+ground, obstacle and character references resolve to the same pontoon.
+Three observed 1->2 transitions follow first touch by 31–47 ms; first
+37 contact is already in 2. State 2 persists on departure; stale
+obstacle/character may persist after the grounded bit clears.
+All four contact episodes are during Rayman behaviours 2/36;
+ordinary static ground and airborne samples occur separately.
+Two death requests with behaviour 10 and one with 21 were accepted.
+
+Trial RAYMAN2FIX_PONTOON_RUMBLE=1, standard mode 22 only with
+Features.GamepadVibration enabled. Current matching ground/obstacle/
+character, observed dynamic grounded bit pattern, authenticated model
+and all four current rules and live Rayman, pontoon behaviour 1 or 2.
+No proximity/idle/stale-pointer/death trigger. Approximate the
+independently reported Dreamcast (30,3) request (SDL low=25679,
+high=2407) via the existing shared continuous route and watchdog;
+stop on loss of this support or gameplay scope. Exact animation-end
+timing is not yet demonstrated: this trial is support-gated, not
+a reproduction of the original reflex condition. RAYMAN2FIX_PONTOON_TRACE=1
+also records custom bits at the observed contact/behaviour edges
+for a future refinement. Other validated motor paths unchanged.

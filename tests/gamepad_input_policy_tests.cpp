@@ -787,6 +787,43 @@ int main() {
                       !pontoon_dsg_layout(1,1,0,5));
         static_assert(!authenticate_pontoon_rules(PontoonIdleRule{},PontoonActivationRule{},
                                                 PontoonMotionRule{},PontoonResetRule{}));
+        static_assert(select_rumble_mode(true,false,L"").pontoon_enabled(true) &&
+                      !select_rumble_mode(true,false,L"").pontoon_enabled(false) &&
+                      !select_rumble_mode(false,false,L"").pontoon_enabled(true) &&
+                      !select_rumble_mode(true,true,L"22").pontoon_enabled(true));
+        static_assert(pontoon_support_contact(true,0x00010001u,36,0,0,0) &&
+                      pontoon_support_contact(true,0x00010001u,2,1,1,1) &&
+                      pontoon_support_contact(true,0x00010001u,1,1,1,1));
+        static_assert(!pontoon_support_contact(false,0x00010001u,2,0,0,0) &&
+                      !pontoon_support_contact(true,0x00010000u,2,0,0,0) &&
+                      !pontoon_support_contact(true,0x00000001u,2,0,0,0) &&
+                      !pontoon_support_contact(true,0x80010001u,2,0,0,0) &&
+                      !pontoon_support_contact(true,0x00010011u,2,0,0,0) &&
+                      !pontoon_support_contact(true,0x00010001u,21,0,0,0) &&
+                      !pontoon_support_contact(true,0x00010001u,10,0,0,0) &&
+                      !pontoon_support_contact(true,0x00010001u,2,-1,-1,-1) &&
+                      !pontoon_support_contact(true,0x00010001u,2,0,1,0) &&
+                      !pontoon_support_contact(true,0x00010001u,2,0,0,1));
+        static_assert(select_pontoon_contact(true,true,37,1).continuous &&
+                      select_pontoon_contact(true,true,37,2).continuous &&
+                      select_pontoon_contact(true,true,37,2).personal==37 &&
+                      !select_pontoon_contact(true,true,37,0).continuous &&
+                      !select_pontoon_contact(true,true,37,3).continuous &&
+                      !select_pontoon_contact(false,true,37,2).continuous &&
+                      !select_pontoon_contact(true,false,37,2).continuous);
+        static_assert(pontoon_contact_output.low==25679 && pontoon_contact_output.high==2407 &&
+                      pontoon_contact_output.duration_ms==750);
+        {
+            DcHelicopterReference pontoon_delivery{};
+            auto action=pontoon_delivery.update_active(true,13,1,true,pontoon_contact_output,100);
+            check(action.start && !action.stop,"pontoon contact starts");
+            pontoon_delivery.attempted(pontoon_contact_output,100,true);
+            action=pontoon_delivery.update_active(true,13,1,true,pontoon_contact_output,700);
+            check(action.start && !action.stop,"pontoon continuous watchdog renewal");
+            pontoon_delivery.attempted(pontoon_contact_output,700,true);
+            action=pontoon_delivery.update_active(true,13,1,false,pontoon_contact_output,716);
+            check(action.stop && !action.start,"pontoon release stops immediately");
+        }
         static_assert(net_model_shape(4,{1,1,1,2}) && !net_model_shape(9,{1,1,1,2}) &&
                       !net_model_shape(4,{1,1,1,1}));
         static_assert(net_dsg_layout(32,4,{0,5,4,5,8,11,20,11}) &&
