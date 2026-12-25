@@ -556,6 +556,24 @@ int main() {
         check(direct_level_name("../bast_22").empty(),"path rejected");
         check(direct_level_name("unknown").empty(),"unknown map rejected");
         check(direct_level_name("learn_10").empty() && direct_level_name("ball").empty(),"special maps excluded");
+        const auto early=direct_level_powers("learn_31");
+        check(!early.grapple && !early.charge && !direct_level_powers("bast_22").grapple,"first-visit Fairy Glade powers unchanged");
+        const auto after_ly=direct_level_powers("Learn_60");
+        check(after_ly.grapple && !after_ly.charge,"grapple acquired before Fairy Glade phase five");
+        for(auto map:{"ski_10","ly_10","glob_30","glob_10"}) {
+            const auto v=direct_level_powers(map);
+            check(v.grapple && !v.charge,"first power only before Canopy gift");
+        }
+        for(auto map:{"Glob_20","nave_10","bast_10","learn_40","ly_20","rhop_10"}) {
+            const auto v=direct_level_powers(map);
+            check(v.grapple && v.charge,"late-map powers follow story order, not file-name order");
+        }
+        check(!direct_level_powers("bonux").grapple && !direct_level_powers("ball").charge &&
+              !direct_level_powers("not-a-map").grapple,"bonus/excluded/unknown not modified");
+        check(direct_power_grant(0x80000004u,kDirectGrappleBit,true)==0x80000044u &&
+              direct_power_grant(0x80400000u,kDirectChargeBit,true)==0x80400000u &&
+              direct_power_grant(0x80400000u,kDirectChargeBit,false)==0x80400000u,
+              "power grants preserve unrelated and already-set bits, never clear");
         DirectLevelGate gate{};
         check(!gate.update(false,0) && !gate.update(true,10) && !gate.update(true,509),"wait stable menu");
         check(!gate.update(false,510) && !gate.update(true,520),"lost eligibility resets timer");

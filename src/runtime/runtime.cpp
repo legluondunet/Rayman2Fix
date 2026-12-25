@@ -5367,9 +5367,12 @@ int intro_next_level_status(std::uintptr_t base) {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
 std::uint32_t sdl_fresh_actions(r2fix::PadContext expected) noexcept;
 #endif
+void direct_level_prepare_powers(std::uintptr_t base,std::string_view target) noexcept;
 // Explicit one-shot test route. RequestLevel is the same deferred
 // engine API used by the existing intro transition. No direct writes to
-// engine state, no save-file edits, and no retry on failed acknowledgement.
+// the engine transition structure or save files, no retry on failed arrival.
+// Once the requested map is live, grant its verified progression powers
+// in the current native story array only.
 bool poll_direct_level_launch() noexcept {
     static const std::string_view target=[]() noexcept -> std::string_view {
         wchar_t raw[30]{};
@@ -5397,9 +5400,11 @@ bool poll_direct_level_launch() noexcept {
         reinterpret_cast<const void*>(base+kLevelNameRva),current,sizeof(current),&got) &&
         got==sizeof(current) && std::memchr(current,0,sizeof(current));
     if(sent) {
-        if(current_ok && r2fix::pad_scene_equal(current,target) && mode==int(kIntroEnginePlaying)) {
+        if(current_ok && r2fix::pad_scene_equal(current,target) && mode==int(kIntroEnginePlaying) &&
+           game_window_is_foreground()) {
             finished=true;
             log_line("RUNTIME-DIRECT-LEVEL: reached requested map in native Playing");
+            direct_level_prepare_powers(base,target);
         } else if(DWORD(now-sent_at)>=20000u) {
             finished=true;
             log_line("RUNTIME-DIRECT-LEVEL: arrival not confirmed; no retry");
@@ -6071,6 +6076,58 @@ bool replay_intro_compare_exchange(std::uintptr_t address,std::uint32_t old_word
         static_cast<LONG>(old_word)))!=old_word)
         return refuse("word-changed-before-exchange");
     return true;
+}
+// The owner retail Fix script associates HANGON with V42 bit 1095
+// and GLOWFIST with V42 bit 1143 (native keyboard actions, procedure 351).
+// Reuse the previously verified 45-word Fix story layout and atomic
+// write guard. Never set other story flags, defaults or initial buffers.
+// Called once, only after this explicit --level request reaches Playing.
+void direct_level_prepare_powers(std::uintptr_t base,std::string_view target) noexcept {
+    const auto plan=r2fix::direct_level_powers(target);
+    const auto report=[&](const char* status,const char* reason,int grapple,int charge) {
+        char msg[250]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-DIRECT-LEVEL-POWERS: target=%s result=%s reason=%s grapple_required=%u charge_required=%u grapple=%d charge=%d current_memory_only=1",
+            target.data(),status,reason,unsigned(plan.grapple),unsigned(plan.charge),grapple,charge);
+        log_line(msg);
+    };
+    if(!plan.grapple && !plan.charge) {
+        report("not-needed","first-visit-or-bonus",-1,-1);return;
+    }
+    if(!game_window_is_foreground() || intro_native_engine_mode(base)!=int(kIntroEnginePlaying) ||
+       g_game_camera_thread_id.load(std::memory_order_acquire)!=GetCurrentThreadId()) {
+        report("refused","arrival-scope",-1,-1);return;
+    }
+    r2fix::ReplayHandoverAudit audit{};
+    const auto anchor=replay_intro_word(base,&audit);
+    const auto words=find_story_words();
+    if(!anchor.address || !words || anchor.address!=words+34u*4u) {
+        report("refused",anchor.address?"story-address-mismatch":audit.reason,-1,-1);return;
+    }
+    std::uint32_t old_grapple=0,old_charge=0;
+    const auto ga=words+r2fix::direct_power_word(r2fix::kDirectGrappleBit)*4u;
+    const auto ca=words+r2fix::direct_power_word(r2fix::kDirectChargeBit)*4u;
+    if(!read_u32(ga,old_grapple) || old_grapple!=anchor.value || !read_u32(ca,old_charge)) {
+        report("refused","power-words-unreadable-or-changed",-1,-1);return;
+    }
+    const auto new_grapple=r2fix::direct_power_grant(old_grapple,r2fix::kDirectGrappleBit,plan.grapple);
+    const auto new_charge=r2fix::direct_power_grant(old_charge,r2fix::kDirectChargeBit,plan.charge);
+    const char* reason="verified";
+    bool ok=true,changed=false;
+    if(new_grapple!=old_grapple) {
+        ok=replay_intro_compare_exchange(ga,old_grapple,new_grapple,&reason);
+        changed=ok;
+    }
+    if(ok && new_charge!=old_charge) {
+        ok=replay_intro_compare_exchange(ca,old_charge,new_charge,&reason);
+        changed=changed||ok;
+    }
+    bool grapple=false,charge=false;
+    const bool gr=game_story_bit(words,r2fix::kDirectGrappleBit,grapple);
+    const bool cr=game_story_bit(words,r2fix::kDirectChargeBit,charge);
+    const bool verified=ok && gr && cr && (!plan.grapple||grapple) && (!plan.charge||charge);
+    report(verified?(changed?"applied":"already-present"):(changed?"partial":"refused"),
+        verified?"verified":(ok?"readback-mismatch":reason),gr?int(grapple):-1,cr?int(charge):-1);
 }
 r2fix::ReplayHandoverWord try_replay_intro_reset(std::uintptr_t base,
                                                 std::uintptr_t legacy_words,int& owner_behavior) {
