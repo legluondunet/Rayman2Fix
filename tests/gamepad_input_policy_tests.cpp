@@ -33,6 +33,36 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        constexpr auto normal=select_rumble_mode(true,false,L"");
+        constexpr auto disabled=select_rumble_mode(false,false,L"");
+        constexpr auto override=select_rumble_mode(true,true,L"22");
+        constexpr auto standard=[](RumbleModeSelection mode) {
+            return mode.mode==22u && !mode.explicit_probe;
+        };
+        constexpr auto release=select_intro_landing_policy(standard(normal),false,0);
+        static_assert(release.motor && release.observe() && !release.trace &&
+                      !release.force_natural_scene(),"landing default works at Log=0 without changing skips");
+        constexpr auto logged=select_intro_landing_policy(standard(normal),true,0);
+        static_assert(logged.motor && !logged.trace && !logged.force_natural_scene(),
+                      "normal logging never changes skip settings");
+        static_assert(!select_intro_landing_policy(standard(disabled),true,0).observe(),
+                      "master switch disables landing observer and motors");
+        static_assert(!select_intro_landing_policy(standard(override),true,0).observe(),
+                      "explicit gameplay override isolates historical probe");
+        constexpr auto diagnostic=select_intro_landing_policy(standard(normal),true,1);
+        static_assert(!diagnostic.motor && diagnostic.trace && diagnostic.force_natural_scene(),
+                      "mode 1 stays read-only and can observe the natural scene");
+        static_assert(!select_intro_landing_policy(standard(normal),false,1).observe(),
+                      "mode 1 cannot emit motors even without logging");
+        constexpr auto trial=select_intro_landing_policy(standard(normal),true,2);
+        static_assert(trial.motor && trial.trace && trial.force_natural_scene(),
+                      "mode 2 retains the confirmed diagnostic path");
+        static_assert(!select_intro_landing_policy(standard(disabled),true,2).motor,
+                      "master switch overrides explicit landing trial");
+        static_assert(!select_intro_landing_policy(standard(override),true,2).motor,
+                      "explicit gameplay override disables intro motors");
+    }
+    {
         const auto initial=[] {return IntroLandingSample{1,2,3985,2000,64.382f,248.707f,32.682f};};
         const auto falling=[] {return IntroLandingSample{1,2,4047,1200,64.382f,248.707f,32.675f};};
         IntroLandingGate gate{};

@@ -556,3 +556,25 @@ a request without replay if delivery is refused. No default change.
 Mode 1 still logs the candidate but does not request motors. This
 trial must be checked visually for synchronization and physical
 strength; it is not asserted to be an authentic Dreamcast amplitude.
+
+
+### Confirmed landing feedback: normal mode
+
+Owner test of CI 2290 (runtime b24c6aff, Xbox 360 045e:028e; log
+20261225-010353): one landing candidate at 5156ms, Z=12.502.
+SDL accepted the single 49152/49152, 250ms request; at 5219ms
+Z=12.128 and settled, then the motor stop was accepted. The owner
+confirmed both synchronization with the visible ground impact and
+suitable intensity/duration on 25 December.
+
+Promote that unchanged effect to the standard vibration policy,
+including with Log=0. No new INI key: Features.GamepadVibration=0
+or an explicit RAYMAN2FIX_RUMBLE_PROBE override suppresses this
+effect. Ordinary launches respect SkipCinematics and
+DisableLearn10Skip unchanged; if the landing is skipped, the full
+observed fall cannot arm the gate. Retain the old explicit landing
+diagnostics (1 read-only, 2 verbose with motors under standard
+rumble policy; natural scene forced only for an explicitly logged
+probe). Ordinary Log=1 records the candidate and the SDL result,
+not the continuous phase trace. No other cinematic rumble access,
+changes to script/story state, or Dreamcast motor authenticity claim.
