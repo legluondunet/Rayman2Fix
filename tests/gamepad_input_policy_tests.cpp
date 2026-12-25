@@ -2,6 +2,7 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_mode_policy.hpp"
+#include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -363,6 +364,22 @@ int main() {
         static_assert(r2fix::select_dc_reference(17,true,true,true,false,true,true,true).output.low==35577);
     }
     {
+        static_assert(!authenticate_dc_trampoline(DcTrampolineOriginal{}));
+        static_assert(trampoline_slot(14,20,24,1)==0 && trampoline_slot(14,20,54,1)==6);
+        static_assert(trampoline_slot(14,20,29,1)==-1 && trampoline_slot(14,21,24,1)==-1 &&
+                      trampoline_slot(14,20,24,2)==-1 && trampoline_slot(15,20,24,1)==-1);
+        constexpr auto ly=pad_playable_scene_id("ly_10");
+        static_assert(trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,1));
+        static_assert(!trampoline_trace_scope(false,true,true,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_trace_scope(true,false,true,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_trace_scope(true,true,false,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::pause_menu,ly,true,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,1,true,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,false,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,0));
+        static_assert(trampoline_trace_near(1600.f,45.f) && trampoline_trace_near(0.f,-45.f) &&
+                      !trampoline_trace_near(1601.f,0.f) && !trampoline_trace_near(0.f,46.f) &&
+                      !trampoline_trace_near(-1.f,0.f));
         static_assert(!r2fix::authenticate_dc_shell_ride(r2fix::DcShellRideOriginal{}));
         static_assert(!r2fix::authenticate_dc_shell_destroy(r2fix::DcShellDestroyOriginal{}));
         constexpr std::array<r2fix::DcPcScriptNode,2> synthetic{{{11,0,1,4},{0,0,0,8}}};

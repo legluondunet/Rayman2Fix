@@ -644,3 +644,31 @@ environment override remains to be physically retested.
 Separately, owner reported the 4:3 transition rectangle after the
 pirate's cinematic seat landing; this is a rendering issue, not a
 rumble change.
+
+## Trampoline webs — Ly_10 read-only event discovery (25 December 2026)
+
+Owner-supplied PC ly_10.sna (SHA256
+2d0030476ea57e25245f7966185d143fc9c0d22195c48845c80522e7e97fe4a1):
+seven live-model candidates named GRP_Toile_Trampoline_I1/I2/I4/I5/I7/I8/I9
+with family/model 14/20 and personal IDs 24,25,26,27,28,44,54.
+Their single normal behaviour has a single 70-node rule including EndTree;
+shape FNV-1a 0x0DABD8D1, scalar 0xBF7826FB. They share a direct world
+parent in the supplied scene. The declared DSG vector (kind 11, offset 8
+in 20-byte buffer, three variables) is a candidate for passive observation,
+not proof of a bounce. Independent public inventory identifies a 70-node
+PC GRP_Toile_Trampoline rule as having a Dreamcast-local vibration site;
+owner Dreamcast Ly_10 data are not currently available, so no claimed
+independent DC command or amplitude verification.
+
+Opt-in RAYMAN2FIX_TRAMPOLINE_TRACE=1 plus Log=1 on ly_10 only:
+authenticated scene, main Rayman, foreground, active SDL controller
+and known trampoline actor identities/rule fingerprints. Bounded complete
+direct-child world walks (16 reports) and cached live candidates while
+the scene/device remain valid. Sample positions and nearest candidate
+within a broad 40-unit horizontal/45-unit vertical window, at most
+every 40ms and 700 lines per process, with vector when valid, Rayman
+behaviour and jump input. No motor output beyond existing standard effects,
+no interpreter hook, game-data write, or new INI key. Nearness and root
+movement alone do not authenticate contact. Owner test: normal gameplay
+mode, slide down the first incline and bounce repeatedly, then supply log
+with observed jump/bounce sequence. No requirement to finish the race.
