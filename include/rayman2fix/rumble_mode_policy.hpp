@@ -28,6 +28,12 @@ struct RumbleModeSelection {
     constexpr bool seat_enabled() const noexcept {
         return (explicit_probe && mode==24u) || (!explicit_probe && mode==22u);
     }
+    // Owner log 20261225-081025 and physical gameplay validation:
+    // keep the same contact feedback in normal mode. Discovery still
+    // authenticates the seven known Ly_10 models before any motor request.
+    constexpr bool trampoline_enabled() const noexcept {
+        return !explicit_probe && mode==22u;
+    }
     // The owner confirmed both checkpoint and zero-HP death in mode 23.
     // Enable that same policy by default; keep explicit modes 1–22 historical.
     constexpr bool checkpoint_death_enabled() const noexcept {

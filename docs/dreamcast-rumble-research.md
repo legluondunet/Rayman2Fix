@@ -644,3 +644,75 @@ environment override remains to be physically retested.
 Separately, owner reported the 4:3 transition rectangle after the
 pirate's cinematic seat landing; this is a rendering issue, not a
 rumble change.
+
+## Trampoline webs — Ly_10 read-only event discovery (25 December 2026)
+
+Owner-supplied PC ly_10.sna (SHA256
+2d0030476ea57e25245f7966185d143fc9c0d22195c48845c80522e7e97fe4a1):
+seven live-model candidates named GRP_Toile_Trampoline_I1/I2/I4/I5/I7/I8/I9
+with family/model 14/20 and personal IDs 24,25,26,27,28,44,54.
+Their single normal behaviour has a single 70-node rule including EndTree;
+shape FNV-1a 0x0DABD8D1, scalar 0xBF7826FB. They share a direct world
+parent in the supplied scene. The declared DSG vector (kind 11, offset 8
+in 20-byte buffer, three variables) is a candidate for passive observation,
+not proof of a bounce. Independent public inventory identifies a 70-node
+PC GRP_Toile_Trampoline rule as having a Dreamcast-local vibration site;
+owner Dreamcast Ly_10 data are not currently available, so no claimed
+independent DC command or amplitude verification.
+
+Opt-in RAYMAN2FIX_TRAMPOLINE_TRACE=1 plus Log=1 on ly_10 only:
+authenticated scene, main Rayman, foreground, active SDL controller
+and known trampoline actor identities/rule fingerprints. Bounded complete
+direct-child world walks (16 reports) and cached live candidates while
+the scene/device remain valid. Sample positions and nearest candidate
+within a broad 40-unit horizontal/45-unit vertical window, at most
+every 40ms and 700 lines per process, with vector when valid, Rayman
+behaviour and jump input. No motor output beyond existing standard effects,
+no interpreter hook, game-data write, or new INI key. Nearness and root
+movement alone do not authenticate contact. Owner test: normal gameplay
+mode, slide down the first incline and bounce repeatedly, then supply log
+with observed jump/bounce sequence. No requirement to finish the race.
+
+### Global native death state and opt-in web bounce trial
+
+Owner log 20261225-075547: three deaths in Ly_10 enter native Rayman
+behaviour 21 for about 1.7 seconds (951708656, 951725921, 951739828 ms)
+while health remains at 12/30. The old HP-loss gate excluded all three.
+The owner DC behaviour inventory independently names this common state
+BNT_RayPafAttendLaMort, with 43/44 representing death fades.
+Standard mode now requests the existing 500ms death effect on entry
+into 21 for the authenticated normal Rayman model, regardless of HP loss,
+with no per-level condition beyond the existing playable-scene guard.
+Do not replay on baselines, death/fade re-entry, context or ownership
+changes; preserve historical explicit probe modes and the master INI.
+The diagnostic now also logs native death-state entry/exit without HP
+changes.
+
+Five recorded nearby web-vector changes coincide with rebound ascent
+(behaviour 26 or 3 then 26); three initial normal jumps show no vector
+change. The correlation is promising, not exact Dreamcast parity.
+RAYMAN2FIX_TRAMPOLINE_PILOT=1 (standard mode, GamepadVibration=1) enables
+a separate finite 160ms contact pilot with provisional SDL strengths
+16000/20000. Sample each authenticated web within the existing broad
+window, require recent descent, a changed nonzero vector, and upward
+jump-state confirmation within 160ms. No replay on retained values,
+ordinary jumps, death, invalid samples or stale context. Death and
+damage retain priority. The Ly_10 scope remains a verification limit
+for the web models only, not for the global death effect. Trace remains
+read-only and optional, and its report budget does not disable the pilot.
+A contact producing an identical vector could be missed; physical
+feedback and broader authentic model discovery are still unverified.
+
+### Owner validation and release promotion
+
+Owner validated physical feedback on build 2300. Log
+20261225-081025 records two accepted 160ms web effects (personal 27,
+952645500 and 952659484 ms) and two accepted 500ms deaths at 12/30 HP
+in behaviour 21. All three live scans matched the seven known webs.
+Promote the identical effect to standard mode 22 without requiring
+RAYMAN2FIX_TRAMPOLINE_PILOT; preserve the master INI and explicit
+historical modes. The 160ms and 16000/20000 strengths are unchanged.
+The authenticated Ly_10 discovery scope remains unchanged until
+generic model discovery across scenes is tested independently;
+the native death-state policy is global. Trace remains optional,
+bounded and independent of motor delivery.

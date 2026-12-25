@@ -2,6 +2,7 @@
 #include "rayman2fix/gamepad_input_policy.hpp"
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_mode_policy.hpp"
+#include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -220,27 +221,27 @@ int main() {
     {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled(), "disabled INI blocks normal vibration");
+                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && normal.crush_enabled() &&
-                      normal.rocket_enabled() && normal.checkpoint_death_enabled(),
-                      "normal mode includes validated crush, rocket and checkpoint death, no research scan");
+                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled(),
+                      "normal mode includes validated crush, rocket, checkpoint death and trampoline, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
-                  !selected.checkpoint_death_enabled() && !selected.seat_enabled(),
+                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled(), "INI opt-out blocks all explicit probes");
+                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled(), "INI opt-out blocks all explicit probes");
         }
         constexpr auto trial=select_rumble_mode(true,true,L"23");
         static_assert(trial.mode==23u && trial.checkpoint_death_enabled() &&
                       trial.rocket_enabled() && !trial.crush_enabled() &&
-                      !trial.shell_scan() && normal.checkpoint_death_enabled(),
+                      !trial.shell_scan() && !trial.trampoline_enabled() && normal.checkpoint_death_enabled(),
                       "checkpoint death probe uses standard effects without crush");
         static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
                       !select_rumble_mode(false,true,L"23").crush_enabled(),
@@ -248,7 +249,7 @@ int main() {
         constexpr auto seat=select_rumble_mode(true,true,L"24");
         static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
                       seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
-                      !seat.shell_scan(),"chair trial preserves normal gameplay effects");
+                      !seat.shell_scan() && !seat.trampoline_enabled(),"chair trial preserves normal gameplay effects");
         static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
                       !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled(),
                       "validated chair is enabled normally and respects master INI");
@@ -256,7 +257,7 @@ int main() {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
                   !selected.crush_enabled() && !selected.shell_scan() &&
-                  !selected.checkpoint_death_enabled(), "invalid and disabled overrides fail closed");
+                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled(), "invalid and disabled overrides fail closed");
         }
     }
     {
@@ -363,6 +364,22 @@ int main() {
         static_assert(r2fix::select_dc_reference(17,true,true,true,false,true,true,true).output.low==35577);
     }
     {
+        static_assert(!authenticate_dc_trampoline(DcTrampolineOriginal{}));
+        static_assert(trampoline_slot(14,20,24,1)==0 && trampoline_slot(14,20,54,1)==6);
+        static_assert(trampoline_slot(14,20,29,1)==-1 && trampoline_slot(14,21,24,1)==-1 &&
+                      trampoline_slot(14,20,24,2)==-1 && trampoline_slot(15,20,24,1)==-1);
+        constexpr auto ly=pad_playable_scene_id("ly_10");
+        static_assert(trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,1));
+        static_assert(!trampoline_trace_scope(false,true,true,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_trace_scope(true,false,true,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_trace_scope(true,true,false,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::pause_menu,ly,true,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,1,true,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,false,1) &&
+                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,0));
+        static_assert(trampoline_trace_near(1600.f,45.f) && trampoline_trace_near(0.f,-45.f) &&
+                      !trampoline_trace_near(1601.f,0.f) && !trampoline_trace_near(0.f,46.f) &&
+                      !trampoline_trace_near(-1.f,0.f));
         static_assert(!r2fix::authenticate_dc_shell_ride(r2fix::DcShellRideOriginal{}));
         static_assert(!r2fix::authenticate_dc_shell_destroy(r2fix::DcShellDestroyOriginal{}));
         constexpr std::array<r2fix::DcPcScriptNode,2> synthetic{{{11,0,1,4},{0,0,0,8}}};
@@ -372,6 +389,32 @@ int main() {
         }();
         static_assert(r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar));
         static_assert(!r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar^1u));
+    }
+    {
+        TrampolineBounceGate gate{};
+        auto sample=[&](unsigned tick,int b,float z,std::array<float,3> v) {
+            return gate.update({true,tick,b,z,v});
+        };
+        // Observed Ly_10 sample transitions, including a one-frame delay
+        // between a vector change in state 3 and the upward state 26.
+        const std::array<float,3> zero{},a{.024f,-1.52f,0.f},b{2.125f,-8.489f,.035f};
+        check(!sample(0,2,-8275.0f,zero),"web baseline silent");
+        check(!sample(46,2,-8276.668f,zero),"descending next to web silent");
+        check(sample(93,26,-8275.635f,a),"bounce with changed web vector");
+        check(!sample(139,26,-8274.6f,a),"no repeated bounce during ascent");
+        check(!sample(185,2,-8275.0f,a),"new descent");
+        check(!sample(231,3,-8276.368f,b),"web vector change while still descending");
+        check(sample(277,26,-8275.352f,b),"upward confirmation emits one pulse");
+        check(!sample(323,26,-8274.0f,b),"held vector silent");
+        check(!sample(369,2,-8275.0f,b),"fall without contact");
+        check(!sample(415,3,-8274.0f,b),"ordinary jump silent");
+        check(!sample(461,21,-8280.0f,b),"death beside web is not bounce");
+        check(!gate.update({}),"context resets web gate");
+        check(!sample(507,26,-8274.0f,a),"resume with retained vector is silent");
+        check(!sample(553,2,-8275.0f,a),"armed before long gap");
+        check(!sample(1000,26,-8274.0f,b),"stale vector transition silent");
+        check(!sample(1046,2,-8275.0f,b),"new descent");
+        check(!sample(1092,26,-8274.0f,zero),"vector clearing not contact");
     }
     {
         constexpr auto normal=select_rumble_mode(true,false,L"");
@@ -589,6 +632,47 @@ int main() {
         check(!zero_only.update(h,false,true),"checkpoint flag alone baseline");
         h.hp=5;h.behaviour=21;
         check(!zero_only.update(h,false,true),"checkpoint flag requires death policy");
+    }
+    {
+        // Ly_10 log 20261225-075547: three deaths in native state 21,
+        // with health remaining 12/30. No scene-specific exception.
+        RumbleDamageGate gate{}, historical{};
+        for(unsigned scene : {1u, 13u, 27u}) {
+            RumbleHealthSample h{scene,100,200,1,12,30,110,2};
+            check(!gate.update(h,true,true,true) && !historical.update(h,true,true),"native-state death baseline");
+            h.behaviour=21;
+            check(gate.update(h,true,true,true) && !historical.update(h,true,true),"death without HP loss");
+            check(!gate.update(h,true,true,true),"held death state silent");
+            h.hp=0;
+            check(!gate.update(h,true,true,true),"HP loss later in the same death silent");
+            h.behaviour=43;
+            check(!gate.update(h,true,true,true),"death fade silent");
+            h.behaviour=44;
+            check(!gate.update(h,true,true,true),"death fade bis silent");
+            h.behaviour=21;
+            check(!gate.update(h,true,true,true),"fade re-entry silent");
+            h.behaviour=0;h.hp=12;
+            check(!gate.update(h,true,true,true),"respawn silent");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"normal jump silent");
+            h.behaviour=21;
+            check(gate.update(h,true,true,true),"second death without HP loss");
+            check(!gate.update({},true,true,true),"context loss silent");
+            check(!gate.update(h,true,true,true),"no replay on resuming in death");
+            h.behaviour=1;
+            check(!gate.update(h,true,true,true),"new life");
+            h.behaviour=21;h.device=2;
+            check(!gate.update(h,true,true,true),"no replay for new controller");
+            h.behaviour=1;
+            check(!gate.update(h,true,true,true),"new owner gameplay");
+            h.behaviour=21;h.scene=scene+100;
+            check(!gate.update(h,true,true,true),"no replay on scene change");
+        }
+        RumbleDamageGate disabled{};
+        RumbleHealthSample h{13,100,200,1,12,30,110,2};
+        check(!disabled.update(h,false,true,true),"death disabled baseline");
+        h.behaviour=21;
+        check(!disabled.update(h,false,true,true),"native-state detection obeys disabled death");
     }
     {
         RumbleImpactPriority priority{};
