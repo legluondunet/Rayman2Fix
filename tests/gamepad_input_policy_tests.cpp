@@ -785,6 +785,38 @@ int main() {
                       !net_dsg_layout(32,9,{0,5,4,5,8,11,20,11}));
         static_assert(!authenticate_net_rules(NetIdleRule{},NetActivationRule{},NetInactiveRule{},
                                                NetMovingRule{},NetAuxiliaryRule{}));
+        static_assert(net_attachment_contact(true,0x00010010u,31,0,0));
+        static_assert(!net_attachment_contact(true,0x00010000u,31,0,0) &&
+                      !net_attachment_contact(true,0x00010011u,31,0,0) &&
+                      !net_attachment_contact(true,0x80010010u,31,0,0) &&
+                      !net_attachment_contact(false,0x00010010u,31,0,0));
+        static_assert(!net_attachment_contact(true,0x00010010u,26,0,0) &&
+                      !net_attachment_contact(true,0x00010010u,2,0,0) &&
+                      !net_attachment_contact(true,0x00010010u,31,-1,-1) &&
+                      !net_attachment_contact(true,0x00010010u,31,0,1));
+        static_assert(select_net_contact(true,true,47,3).continuous &&
+                      select_net_contact(true,true,47,3).personal==47 &&
+                      !select_net_contact(true,true,47,1).continuous &&
+                      !select_net_contact(true,true,47,2).continuous &&
+                      !select_net_contact(false,true,47,3).continuous &&
+                      !select_net_contact(true,false,47,3).continuous);
+        static_assert(net_contact_output.low==18724 && net_contact_output.high==0 &&
+                      net_contact_output.duration_ms==750);
+        // Crossing adjacent active nets keeps one continuous motor route;
+        // a genuinely lost contact cancels, including a stale obstacle.
+        DcHelicopterReference delivery{};
+        auto attached=select_net_contact(true,true,47,3);
+        auto action=delivery.update_active(true,33,1,attached.continuous,net_contact_output,100);
+        check(action.start && !action.stop,"net adhesion starts shared continuous route");
+        delivery.attempted(net_contact_output,100,true);
+        attached=select_net_contact(true,true,48,3);
+        action=delivery.update_active(true,33,1,attached.continuous,net_contact_output,200);
+        check(!action.stop && !action.start,"adjacent active net does not restart before refresh");
+        action=delivery.update_active(true,33,1,attached.continuous,net_contact_output,700);
+        check(action.start && !action.stop,"active net renews after 600 ms");
+        delivery.attempted(net_contact_output,700,true);
+        action=delivery.update_active(true,33,1,false,net_contact_output,720);
+        check(action.stop && !action.start,"attachment loss stops immediately");
     }
     {
         static_assert(plank_model_shape(9,1,1,1));

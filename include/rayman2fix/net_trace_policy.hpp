@@ -26,4 +26,24 @@ constexpr bool net_dsg_layout(unsigned bytes,unsigned count,const std::array<std
            layout[0]==0u && layout[1]==5u && layout[2]==4u && layout[3]==5u &&
            layout[4]==8u && layout[5]==11u && layout[6]==20u && layout[7]==11u;
 }
+// Owner log 20261225-110103: attached Rayman behaviour 31, surface
+// 0x00010010, obstacle and character both identify the same active net.
+// This is an observed PC contact signature, not a decoded condition name.
+// No motor on mere proximity, approach/activation alone or stale pointers.
+constexpr bool net_attachment_contact(bool report,std::uint32_t surface,int player_b,
+                                    int obstacle,int character) noexcept {
+    return report && (surface&0x80000011u)==0x10u && player_b==31 &&
+           obstacle>=0 && obstacle==character;
+}
+inline constexpr auto net_contact_output=translate_dc_rumble({20,2,0});
+struct NetMotorObservation {
+    bool continuous=false;
+    unsigned personal=0;
+    int behaviour=-1;
+};
+constexpr NetMotorObservation select_net_contact(bool current_attachment,bool authenticated,
+                                              unsigned personal,int net_b) noexcept {
+    return current_attachment && authenticated && net_b==3
+        ? NetMotorObservation{true,personal,net_b}:NetMotorObservation{};
+}
 } // namespace r2fix

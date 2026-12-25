@@ -881,3 +881,39 @@ inventory and trace budgets from the validated planks; no new motor
 requests, no gameplay writes, no new options. No extra net actor
 reads in a standard launch. Owner gameplay requested: land on a
 horizontal net, stay on it during movement, jump away, and send log.
+
+### Horizontal-net attachment pilot — physical validation pending
+
+Owner inventory of all 71 PC SNA files: Nave_10 = 6, Nave_15 = 4,
+Nave_20 = 7, total 17, no scan errors. Owner log 20261225-105714
+confirms complete Nave_15 inventories but no net contact. The nearer
+Nave_10 nets are reachable: owner log 20261225-110103 (build #2310)
+records three complete inventories of six nets and two repeated
+activation sequences for personal 47 and 48. Four 1->3 transitions,
+two observed 3->2 transitions. Rayman is below the net at activation
+(relative Z about -2.35). Contact episodes are about 4.7 and 3.3 s;
+the reports show Rayman behaviour 31, surface 0x00010010, ground
+absent, obstacle and character both resolving to the same net.
+The identifiers alternate when crossing adjacent nets. On departure
+the surface clears and Rayman enters behaviour 2 even though the
+old obstacle pointer survives. No ground contact with a net was
+observed. These are native PC observations, not proof of the name of
+the original DC contact condition.
+
+Enable an explicit RAYMAN2FIX_NET_RUMBLE=1 trial only in standard
+mode 22 with the master INI enabled. Require each fresh sample to have
+the observed contact bit with neither ground nor error bit, player
+behaviour 31, both collision references resolving to the same
+authenticated net, and net behaviour 3. Recheck all five native rule
+pointers and actor identity. No waiting/approach-only, proximity,
+or stale-obstacle trigger. No trigger for an unobserved grounded
+net contact in this trial. Use the independent DC ongoing-contact
+reference (20,2 -> SDL 18724/0); no separate activation pulse yet
+because its strength and branch behavior have not been independently
+verified on the owner's source. The motor shares the existing
+continuous route (600ms reset/restart renewal and 750ms watchdog),
+lower priority than player/vehicle effects and finite impacts;
+stop on loss of attachment, focus, scene, pause or controller.
+The same amplitude can remain uninterrupted while crossing adjacent
+active nets. No default change. Verify physical strength and start/end
+timing with the first two nets in Nave_10.
