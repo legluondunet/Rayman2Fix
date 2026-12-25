@@ -5,6 +5,7 @@
 #include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/boundary_death_policy.hpp"
 #include "rayman2fix/plank_trace_policy.hpp"
+#include "rayman2fix/net_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -223,45 +224,47 @@ int main() {
     {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled(), "disabled INI blocks normal vibration");
+                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && normal.crush_enabled() &&
-                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled() && normal.plank_enabled(),
-                      "normal mode includes validated crush, rocket, checkpoint death, trampoline and planks, no research scan");
+                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled() && normal.plank_enabled() && normal.net_enabled(),
+                      "normal mode includes validated crush, rocket, checkpoint death, trampoline, planks and nets, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
-                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled(),
+                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled(), "INI opt-out blocks all explicit probes");
+                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled(), "INI opt-out blocks all explicit probes");
         }
         constexpr auto trial=select_rumble_mode(true,true,L"23");
         static_assert(trial.mode==23u && trial.checkpoint_death_enabled() &&
                       trial.rocket_enabled() && !trial.crush_enabled() &&
-                      !trial.shell_scan() && !trial.trampoline_enabled() && !trial.plank_enabled() && normal.checkpoint_death_enabled(),
+                      !trial.shell_scan() && !trial.trampoline_enabled() && !trial.plank_enabled() && !trial.net_enabled() && normal.checkpoint_death_enabled(),
                       "checkpoint death probe uses standard effects without crush");
         static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
                       !select_rumble_mode(false,true,L"23").crush_enabled() &&
-                      !select_rumble_mode(false,true,L"23").plank_enabled(),
+                      !select_rumble_mode(false,true,L"23").plank_enabled() &&
+                      !select_rumble_mode(false,true,L"23").net_enabled(),
                       "INI opt-out blocks checkpoint-death probe");
         constexpr auto seat=select_rumble_mode(true,true,L"24");
         static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
                       seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
-                      !seat.shell_scan() && !seat.trampoline_enabled() && !seat.plank_enabled(),"chair trial preserves normal gameplay effects");
+                      !seat.shell_scan() && !seat.trampoline_enabled() && !seat.plank_enabled() && !seat.net_enabled(),"chair trial preserves normal gameplay effects");
         static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
                       !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled() &&
-                      !select_rumble_mode(false,true,L"24").plank_enabled(),
+                      !select_rumble_mode(false,true,L"24").plank_enabled() &&
+                      !select_rumble_mode(false,true,L"24").net_enabled(),
                       "validated chair is enabled normally and respects master INI");
         for(const auto invalid:{L"",L"0",L"00",L"25",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
                   !selected.crush_enabled() && !selected.shell_scan() &&
-                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled(), "invalid and disabled overrides fail closed");
+                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled(), "invalid and disabled overrides fail closed");
         }
     }
     {
@@ -774,6 +777,48 @@ int main() {
         check(!disabled.update(h,false,true,true),"boundary death disabled baseline");
         h.behaviour=10;
         check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
+    }
+    {
+        static_assert(net_model_shape(4,{1,1,1,2}) && !net_model_shape(9,{1,1,1,2}) &&
+                      !net_model_shape(4,{1,1,1,1}));
+        static_assert(net_dsg_layout(32,4,{0,5,4,5,8,11,20,11}) &&
+                      !net_dsg_layout(32,4,{0,5,4,5,8,11,20,5}) &&
+                      !net_dsg_layout(30,4,{0,5,4,5,8,11,20,11}) &&
+                      !net_dsg_layout(32,9,{0,5,4,5,8,11,20,11}));
+        static_assert(!authenticate_net_rules(NetIdleRule{},NetActivationRule{},NetInactiveRule{},
+                                               NetMovingRule{},NetAuxiliaryRule{}));
+        static_assert(net_attachment_contact(true,0x00010010u,31,0,0));
+        static_assert(!net_attachment_contact(true,0x00010000u,31,0,0) &&
+                      !net_attachment_contact(true,0x00010011u,31,0,0) &&
+                      !net_attachment_contact(true,0x80010010u,31,0,0) &&
+                      !net_attachment_contact(false,0x00010010u,31,0,0));
+        static_assert(!net_attachment_contact(true,0x00010010u,26,0,0) &&
+                      !net_attachment_contact(true,0x00010010u,2,0,0) &&
+                      !net_attachment_contact(true,0x00010010u,31,-1,-1) &&
+                      !net_attachment_contact(true,0x00010010u,31,0,1));
+        static_assert(select_net_contact(true,true,47,3).continuous &&
+                      select_net_contact(true,true,47,3).personal==47 &&
+                      !select_net_contact(true,true,47,1).continuous &&
+                      !select_net_contact(true,true,47,2).continuous &&
+                      !select_net_contact(false,true,47,3).continuous &&
+                      !select_net_contact(true,false,47,3).continuous);
+        static_assert(net_contact_output.low==18724 && net_contact_output.high==0 &&
+                      net_contact_output.duration_ms==750);
+        // Crossing adjacent active nets keeps one continuous motor route;
+        // a genuinely lost contact cancels, including a stale obstacle.
+        DcHelicopterReference delivery{};
+        auto attached=select_net_contact(true,true,47,3);
+        auto action=delivery.update_active(true,33,1,attached.continuous,net_contact_output,100);
+        check(action.start && !action.stop,"net adhesion starts shared continuous route");
+        delivery.attempted(net_contact_output,100,true);
+        attached=select_net_contact(true,true,48,3);
+        action=delivery.update_active(true,33,1,attached.continuous,net_contact_output,200);
+        check(!action.stop && !action.start,"adjacent active net does not restart before refresh");
+        action=delivery.update_active(true,33,1,attached.continuous,net_contact_output,700);
+        check(action.start && !action.stop,"active net renews after 600 ms");
+        delivery.attempted(net_contact_output,700,true);
+        action=delivery.update_active(true,33,1,false,net_contact_output,720);
+        check(action.stop && !action.start,"attachment loss stops immediately");
     }
     {
         static_assert(plank_model_shape(9,1,1,1));

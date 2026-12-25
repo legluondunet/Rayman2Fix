@@ -852,3 +852,78 @@ feedback via Features.GamepadVibration (on by default), with no separate
 INI key or motor trial environment variable. Explicit historical probe
 modes remain unchanged; the master opt-out disables plank feedback.
 RAYMAN2FIX_PLANK_TRACE=1 remains an independent read-only diagnostic.
+
+### Horizontal nets — explicit read-only contact trace
+
+The same owner PC Nave_15 level contains four STN_filetGI actors (two
+families of instance names, one shared four-normal-behaviour model).
+Five native rules authenticate (34/19/7/89/16 nodes, rule counts
+1/1/1/2), three native transitions resolve to the original table
+(0->1, 1->3, 3->2), and the DSG declaration is 32 bytes / four
+variables (offset/type pairs 0/5, 4/5, 8/11, 20/11).
+No scene or personal number is used to identify the model.
+
+The pinned independent Dreamcast inventory reports a call when the
+net activates and a contact-gated continuous reflex while active.
+The original Dreamcast level bytes are not supplied. Do not assign
+motor timing or strength until the PC activation and contact are
+observed. The nets' PC positions are above the initial planks in
+Nave_15 (around Z=35); the user may prefer a different short route.
+The read-only tools/find_net_scenes.py scan identifies exact matching
+net models from owner-held PC .sna files, without storing game data.
+
+With Log=1 and RAYMAN2FIX_NET_TRACE=1, share the bounded discovery walk
+and the existing current ground/physical-child contact report.
+Sample the net actor behaviours and grounded-contact edges at >=16ms
+intervals. Recheck actor identity on every printed edge and resolve
+only the bounded native physical-child parent chain. Separate
+inventory and trace budgets from the validated planks; no new motor
+requests, no gameplay writes, no new options. At this initial diagnostic stage, there were no extra net actor reads
+in a standard launch. Owner gameplay requested: land on a
+horizontal net, stay on it during movement, jump away, and send log.
+
+### Horizontal-net attachment feedback — physically validated
+
+Owner inventory of all 71 PC SNA files: Nave_10 = 6, Nave_15 = 4,
+Nave_20 = 7, total 17, no scan errors. Owner log 20261225-105714
+confirms complete Nave_15 inventories but no net contact. The nearer
+Nave_10 nets are reachable: owner log 20261225-110103 (build #2310)
+records three complete inventories of six nets and two repeated
+activation sequences for personal 47 and 48. Four 1->3 transitions,
+two observed 3->2 transitions. Rayman is below the net at activation
+(relative Z about -2.35). Contact episodes are about 4.7 and 3.3 s;
+the reports show Rayman behaviour 31, surface 0x00010010, ground
+absent, obstacle and character both resolving to the same net.
+The identifiers alternate when crossing adjacent nets. On departure
+the surface clears and Rayman enters behaviour 2 even though the
+old obstacle pointer survives. No ground contact with a net was
+observed. These are native PC observations, not proof of the name of
+the original DC contact condition.
+
+The first trial used explicit RAYMAN2FIX_NET_RUMBLE=1 in standard
+mode 22 with the master INI enabled. Require each fresh sample to have
+the observed contact bit with neither ground nor error bit, player
+behaviour 31, both collision references resolving to the same
+authenticated net, and net behaviour 3. Recheck all five native rule
+pointers and actor identity. No waiting/approach-only, proximity,
+or stale-obstacle trigger. No trigger for an unobserved grounded
+net contact in this trial. Use the independent DC ongoing-contact
+reference (20,2 -> SDL 18724/0); no separate activation pulse yet
+because its strength and branch behavior have not been independently
+verified on the owner's source. The motor shares the existing
+continuous route (600ms reset/restart renewal and 750ms watchdog),
+lower priority than player/vehicle effects and finite impacts;
+stop on loss of attachment, focus, scene, pause or controller.
+The same amplitude can remain uninterrupted while crossing adjacent
+active nets. Owner log 20261225-112151 (build #2311) and physical
+validation: eleven accepted start/renewal requests, six stop
+requests, both adjacent nets (47/48), no unavailable requests.
+Several short stops/restarts occur at their seam; no smoothing or
+additional policy change is inferred from this log. The owner
+validated the effect and requested integration.
+Promote the unchanged selection and motor parameters to standard
+mode 22, via Features.GamepadVibration (on by default); remove the
+trial-only motor environment variable. Keep the optional read-only
+RAYMAN2FIX_NET_TRACE diagnostic and historical explicit modes.
+No separate activation pulse; grounded net support is not part
+of the validated attachment effect.
