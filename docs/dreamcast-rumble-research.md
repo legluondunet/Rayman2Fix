@@ -1090,3 +1090,31 @@ environment switch; keep optional full read-only remaining-contact
 trace and historical explicit comparison modes. When tracing is off,
 only the climbing-wall family is authenticated by this route.
 Bastion and bridge remain research-only pending physical contacts.
+
+### Nave_10 — bastion and bridge support pilot
+
+The same owner log 20261225-193204 (build #2320) also contains
+three fresh ground contacts on bastion personal 74, all in behaviour
+2 (219 ms, 219 ms and 125 ms), and two on bridge personal 43
+(1547 ms and 1875 ms). Each actual support has surface 0x00010001,
+ground/obstacle/character all resolving to the same authenticated
+actor, and Rayman behaviour 2 or 36. On both objects the obstacle
+and character references linger after jumping: require current ground
+and dynamic surface, plus standing/walking behaviour (1, 2, 36).
+Bastion 1->2 and bridge 8->7 transitions occur before ground contact;
+never start by proximity or state transition alone. Bridge immediately
+progresses 7->6 and later 6->5, including while Rayman remains on it.
+The independent reference reports bridge off at 5->4. In the first
+pilot restrict bastion to the physically observed behaviour 2;
+bridge allows active 7/6/5 and stops on 4 or loss of support.
+Other bastion phases remain unvalidated and may require refinement.
+
+Opt-in RAYMAN2FIX_BASTION_BRIDGE_RUMBLE=1 in ordinary default mode 22,
+respecting Features.GamepadVibration and preserving explicit probes.
+Require authenticated current native actor identity, all original rule
+pointers/counts, and exact support. Use reported Dreamcast (20,2),
+SDL low=18724/high=0, shared continuous delivery and 750 ms watchdog;
+same priority behind player/vehicle/impact and prior contact routes.
+Two separate motor log labels distinguish the models. The optional
+read-only full remaining-contact trace is independent of the pilot.
+Validated wall behaviour is unchanged. No new physical motor validation yet.

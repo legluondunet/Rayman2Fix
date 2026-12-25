@@ -876,6 +876,72 @@ int main() {
             action=update(true,4,982);
             check(action.stop && !action.start,"climbing wall motion end stops");
         }
+        static_assert(select_rumble_mode(true,false,L"").remaining_support_trial_enabled(true) &&
+                      !select_rumble_mode(true,false,L"").remaining_support_trial_enabled(false) &&
+                      !select_rumble_mode(false,false,L"").remaining_support_trial_enabled(true) &&
+                      !select_rumble_mode(true,true,L"22").remaining_support_trial_enabled(true) &&
+                      !select_rumble_mode(false,true,L"22").remaining_support_trial_enabled(true));
+        static_assert(remaining_support_contact(true,0x00010001u,2,0,0,0) &&
+                      remaining_support_contact(true,0x00010001u,36,1,1,1) &&
+                      remaining_support_contact(true,0x00010001u,1,0,0,0));
+        static_assert(!remaining_support_contact(false,0x00010001u,2,0,0,0) &&
+                      !remaining_support_contact(true,0x00000001u,2,0,0,0) &&
+                      !remaining_support_contact(true,0x00010000u,2,0,0,0) &&
+                      !remaining_support_contact(true,0x00010005u,2,0,0,0) &&
+                      !remaining_support_contact(true,0x00010011u,2,0,0,0) &&
+                      !remaining_support_contact(true,0x80010001u,2,0,0,0) &&
+                      !remaining_support_contact(true,0x00010001u,24,0,0,0) &&
+                      !remaining_support_contact(true,0x00010001u,26,0,0,0) &&
+                      !remaining_support_contact(true,0x00010001u,10,0,0,0) &&
+                      !remaining_support_contact(true,0x00010001u,2,-1,-1,-1) &&
+                      !remaining_support_contact(true,0x00010001u,2,0,1,0) &&
+                      !remaining_support_contact(true,0x00010001u,2,0,0,1));
+        constexpr auto bastion=RemainingSupportModel::bastion,bridge=RemainingSupportModel::bridge;
+        static_assert(remaining_support_active(bastion,2) &&
+                      !remaining_support_active(bastion,0) && !remaining_support_active(bastion,1) &&
+                      !remaining_support_active(bastion,3) && !remaining_support_active(bastion,4) &&
+                      !remaining_support_active(bastion,5) && !remaining_support_active(bastion,6));
+        static_assert(remaining_support_active(bridge,5) && remaining_support_active(bridge,6) &&
+                      remaining_support_active(bridge,7) && !remaining_support_active(bridge,8) &&
+                      !remaining_support_active(bridge,4) && !remaining_support_active(bridge,3) &&
+                      !remaining_support_active(bridge,2) && !remaining_support_active(bridge,1) &&
+                      !remaining_support_active(bridge,0) && !remaining_support_active(RemainingSupportModel::none,2));
+        static_assert(select_remaining_support(bastion,true,true,74,2).continuous &&
+                      select_remaining_support(bridge,true,true,43,6).personal==43 &&
+                      select_remaining_support(bridge,true,true,43,6).model==bridge &&
+                      !select_remaining_support(bastion,false,true,74,2).continuous &&
+                      !select_remaining_support(bridge,true,false,43,6).continuous &&
+                      !select_remaining_support(bridge,true,true,43,4).continuous);
+        static_assert(remaining_support_output.low==18724 && remaining_support_output.high==0 &&
+                      remaining_support_output.duration_ms==750);
+        {
+            DcHelicopterReference delivery{};
+            const auto update=[&](RemainingSupportModel model,bool attached,int behaviour,unsigned now) {
+                const auto observation=select_remaining_support(model,attached,true,43,behaviour);
+                return delivery.update_active(true,13,1,observation.continuous,
+                                             remaining_support_output,now);
+            };
+            auto action=update(bastion,false,2,100);
+            check(!action.start && !action.stop,"remote bastion activation is silent");
+            action=update(bastion,true,2,200);
+            check(action.start && !action.stop,"current bastion support starts");
+            delivery.attempted(remaining_support_output,200,true);
+            action=update(bastion,true,2,800);
+            check(action.start && !action.stop,"bastion support renews");
+            delivery.attempted(remaining_support_output,800,true);
+            action=update(bastion,false,2,816);
+            check(action.stop && !action.start,"bastion jump stops");
+            action=update(bridge,false,7,900);
+            check(!action.start && !action.stop,"remote bridge activation stays silent");
+            action=update(bridge,true,6,1000);
+            check(action.start && !action.stop,"crossing moving bridge starts");
+            delivery.attempted(remaining_support_output,1000,true);
+            action=update(bridge,true,5,1600);
+            check(action.start && !action.stop,"bridge final motion phase renews");
+            delivery.attempted(remaining_support_output,1600,true);
+            action=update(bridge,true,4,1616);
+            check(action.stop && !action.start,"bridge motion end stops even on support");
+        }
         static_assert(pontoon_model_shape(3,{2,1,1}) && !pontoon_model_shape(4,{2,1,1}) &&
                       !pontoon_model_shape(3,{1,2,1}));
         static_assert(pontoon_dsg_layout(1,1,0,2) && !pontoon_dsg_layout(4,1,0,2) &&

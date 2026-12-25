@@ -112,4 +112,34 @@ constexpr ClimbingWallMotorObservation select_climbing_wall_contact(bool current
     return current_attachment && authenticated && behaviour==5?
         ClimbingWallMotorObservation{true,personal,behaviour}:ClimbingWallMotorObservation{};
 }
+// Owner log 20261225-193204: bastion and bridge both have fresh
+// dynamic ground report, all three physical references match, and
+// Rayman is standing/walking. A jump with lingering references must
+// not keep the effect alive.
+enum class RemainingSupportModel : unsigned { none=0,bastion=1,bridge=2 };
+constexpr bool remaining_support_contact(bool grounded,std::uint32_t surface,
+        int player_b,int ground,int obstacle,int character) noexcept {
+    return grounded && (surface&0x80010015u)==0x00010001u &&
+        (player_b==1 || player_b==2 || player_b==36) &&
+        ground>=0 && ground==obstacle && ground==character;
+}
+constexpr bool remaining_support_active(RemainingSupportModel model,int behaviour) noexcept {
+    // Limit bastion pilot to the observed contact phase (2).
+    // Bridge's authenticated start 8->7, observed 7->6->5 and
+    // reported stop 5->4 bracket the active phase.
+    return model==RemainingSupportModel::bastion?behaviour==2:
+           model==RemainingSupportModel::bridge?(behaviour>=5 && behaviour<=7):false;
+}
+inline constexpr auto remaining_support_output=translate_dc_rumble({20,2,0});
+struct RemainingSupportMotorObservation {
+    bool continuous=false;
+    RemainingSupportModel model=RemainingSupportModel::none;
+    unsigned personal=0;
+    int behaviour=-1;
+};
+constexpr RemainingSupportMotorObservation select_remaining_support(RemainingSupportModel model,
+        bool supported,bool authenticated,unsigned personal,int behaviour) noexcept {
+    return supported && authenticated && remaining_support_active(model,behaviour)?
+        RemainingSupportMotorObservation{true,model,personal,behaviour}:RemainingSupportMotorObservation{};
+}
 } // namespace r2fix
