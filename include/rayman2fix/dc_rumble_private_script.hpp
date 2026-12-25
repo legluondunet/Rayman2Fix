@@ -52,6 +52,15 @@ constexpr bool authenticate_dc_rocket(const DcRocketOriginal& source) noexcept {
         if(!fp.add(n.value,n.depth,n.type))return false;
     return fp.complete && fp.nodes==87u && fp.shape==0x45707651u && fp.scalar==0xb73ac253u;
 }
+// Retail PC Russian seat rule 25, 50 nodes. DC has 54 nodes:
+// one four-node literal command at the root of the rule.
+using DcSeatOriginal=std::array<DcPcScriptNode,50>;
+constexpr bool authenticate_dc_seat(const DcSeatOriginal& source) noexcept {
+    HelicopterRuleFingerprint fp{};
+    for(const auto& n:source)
+        if(!fp.add(n.value,n.depth,n.type))return false;
+    return fp.complete && fp.nodes==50u && fp.shape==0x98268cd7u && fp.scalar==0x17b75e5fu;
+}
 // Independently matched PC rodeo_10.sna rules: the DC counterparts
 // each add a single four-node command, without altering the shape.
 using DcShellRideOriginal=std::array<DcPcScriptNode,179>;

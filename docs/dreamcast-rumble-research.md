@@ -580,3 +580,42 @@ rumble policy; natural scene forced only for an explicitly logged
 probe). Ordinary Log=1 records the candidate and the SDL result,
 not the continuous phase trace. No other cinematic rumble access,
 changes to script/story state, or Dreamcast motor authenticity claim.
+
+
+## Russian seat ride — original DC rule and explicit mode 24
+
+Re-inventoried the owner's NTSC-U FIX.DAT and LEARN_10.INFO.LOG.
+23 literal procedure-527 commands with the 12-byte node layout
+authenticate in the shared FIX.DAT; no matching literal calls in
+the supplied LEARN_10 or WATER_10 local DATs. The Rayman normal
+behaviour descriptor table has 46 descriptors; the Russian seat
+(BNT_DansLeSiegeRusse) is index 25, descriptor 0x8CD615D4. Its rule
+begins at FIX.DAT offset 0x8971C: 54 nodes including the initial
+root-level command (40,1,0) at node 0, depth 1. Removing that one
+four-node literal call yields a unique 50-node depth/type match in
+the independently decoded retail PC Fix.sna at 0x6BACA5
+(shape FNV-1a 0x98268CD7, scalar 0x17B75E5F).
+The remaining normal-model non-stop commands occur in previously
+covered helicopter, damage, crush, barrel, death and electric rules.
+This is not a full inventory of every level-local script or dynamic
+procedure argument.
+
+Explicit RAYMAN2FIX_RUMBLE_PROBE=24 includes the standard gameplay
+effects and the new chair comparison, no shell discovery scan.
+Authenticate the 50-node PC rule and current main Rayman model;
+select the original start parameters only while native behaviour
+25 is active in foreground gameplay. Translated SDL motor values
+are 6688/2674, 750ms watchdog, renew at 600ms with the previously
+validated explicit stop/restart method for vehicle continuity.
+Suppress during finite impact/death priority, stop on leaving the
+seat, context/scene/device loss, or failed authentication. Bounded
+SEAT-EDGE records for seat_10/seat_11 distinguish actual actor/
+behaviour transitions from motor acceptance; the game files are
+untouched. No default change. The original effect's strength is
+mild; physical perception and synchronization need owner testing.
+This is a behaviour-based reference, not exact Dreamcast frequency
+synthesis or proof of the native script call's runtime cadence.
+
+Test in the first part of Le Toit du Monde (direct seat_10), Log=1,
+GamepadVibration=1, mode 24. Ride the moving chair, check feedback
+throughout, check cessation on pause/end/death and send the log.

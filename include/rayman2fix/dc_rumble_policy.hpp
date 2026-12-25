@@ -50,8 +50,11 @@ struct DcReferenceSelection {
     DcRumbleOutput output{};
 };
 constexpr DcReferenceSelection select_dc_reference(int behaviour,bool helicopter_verified,
-        bool electric_verified,bool strong,bool suppressed,bool crush_verified=false,bool rocket_verified=false,bool softer_helicopter=false) noexcept {
+        bool electric_verified,bool strong,bool suppressed,bool crush_verified=false,bool rocket_verified=false,bool softer_helicopter=false,bool seat_verified=false) noexcept {
     if(suppressed)return {};
+    // Native BNT_DansLeSiegeRusse (25): original root-level (40,1,0).
+    if(behaviour==25 && seat_verified)
+        return {25,translate_dc_rumble({40,1,0})};
     if(behaviour==19 && rocket_verified)
         return {19,translate_dc_rumble({45,2,0})};
     if(behaviour==17 && crush_verified)
