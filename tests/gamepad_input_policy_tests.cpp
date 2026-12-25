@@ -3,6 +3,7 @@
 #include "rayman2fix/rumble_damage_policy.hpp"
 #include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/trampoline_trace_policy.hpp"
+#include "rayman2fix/boundary_death_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -365,18 +366,28 @@ int main() {
     }
     {
         static_assert(!authenticate_dc_trampoline(DcTrampolineOriginal{}));
-        static_assert(trampoline_slot(14,20,24,1)==0 && trampoline_slot(14,20,54,1)==6);
-        static_assert(trampoline_slot(14,20,29,1)==-1 && trampoline_slot(14,21,24,1)==-1 &&
-                      trampoline_slot(14,20,24,2)==-1 && trampoline_slot(15,20,24,1)==-1);
+        static_assert(trampoline_model_shape(1,1) && !trampoline_model_shape(2,1) &&
+                      !trampoline_model_shape(1,0) && !trampoline_model_shape(1,2));
+        static_assert(trampoline_vector_layout(20,3,8,11) &&
+                      !trampoline_vector_layout(20,4,8,11) &&
+                      !trampoline_vector_layout(20,3,4,11) &&
+                      !trampoline_vector_layout(20,3,8,12) &&
+                      !trampoline_vector_layout(24,3,8,11));
         constexpr auto ly=pad_playable_scene_id("ly_10");
-        static_assert(trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,1));
-        static_assert(!trampoline_trace_scope(false,true,true,PadContext::gameplay,ly,true,1) &&
-                      !trampoline_trace_scope(true,false,true,PadContext::gameplay,ly,true,1) &&
-                      !trampoline_trace_scope(true,true,false,PadContext::gameplay,ly,true,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::pause_menu,ly,true,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,1,true,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,false,1) &&
-                      !trampoline_trace_scope(true,true,true,PadContext::gameplay,ly,true,0));
+        static_assert(trampoline_live_scope(true,true,PadContext::gameplay,ly,true,1));
+        static_assert(trampoline_live_scope(true,true,PadContext::gameplay,
+                      pad_playable_scene_id("ly_20"),true,1));
+        static_assert(trampoline_live_scope(true,true,PadContext::gameplay,
+                      pad_playable_scene_id("learn_10"),true,1));
+        static_assert(!trampoline_live_scope(false,true,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_live_scope(true,false,PadContext::gameplay,ly,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::pause_menu,ly,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,0,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,999u,true,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,ly,false,1) &&
+                      !trampoline_live_scope(true,true,PadContext::gameplay,ly,true,0));
+        static_assert(TrampolineBounceObservation{true,0}.requested,
+                      "personal ID zero is not a request sentinel");
         static_assert(trampoline_trace_near(1600.f,45.f) && trampoline_trace_near(0.f,-45.f) &&
                       !trampoline_trace_near(1601.f,0.f) && !trampoline_trace_near(0.f,46.f) &&
                       !trampoline_trace_near(-1.f,0.f));
@@ -389,6 +400,40 @@ int main() {
         }();
         static_assert(r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar));
         static_assert(!r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar^1u));
+    }
+    {
+        TrampolineDiscoveryGate scan{};
+        TrampolineWorldKey key{13,1,0x10000,0x20000,0x30000,0x40000};
+        check(!scan.due(0),"no valid world");
+        check(scan.bind(key) && scan.due(0),"new world scans immediately");
+        scan.attempted(0,true);
+        check(!scan.due(10000) && !scan.bind(key),"complete empty scan is stable");
+        key.scene=14;
+        check(scan.bind(key) && scan.due(10000),"different scene without context loss");
+        scan.attempted(10000,false);
+        check(!scan.due(10999) && scan.due(11000),"incomplete scan throttled");
+        scan.attempted(11000,false);
+        check(scan.due(12000),"third attempt");
+        scan.attempted(12000,false);
+        check(!scan.due(100000),"bounded failures do not rescan forever");
+        key.dynamic=0x50000;
+        check(scan.bind(key) && scan.due(100000),"different roots reset budget");
+        scan.attempted(100000,true);
+        scan.stale(100010);
+        check(!scan.due(101009) && scan.due(101010),"stale actor invalidation throttled");
+        scan.attempted(101010,true);
+        key.ray=0x60000;
+        check(scan.bind(key) && scan.due(101011),"new player resets world");
+        scan.attempted(101011,true);
+        key.device=2;
+        check(scan.bind(key) && scan.due(101012),"new owner resets world");
+        scan.attempted(101012,true);
+        check(scan.bind({}) && !scan.due(101013),"context loss invalidates world");
+        check(scan.bind(key) && scan.due(101014),"resume starts fresh scan");
+        scan.attempted(0xfffffff0u,false);
+        check(!scan.due(0x20u) && scan.due(0x400u),"unsigned scan timer wrap");
+        key.inactive=key.dynamic;
+        check(scan.bind(key) && !scan.due(0x500u),"aliased roots rejected");
     }
     {
         TrampolineBounceGate gate{};
@@ -673,6 +718,59 @@ int main() {
         check(!disabled.update(h,false,true,true),"death disabled baseline");
         h.behaviour=21;
         check(!disabled.update(h,false,true,true),"native-state detection obeys disabled death");
+    }
+    {
+        static_assert(boundary_model_shape(6,1,1));
+        static_assert(!boundary_model_shape(5,1,1) && !boundary_model_shape(6,2,1));
+        static_assert(boundary_flag_layout(57,9,56,0));
+        static_assert(!boundary_flag_layout(57,9,55,0) && !boundary_flag_layout(57,9,56,1));
+        static_assert(!authenticate_boundary_rules(BoundaryDeactivateRule{},BoundaryRespawnRule{}));
+        static_assert(boundary_death_active(10,4,1));
+        static_assert(!boundary_death_active(10,3,1) && !boundary_death_active(10,4,0) &&
+                      !boundary_death_active(2,4,1) && !boundary_death_active(10,4,2));
+        // Reproduce the observed normal jump -> disabled -> init -> init
+        // suite -> control sequence, including delayed producer confirmation.
+        for(unsigned scene : {1u,13u,27u}) {
+            RumbleDamageGate gate{},historical{};
+            RumbleHealthSample h{scene,100,200,1,12,30,110,2};
+            check(!gate.update(h,true,true,true) && !historical.update(h,true,true),"boundary baseline");
+            h.behaviour=10;
+            check(!gate.update(h,true,true,true),"plain disabled state silent");
+            check(!historical.update(h,true,true,false,true),"historical mode unchanged");
+            check(gate.update(h,true,true,true,true),"authenticated delayed boundary death");
+            check(!gate.update(h,true,true,true),"sample gap silent");
+            check(!gate.update(h,true,true,true,true),"pending native flag silent");
+            h.behaviour=21;
+            check(!gate.update(h,true,true,true),"death state in same episode silent");
+            h.behaviour=0;
+            check(!gate.update(h,true,true,true),"checkpoint init silent");
+            h.behaviour=45;
+            check(!gate.update(h,true,true,true),"checkpoint init suite silent");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"new life silent");
+            h.behaviour=10;
+            check(gate.update(h,true,true,true,true),"second boundary death");
+            check(!gate.update({},true,true,true),"context loss silent");
+            check(!gate.update(h,true,true,true,true),"no replay on return in boundary death");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"ordinary gameplay silent");
+            h.behaviour=10;h.device=2;
+            check(!gate.update(h,true,true,true,true),"no replay on controller change");
+            check(!gate.update(h,true,true,true,true),"no delayed replay for new controller");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"control restored");
+            h.behaviour=10;
+            check(!gate.update(h,true,true,true),"ordinary disabled transition");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"ordinary disabled exit");
+            h.behaviour=10;
+            check(gate.update(h,true,true,true,true),"ordinary disabled transition does not prevent real death");
+        }
+        RumbleDamageGate disabled{};
+        RumbleHealthSample h{13,100,200,1,12,30,110,2};
+        check(!disabled.update(h,false,true,true),"boundary death disabled baseline");
+        h.behaviour=10;
+        check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
     }
     {
         RumbleImpactPriority priority{};

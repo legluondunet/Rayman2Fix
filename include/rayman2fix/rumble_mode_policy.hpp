@@ -29,8 +29,8 @@ struct RumbleModeSelection {
         return (explicit_probe && mode==24u) || (!explicit_probe && mode==22u);
     }
     // Owner log 20261225-081025 and physical gameplay validation:
-    // keep the same contact feedback in normal mode. Discovery still
-    // authenticates the seven known Ly_10 models before any motor request.
+    // keep the same contact feedback in normal mode. Discovery authenticates
+    // the same native rule and declaration layout in every playable scene.
     constexpr bool trampoline_enabled() const noexcept {
         return !explicit_probe && mode==22u;
     }
