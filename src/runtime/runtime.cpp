@@ -5555,11 +5555,11 @@ const r2fix::RumbleModeSelection& gamepad_rumble_selection() {
         if(g_log) {
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u net=%u",
                 selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
                 unsigned(g_gamepad_vibration),
                 unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
-                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()));
+                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()),unsigned(selected.net_enabled()));
             log_line(msg);
         }
         return selected;
@@ -7698,13 +7698,6 @@ bool net_trace_requested() noexcept {
     }();
     return enabled;
 }
-bool net_motor_requested() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[2]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_NET_RUMBLE",value,2)==1u && value[0]==L'1';
-    }();
-    return enabled;
-}
 struct PlankTraceActor {
     Jail20TraceActor actor{};
     std::uint32_t family=0,model_id=0,personal=0,start_nodes=0,rupture_nodes=0,activate_nodes=0;
@@ -7747,8 +7740,8 @@ bool authenticate_plank_actor(const Jail20TraceActor& a,PlankTraceActor& out) no
        !jail20_field(a.standard,8,personal))return false;
     out={a,family,model_id,personal,n1,n3,n6,{}};return true;
 }
-// This actor model is collected only for the explicit net diagnostic.
-// Its transitions/DSG are independent from the validated plank motor.
+// Authenticate the net model independently from the plank motor.
+// The two inventories share the bounded discovery walk.
 bool authenticate_net_actor(const Jail20TraceActor& a,PlankTraceActor& out) noexcept {
     if(a.count!=4u || a.table>0xffffffffu-48u)return false;
     std::array<unsigned,4> counts{};
@@ -8788,13 +8781,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     sample.scene_id=scene;
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
     const bool plank_motor=rumble_selection.plank_enabled();
-    const bool net_motor=plank_motor && net_motor_requested();
-    static bool net_config_reported=false;
-    if(!net_config_reported && net_motor_requested() && g_log) {
-        net_config_reported=true;
-        log_line(net_motor?"RUNTIME-NET-RUMBLE-CONFIG: enabled=1 pilot=1":
-                           "RUNTIME-NET-RUMBLE-CONFIG: enabled=0 requires-standard-rumble=1");
-    }
+    const bool net_motor=rumble_selection.net_enabled();
     r2fix::TrampolineBounceObservation trampoline_bounce{};
     r2fix::PlankMotorObservation plank_effect{};
     r2fix::NetMotorObservation net_effect{};
