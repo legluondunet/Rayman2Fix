@@ -927,3 +927,74 @@ trial-only motor environment variable. Keep the optional read-only
 RAYMAN2FIX_NET_TRACE diagnostic and historical explicit modes.
 No separate activation pulse; grounded net support is not part
 of the validated attachment effect.
+
+### Moving pontoon — contact/behaviour diagnostic
+
+The independent Dreamcast inventory (Torisutan/rayman2-pc-sdl,
+docs/PLAN.md at 889950e35dd0d968e76615415a8aaaec2b8778ee) describes a
+pontoon reflex with (30,3) on and a stop in the animation/condition
+path. The original DC level bytes are not supplied; do not infer
+a trigger from these names or translate the strength before verifying
+the PC behaviour. The owner's retail PC ly_10 contains four
+OLD_ponton actors (personal 37–40). They share three normal behaviours
+with rule counts 2/1/1, four entire rule shape/scalar fingerprints,
+three live transition targets, and a one-byte boolean declaration.
+Authenticate by the model structure, never the scene or actor ID.
+The four positions are in a line close to one another around
+(-4870,-8550,-8305), below the nearby trampoline elevations.
+The read-only tools/find_pontoon_scenes.py inventories this exact
+model in other owner-held PC SNA files as well.
+
+With Log=1 and RAYMAN2FIX_PONTOON_TRACE=1, use the same bounded
+discovery walk and current native collision report as the planks
+and nets, with separate inventory and reporting budgets.
+Log behaviour and contact edges (including actor identity,
+relative Z, ground and obstacle references, Rayman behaviour).
+No new motor, no gameplay writes, no scene-specific triggers.
+Only this explicit diagnostic activates pontoon discovery/sampling.
+Requested owner test: step onto a moving pontoon, stay through its
+movement/stop, jump away, repeat and send the log. This is a first
+measurement of behaviour/contact; animation-level refinements may
+be necessary if behaviour transitions alone do not identify the
+original DC timing.
+
+### Moving pontoon — opt-in support motor trial
+
+Owner log 20261225-130857, build #2314: complete two inventories of
+four actors; initial 0->1 transitions occur remotely, at horizontal
+distances 57–96 units, so behaviour 1 or proximity alone must not trigger.
+Four exact support episodes: personal 37 (1625 ms), 39 (1953 ms),
+38 (1703 ms), 40 (2281 ms). On report 0x00010001, all three current
+ground, obstacle and character references resolve to the same pontoon.
+Three observed 1->2 transitions follow first touch by 31–47 ms; first
+37 contact is already in 2. State 2 persists on departure; stale
+obstacle/character may persist after the grounded bit clears.
+All four contact episodes are during Rayman behaviours 2/36;
+ordinary static ground and airborne samples occur separately.
+Two death requests with behaviour 10 and one with 21 were accepted.
+
+Trial RAYMAN2FIX_PONTOON_RUMBLE=1, standard mode 22 only with
+Features.GamepadVibration enabled. Current matching ground/obstacle/
+character, observed dynamic grounded bit pattern, authenticated model
+and all four current rules and live Rayman, pontoon behaviour 1 or 2.
+No proximity/idle/stale-pointer/death trigger. Approximate the
+independently reported Dreamcast (30,3) request (SDL low=25679,
+high=2407) via the existing shared continuous route and watchdog;
+stop on loss of this support or gameplay scope. Exact animation-end
+timing is not yet demonstrated: this trial is support-gated, not
+a reproduction of the original reflex condition. RAYMAN2FIX_PONTOON_TRACE=1
+also records custom bits at the observed contact/behaviour edges
+for a future refinement. Other validated motor paths unchanged.
+
+Owner log 20261225-132132 (build #2315) and physical confirmation:
+all four pontoons produced accepted feedback, 16 start/renewal requests
+(37:4, 39:5, 38:3, 40:4), 3 explicit stops and no unavailable
+requests. Adjacent supported pontoons can share continuous feedback;
+the 39->38 and repeated 38 contact gaps cease feedback. The user
+confirmed both the perceived vibration and its intensity.
+Promote the unchanged support policy and (30,3) translation to
+normal mode 22 via Features.GamepadVibration (on by default); remove
+the trial-only motor environment variable. Preserve explicit
+historical probe modes and the optional read-only pontoon trace.
+The original Dreamcast animation-end edge remains unverified;
+do not claim exact animation timing from these contact logs.
