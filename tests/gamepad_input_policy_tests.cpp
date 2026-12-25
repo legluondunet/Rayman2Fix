@@ -7,6 +7,7 @@
 #include "rayman2fix/plank_trace_policy.hpp"
 #include "rayman2fix/net_trace_policy.hpp"
 #include "rayman2fix/pontoon_trace_policy.hpp"
+#include "rayman2fix/remaining_contact_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -780,6 +781,39 @@ int main() {
         check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
     }
     {
+        static_assert(remaining_model_shape(remaining_contact_models[0],6,{1,1,1,2,1,2}) &&
+                      remaining_model_shape(remaining_contact_models[1],7,{1,1,1,1,1,2,1}) &&
+                      remaining_model_shape(remaining_contact_models[2],9,{1,1,0,2,1,1,2,1,1}));
+        static_assert(!remaining_model_shape(remaining_contact_models[0],6,{1,1,1,1,1,2}) &&
+                      !remaining_model_shape(remaining_contact_models[2],9,{1,1,1,2,1,1,2,1,1}));
+        static_assert(remaining_dsg_layout(remaining_contact_models[0],113,12,0x07e3fe5au) &&
+                      !remaining_dsg_layout(remaining_contact_models[0],113,12,0u) &&
+                      !remaining_dsg_layout(remaining_contact_models[0],112,12,0x07e3fe5au) &&
+                      !remaining_dsg_layout(remaining_contact_models[0],113,11,0x07e3fe5au));
+        static_assert(contact_transition_target(0x10018u,0x10000u,6)==2u &&
+                      contact_transition_target(0x10019u,0x10000u,6)==0xffffffffu &&
+                      contact_transition_target(0x10048u,0x10000u,6)==0xffffffffu &&
+                      contact_transition_target(0xffffu,0x10000u,6)==0xffffffffu);
+        {
+            // Synthetic rule, not game data. Relocated local target retains
+            // fingerprint, changed behaviour/shape/scalar/terminator fails.
+            std::array<DcPcScriptNode,3> nodes{{{7,0,1,4},{0x10018u,0,2,28},{0,0,0,8}}};
+            HelicopterRuleFingerprint fp{};
+            for(auto n:nodes)check(fp.add(n.value,n.depth,n.type),"synthetic contact fingerprint");
+            auto hash=contact_hash_word(contact_hash_word(2166136261u,1),2);
+            const ContactRuleFingerprint spec{3,fp.shape,fp.scalar,hash};
+            check(remaining_rule_matches(spec,nodes.data(),3,0x10000,6),"contact model rule accepted");
+            nodes[1].value=0x20018u;
+            check(remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"contact rule relocation stable");
+            nodes[1].value=0x20024u;
+            check(!remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"wrong transition rejected");
+            nodes[1].value=0x20018u;nodes[0].value=8;
+            check(!remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"scalar mismatch rejected");
+            nodes[0].value=7;nodes[2].value=1;
+            check(!remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"bad terminator rejected");
+            nodes[2].value=0;
+            check(!remaining_rule_matches(spec,nodes.data(),2,0x20000,6),"short rule rejected");
+        }
         static_assert(pontoon_model_shape(3,{2,1,1}) && !pontoon_model_shape(4,{2,1,1}) &&
                       !pontoon_model_shape(3,{1,2,1}));
         static_assert(pontoon_dsg_layout(1,1,0,2) && !pontoon_dsg_layout(4,1,0,2) &&

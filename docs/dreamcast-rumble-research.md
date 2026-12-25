@@ -1018,3 +1018,36 @@ Ly_10 four pontoons and Nave_15 four nets and 37 named planks.
 No decoded blocks or original assets are emitted. Request a candidate
 level SNA to authenticate the native rules before implementing any
 additional runtime feedback.
+
+### Nave_10 — authenticated remaining contact models
+
+Owner's PC inventory across 71 files: Cask_30 (climbing-wall model,
+zero named instances); Nave_10 (four named walls, two named bastions,
+bridge declaration, zero label-pattern instances). The supplied
+Nave_10 resolves a separate bridge actor named STH_pontdroite.
+Module-4 instance/mind association, model ordering and native rule
+transitions agree with the independent Dreamcast inventory. Four
+wall actors (17/22, personal 26,67,83,84), two bastions (21/27,
+74,77), one bridge candidate (19/25,43); IDs are evidence only, not
+runtime selectors. Their rule counts respectively (1,1,1,2,1,2),
+(1,1,1,1,1,2,1), (1,1,0,2,1,1,2,1,1); all original rule fingerprints,
+normalized internal transition targets (external references distinguished),
+and DSG declaration/layout hashes are independently extracted.
+Wall start switch from 2 to 5; bastion 1 to 2; bridge 8 to 7, consistent
+with the reported original reflex-switch sites. Reported off switches
+are 5 to 3, 5 to 4, and 5 to 4 respectively. No live trigger inferred.
+Bridge 43 and bastion 74 positions are close (x/y around -165/39 and
+-158/37), while the four walls are spread across the area.
+
+RAYMAN2FIX_REMAINING_CONTACT_TRACE=1, Log=1: bounded generic discovery
+with separate inventories and budgets for the three families.
+Authenticate complete original rule fingerprints, local transition
+targets and declaration, independent of level and actor ID.
+Record fresh current collision references, ground/wall/obstacle/character,
+behaviour edges, relevant contact-bit and Rayman behaviour changes,
+custom-bit values on edges; no new motor output. Existing motors
+unchanged. No additional authentication/sampling when the trace
+is off. Owner test in Nave_10: climb each reachable moving wall,
+cross the small bastions and bridge if accessible, jump away,
+then send the journal. Only physically reached objects are considered
+validated, not merely those discovered in the inventory.
