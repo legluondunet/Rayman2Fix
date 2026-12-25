@@ -1051,3 +1051,29 @@ is off. Owner test in Nave_10: climb each reachable moving wall,
 cross the small bastions and bridge if accessible, jump away,
 then send the journal. Only physically reached objects are considered
 validated, not merely those discovered in the inventory.
+
+Owner log 20261225-191331 (build #2319): direct-level launch
+successfully grants grapple and charge in current memory, which
+allowed the owner to reach wall personal 26. The trace shows two
+real climbs, with Rayman behaviour 27 and surface 0x00010004 and
+all three current obstacle/wall/character references resolving to
+the same authenticated actor. Wall actor progression 1 -> 2 -> 5
+after approximately 0.85 s; the first active interval lasts over
+five seconds until release. Detached samples retain the old obstacle
+pointer, and one detached sample still has wall bits; require both
+current wall report and Rayman behaviour 27. Wall 5 -> 4 was seen
+after release. No supported bastion contact; bridge 43 changes state
+remotely, so do not activate either model by proximity.
+
+Opt-in RAYMAN2FIX_CLIMBING_WALL_RUMBLE=1 in ordinary default mode 22,
+respecting Features.GamepadVibration and preserving explicit probes.
+Only authenticate the climbing-wall family unless the separate full
+trace is requested. Require live exact attachment, current dynamic
+wall bits, all three matching actor references, authenticated native
+identity and original rule pointers, and wall behaviour 5. Translate
+the reported Dreamcast (20,2) continuous request to SDL low=18724,
+high=0, watchdog=750 ms with refresh through the existing common
+motor route. Stop on release, motion end, pause, scope loss or
+higher-priority effects, including damage/death. Initial activation
+behaviours 1/2, static ropes, bastion and bridge remain silent in
+this trial. No physical rumble validation yet.

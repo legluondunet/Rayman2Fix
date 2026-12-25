@@ -832,6 +832,54 @@ int main() {
             nodes[2].value=0;
             check(!remaining_rule_matches(spec,nodes.data(),2,0x20000,6),"short rule rejected");
         }
+        static_assert(select_rumble_mode(true,false,L"").climbing_wall_trial_enabled(true) &&
+                      !select_rumble_mode(true,false,L"").climbing_wall_trial_enabled(false) &&
+                      !select_rumble_mode(false,false,L"").climbing_wall_trial_enabled(true) &&
+                      !select_rumble_mode(true,true,L"22").climbing_wall_trial_enabled(true));
+        static_assert(climbing_wall_attachment_contact(true,0x00010004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(false,0x00010004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00000004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010000u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010005u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010014u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x80010004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,24,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,27,-1,-1,-1) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,27,0,1,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,27,0,0,1));
+        static_assert(select_climbing_wall_contact(true,true,26,5).continuous &&
+                      select_climbing_wall_contact(true,true,26,5).personal==26 &&
+                      !select_climbing_wall_contact(true,true,26,1).continuous &&
+                      !select_climbing_wall_contact(true,true,26,2).continuous &&
+                      !select_climbing_wall_contact(true,true,26,3).continuous &&
+                      !select_climbing_wall_contact(true,true,26,4).continuous &&
+                      !select_climbing_wall_contact(false,true,26,5).continuous &&
+                      !select_climbing_wall_contact(true,false,26,5).continuous);
+        static_assert(climbing_wall_contact_output.low==18724 && climbing_wall_contact_output.high==0 &&
+                      climbing_wall_contact_output.duration_ms==750);
+        {
+            DcHelicopterReference wall_delivery{};
+            const auto update=[&](bool attached,int behaviour,unsigned now) {
+                const auto observation=select_climbing_wall_contact(attached,true,26,behaviour);
+                return wall_delivery.update_active(true,13,1,observation.continuous,
+                                                   climbing_wall_contact_output,now);
+            };
+            auto action=update(true,2,100);
+            check(!action.start && !action.stop,"climbing wall before motion is silent");
+            action=update(true,5,334);
+            check(action.start && !action.stop,"climbing wall movement starts");
+            wall_delivery.attempted(climbing_wall_contact_output,334,true);
+            action=update(true,5,934);
+            check(action.start && !action.stop,"climbing wall watchdog renewal");
+            wall_delivery.attempted(climbing_wall_contact_output,934,true);
+            action=update(false,5,950);
+            check(action.stop && !action.start,"climbing wall detachment stops during movement");
+            action=update(true,5,966);
+            check(action.start && !action.stop,"climbing wall reattachment restarts");
+            wall_delivery.attempted(climbing_wall_contact_output,966,true);
+            action=update(true,4,982);
+            check(action.stop && !action.start,"climbing wall motion end stops");
+        }
         static_assert(pontoon_model_shape(3,{2,1,1}) && !pontoon_model_shape(4,{2,1,1}) &&
                       !pontoon_model_shape(3,{1,2,1}));
         static_assert(pontoon_dsg_layout(1,1,0,2) && !pontoon_dsg_layout(4,1,0,2) &&

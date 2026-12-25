@@ -3,7 +3,7 @@
 
 namespace r2fix {
 // Independently measured from the owner's PC Nave_10. Hashes and layout
-// only; no original script, name or asset data is embedded. No motor.
+// only; no original script, name or asset data is embedded.
 struct ContactRuleFingerprint {
     unsigned nodes=0;
     std::uint32_t shape=0,scalar=0,transitions=0;
@@ -92,5 +92,24 @@ constexpr bool remaining_rule_matches(const ContactRuleFingerprint& spec,
     const auto& last=nodes[count-1u];
     return fp.complete && last.value==0u && last.depth==0 && last.type==8 &&
         fp.shape==spec.shape && fp.scalar==spec.scalar && transitions==spec.transitions;
+}
+// The PC owner trace identifies a current dynamic wall attachment and
+// the moving wall's active behaviour (5). Do not use lingering obstacle
+// pointers, proximity, or ordinary static climbing as motor evidence.
+constexpr bool climbing_wall_attachment_contact(bool report,std::uint32_t surface,
+        int player_b,int obstacle,int wall,int character) noexcept {
+    return report && (surface&0x80010015u)==0x00010004u &&
+        player_b==27 && obstacle>=0 && obstacle==wall && wall==character;
+}
+inline constexpr auto climbing_wall_contact_output=translate_dc_rumble({20,2,0});
+struct ClimbingWallMotorObservation {
+    bool continuous=false;
+    unsigned personal=0;
+    int behaviour=-1;
+};
+constexpr ClimbingWallMotorObservation select_climbing_wall_contact(bool current_attachment,
+        bool authenticated,unsigned personal,int behaviour) noexcept {
+    return current_attachment && authenticated && behaviour==5?
+        ClimbingWallMotorObservation{true,personal,behaviour}:ClimbingWallMotorObservation{};
 }
 } // namespace r2fix
