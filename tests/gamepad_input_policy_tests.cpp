@@ -807,6 +807,59 @@ int main() {
         check(gate.update({0,false}),"new baseline after invalid data");
     }
     {
+        static_assert(plank_contact_output.low==18724 && plank_contact_output.high==0 &&
+                      plank_contact_output.duration_ms==750);
+        static_assert(plank_rupture_output.low>plank_contact_output.low &&
+                      plank_rupture_output.high>0 && plank_rupture_ms==250);
+        static_assert(!plank_active_behaviour(0) && !plank_active_behaviour(1) &&
+                      !plank_active_behaviour(8) && plank_active_behaviour(3) &&
+                      plank_active_behaviour(5) && plank_active_behaviour(7));
+        constexpr std::uint32_t a=0x10000,b=0x20000;
+        PlankMotorGate gate{};
+        auto poll=[&](unsigned tick,bool contact,std::uint32_t actor,int state,int ray=36) {
+            return gate.update(contact,actor,0u,state,ray,tick);
+        };
+        check(!poll(100,true,a,0).continuous,"stationary plank quiet");
+        check(!poll(120,true,a,1).continuous,"waiting plank quiet");
+        check(poll(140,true,a,5).continuous,"verified active plank standing feedback");
+        check(!poll(160,false,a,5).continuous,"jump or wall-only contact stops");
+        check(poll(180,true,a,3).continuous,"standing on cracking plank");
+        const auto rupture=poll(195,true,a,4);
+        check(rupture.rupture && rupture.continuous && rupture.personal==0u,
+              "native 3 to 4 on same support produces one stronger event");
+        check(!poll(212,true,a,4).rupture,"no duplicate on held state");
+        check(poll(230,true,a,7).continuous,"falling plank still supporting Rayman");
+        poll(250,true,a,3);
+        check(!poll(265,false,a,4).rupture,"jumped away before rupture");
+        check(!poll(282,true,a,4).rupture,"no replay on re-entry");
+        poll(300,true,a,3);
+        check(!poll(316,true,b,4).rupture,"different adjacent plank cannot break from old observation");
+        poll(330,true,a,3);
+        check(!poll(450,true,a,4).rupture,"stale 3 to 4 edge rejected");
+        poll(470,true,a,3);
+        check(!poll(485,true,a,4,21).continuous && !poll(500,true,a,4,21).rupture,
+              "death state suppresses all plank feedback");
+        check(!poll(520,true,a,4,45).continuous,"respawn state silent");
+        check(!poll(536,true,a,4).rupture,"no replay on returning to gameplay");
+        poll(550,true,a,3);
+        gate={};
+        check(!poll(565,true,a,4).rupture,"world reset suppresses rupture replay");
+        // Shared continuous route: cancel before the finite rupture; no
+        // repeated stops while it owns the motor; renew after its window.
+        DcHelicopterReference ref{};
+        const auto low=plank_contact_output;
+        check(ref.update_active(true,1,7,true,low,100).start,"plank starts in shared route");
+        ref.attempted(low,100,true);
+        check(!ref.update_active(true,1,7,true,low,699).start,"plank no redundant refresh");
+        check(ref.update_active(true,1,7,true,low,700).start,"plank 600ms refresh");
+        ref.attempted(low,700,true);
+        check(ref.update_active(true,1,7,false,{},710).stop,"stop before rupture priority");
+        check(!ref.update_active(true,1,7,false,{},750).stop,"no stop during finite pulse");
+        check(ref.update_active(true,1,7,true,low,960).start,"resume if still standing");
+        ref.attempted(low,960,true);
+        check(ref.update_active(false,1,7,false,{},970).stop,"invalidated support stops");
+    }
+    {
         RumbleImpactPriority priority{};
         check(!priority.blocks(true,2,1,100),"idle priority");
         priority.begin(2,1,100,250);

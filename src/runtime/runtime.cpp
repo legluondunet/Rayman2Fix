@@ -7688,13 +7688,21 @@ bool plank_trace_requested() noexcept {
     }();
     return enabled;
 }
+bool plank_motor_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[2]{};
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_PLANK_RUMBLE",value,2)==1u && value[0]==L'1';
+    }();
+    return enabled;
+}
 struct PlankTraceActor {
     Jail20TraceActor actor{};
-    std::uint32_t family=0,model_id=0,personal=0;
+    std::uint32_t family=0,model_id=0,personal=0,start_nodes=0,rupture_nodes=0,activate_nodes=0;
     r2fix::PlankTraceGate gate{};
 };
 struct PlankTraceInventory {
     std::array<PlankTraceActor,128> actors{};
+    r2fix::PlankMotorGate motor_gate{};
     unsigned count=0;
     bool complete=true,contact_seen=false,previous_report=false,previous_grounded=false;
     int previous_ground=-1,previous_obstacle=-1,previous_wall=-1,previous_character=-1;
@@ -7726,7 +7734,7 @@ bool authenticate_plank_actor(const Jail20TraceActor& a,PlankTraceActor& out) no
        !r2fix::authenticate_plank_rules(start,rupture,activate) ||
        !jail20_field(a.standard,0,family) || !jail20_field(a.standard,4,model_id) ||
        !jail20_field(a.standard,8,personal))return false;
-    out={a,family,model_id,personal,{}};return true;
+    out={a,family,model_id,personal,n1,n3,n6,{}};return true;
 }
 bool plank_actor_current(const PlankTraceActor& e,Jail20TraceActor& a) noexcept {
     return jail20_actor(e.actor.so,a) && a.standard==e.actor.standard && a.mind==e.actor.mind &&
@@ -7762,12 +7770,27 @@ int plank_contact_index(const PlankTraceInventory& inventory,std::uint32_t so) n
     }
     return -1;
 }
+r2fix::PlankMotorObservation observe_plank_motor(PlankTraceInventory& inventory,
+        const Jail20TraceActor& player,std::uint32_t now,const r2fix::PlankContactReport& contact,
+        int ground) noexcept {
+    const auto reset=[&] {inventory.motor_gate={};return r2fix::PlankMotorObservation{};};
+    if(!inventory.complete || ground<0 || !contact.grounded())return reset();
+    const auto& e=inventory.actors[unsigned(ground)];
+    Jail20TraceActor a{};
+    std::uint32_t n1=0,n3=0,n6=0;
+    // The current support is an authenticated level actor. Recheck that
+    // its original rules are still the ones verified at discovery.
+    if(!plank_actor_current(e,a) || !jail20_rule(a,1,0,n1) || n1!=e.start_nodes ||
+       !jail20_rule(a,3,0,n3) || n3!=e.rupture_nodes ||
+       !jail20_rule(a,6,0,n6) || n6!=e.activate_nodes)return reset();
+    return inventory.motor_gate.update(true,a.so,e.personal,jail20_behaviour(a),
+                                       jail20_behaviour(player),now);
+}
 void observe_plank_contacts(PlankTraceInventory& inventory,const Jail20TraceActor& player,
-                           std::uint32_t now,std::uint32_t scene) noexcept {
+                           std::uint32_t now,std::uint32_t scene,
+                           const r2fix::PlankContactReport& contact,int ground) noexcept {
     static unsigned reports=0,contact_reports=0;
     if(!inventory.complete || !inventory.count || (reports>=900u && contact_reports>=350u))return;
-    const auto contact=read_plank_contact_report(player);
-    const int ground=contact.grounded()?plank_contact_index(inventory,contact.ground):-1;
     const int obstacle=contact.valid?plank_contact_index(inventory,contact.obstacle):-1;
     const int wall=contact.valid && (contact.surface&4u)?plank_contact_index(inventory,contact.wall):-1;
     const int character=contact.valid?plank_contact_index(inventory,contact.character):-1;
@@ -7876,21 +7899,22 @@ bool find_native_rumble_actors(const r2fix::TrampolineWorldKey& key,const Jail20
 }
 r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fix::PadContext context,
                               std::uint32_t scene,const r2fix::PadSample& sample,bool motor,
-                              bool& boundary_death) noexcept {
-    boundary_death=false;
+                              bool& boundary_death,bool plank_motor,
+                              r2fix::PlankMotorObservation& plank_effect) noexcept {
+    boundary_death=false;plank_effect={};
     static TrampolineActors candidates{};
     static BoundaryDeathActors boundaries{};
     static PlankTraceInventory planks{};
     static std::array<r2fix::TrampolineBounceGate,r2fix::trampoline_max_candidates> gates{};
     static r2fix::TrampolineDiscoveryGate discovery{};
     static unsigned count=0,boundary_count=0,scan_reports=0,reports=0;
-    static std::uint32_t last_sample=0,sample_scene=0,sample_device=0,last_web=0;
-    static bool sampled=false,web_sampled=false;
+    static std::uint32_t last_sample=0,sample_scene=0,sample_device=0,last_web=0,last_plank_trace=0;
+    static bool sampled=false,web_sampled=false,plank_trace_sampled=false;
     const bool trace=trampoline_trace_requested() && g_log;
     const bool plank_trace=plank_trace_requested() && g_log;
     const bool live=r2fix::trampoline_live_scope(trace || motor || plank_trace,
         foreground,context,scene,sample.connected,sample.device_id);
-    const auto reset=[&] {candidates={};boundaries={};planks={};gates={};count=boundary_count=0;web_sampled=false;};
+    const auto reset=[&] {candidates={};boundaries={};planks={};gates={};count=boundary_count=0;web_sampled=plank_trace_sampled=false;};
     if(!live) {
         if(discovery.bind({}))reset();
         sampled=false;sample_scene=sample_device=0;return {};
@@ -7899,7 +7923,10 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
     const auto now=std::uint32_t(GetTickCount());
     // Fast sampling with candidates; no expensive polling in normal
     // levels whose complete scan found no matching trampolines.
-    if(sampled && sample_scene==scene && sample_device==sample.device_id &&
+    // When the pilot has live plank candidates, read the current support
+    // each owner poll; never reuse yesterday's or even the prior poll's
+    // ground pointer to keep a continuous motor active.
+    if(!(plank_motor && planks.count) && sampled && sample_scene==scene && sample_device==sample.device_id &&
        std::uint32_t(now-last_sample)<(plank_trace && planks.count?16u:count?40u:250u))return {};
     sampled=true;last_sample=now;sample_scene=scene;sample_device=sample.device_id;
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
@@ -7919,7 +7946,7 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
         unsigned visited=0;
         const auto started=GetTickCount();
         const bool ok=find_native_rumble_actors(key,player,candidates,count,boundaries,boundary_count,visited,
-                                               plank_trace?&planks:nullptr);
+                                               (plank_trace || plank_motor)?&planks:nullptr);
         discovery.attempted(now,ok);
         gates={};
         if(!ok){reset();}
@@ -7931,15 +7958,23 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
                 unsigned(now),unsigned(scene),unsigned(ok),count,boundary_count,visited,
                 unsigned(GetTickCount()-started));
             log_line(msg);
-            if(plank_trace) {
+            if(plank_trace || plank_motor) {
                 std::snprintf(msg,sizeof(msg),
-                    "RUNTIME-PLANK-SCAN: t_ms=%u scene=%u complete=%u matched=%u visited=%u read-only=1",
-                    unsigned(now),unsigned(scene),unsigned(ok && planks.complete),planks.count,visited);
+                    "RUNTIME-PLANK-SCAN: t_ms=%u scene=%u complete=%u matched=%u visited=%u motor=%u read-only=1",
+                    unsigned(now),unsigned(scene),unsigned(ok && planks.complete),planks.count,visited,unsigned(plank_motor));
                 log_line(msg);
             }
         }
     }
-    if(plank_trace)observe_plank_contacts(planks,player,now,scene);
+    if((plank_trace || plank_motor) && planks.complete && planks.count) {
+        const auto contact=read_plank_contact_report(player);
+        const int ground=contact.grounded()?plank_contact_index(planks,contact.ground):-1;
+        if(plank_motor)plank_effect=observe_plank_motor(planks,player,now,contact,ground);
+        if(plank_trace && (!plank_trace_sampled || std::uint32_t(now-last_plank_trace)>=16u)) {
+            plank_trace_sampled=true;last_plank_trace=now;
+            observe_plank_contacts(planks,player,now,scene,contact,ground);
+        }
+    }
     if(motor && boundary_count)boundary_death=read_boundary_death(boundaries,boundary_count,player);
     if(!count)return {};
     if(web_sampled && std::uint32_t(now-last_web)<40u)return {};
@@ -7996,13 +8031,15 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
 
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
-                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false,bool shell_refresh_enabled=false,unsigned seat_mode=0u) noexcept {
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false,bool shell_refresh_enabled=false,unsigned seat_mode=0u,r2fix::PlankMotorObservation plank={}) noexcept {
     const bool seat_enabled=seat_mode!=0u;
     static r2fix::DcHelicopterReference reference{};
     static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0,last_rocket_nodes=0,last_seat_nodes=0;
     static bool matched=false,electric_matched=false,crush_matched=false,rocket_matched=false,seat_matched=false;
     static int previous_effect=-1;
-    static unsigned reports=0,electric_reports=0,crush_reports=0,rocket_reports=0,shell_reports=0,seat_reports=0,seat_stop_reports=0;
+    static unsigned reports=0,electric_reports=0,crush_reports=0,rocket_reports=0,shell_reports=0,seat_reports=0,seat_stop_reports=0,plank_reports=0,plank_stop_reports=0;
+    static unsigned previous_plank_personal=0;
+    constexpr int plank_effect_tag=100; // delivery tag, not a native behaviour
     static r2fix::DcShellExitGate shell_exit_gate{};
     if(shell_exit)*shell_exit={};
     static Jail20TraceActor shell_cached{};
@@ -8174,13 +8211,19 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
         suppress=suppress || shell_exit->requested();
     }
     const bool shell_accelerating=shell_accel_enabled && shell_live && shell_matched && behaviour==5 && sample.east;
-    const auto selection=shell_live?r2fix::select_dc_shell_reference(behaviour,shell_matched,suppress,shell_accelerating):
+    auto selection=shell_live?r2fix::select_dc_shell_reference(behaviour,shell_matched,suppress,shell_accelerating):
         r2fix::select_dc_reference(behaviour,live && matched,
         electric_live && electric_matched,strong,suppress,crush_live && crush_matched,rocket_live && rocket_matched,softer_helicopter,seat_live && seat_matched);
+    // The shared continuous route owns the motors. Non-player plank
+    // contact is a fallback behind authenticated vehicle/player effects.
+    const bool is_plank=live && plank.continuous && !suppress && !selection.output.valid;
+    if(is_plank)selection={plank_effect_tag,r2fix::plank_contact_output};
     const auto output=selection.output;
     const auto now=std::uint32_t(GetTickCount());
-    const auto action=reference.update((shell_live && shell_matched) || (live && (matched || (electric_live && electric_matched) || (crush_live && crush_matched) || (rocket_live && rocket_matched) || (seat_live && seat_matched))),
-        scene,sample.device_id,behaviour,output,now,selection.behaviour);
+    const bool verified=(shell_live && shell_matched) || (live && (matched || (electric_live && electric_matched) || (crush_live && crush_matched) || (rocket_live && rocket_matched) || (seat_live && seat_matched)));
+    const auto action=is_plank?reference.update_active(true,scene,sample.device_id,true,output,now):
+        reference.update(verified,scene,sample.device_id,behaviour,output,now,selection.behaviour);
+    const bool was_plank=previous_effect==plank_effect_tag;
     const bool was_electric=previous_effect==39;
     const bool is_electric=selection.behaviour==39;
     const bool was_crush=previous_effect==17;
@@ -8193,10 +8236,20 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     const bool is_shell=selection.behaviour==5;
     const unsigned mode=seat_enabled?seat_mode:shell_refresh_enabled?22u:shell_death_enabled?21u:shell_accel_enabled?20u:shell_exit?19u:shell_enabled?18u:softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
     previous_effect=selection.behaviour;
+    const unsigned last_plank_personal=previous_plank_personal;
+    previous_plank_personal=is_plank?plank.personal:0u;
     if(action.stop) {
         pads.cancel_rumble();
+        if(was_plank && g_log && plank_stop_reports<120u) {
+            ++plank_stop_reports;
+            char msg[210]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-PLANK-REFERENCE: action=stop t_ms=%u scene=%u device=%u personal=%u",
+                unsigned(now),unsigned(scene),unsigned(sample.device_id),last_plank_personal);
+            log_line(msg);
+        }
         auto& budget=was_seat?seat_stop_reports:was_shell?shell_reports:was_rocket?rocket_reports:was_crush?crush_reports:was_electric?electric_reports:reports;
-        if(g_log && budget<((was_seat || was_shell || was_electric || was_crush || was_rocket)?120u:240u)) {
+        if(!was_plank && g_log && budget<((was_seat || was_shell || was_electric || was_crush || was_rocket)?120u:240u)) {
             ++budget;
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
@@ -8207,8 +8260,20 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
         }
     }
     if(!action.start)return;
-    const bool ok=pads.rumble_dc(output.low,output.high,(shell_refresh_enabled && is_shell) || is_seat);
+    const bool ok=pads.rumble_dc(output.low,output.high,(shell_refresh_enabled && is_shell) || is_seat || is_plank);
     reference.attempted(output,now,ok);
+    if(is_plank) {
+        if(g_log && plank_reports<240u) {
+            ++plank_reports;
+            char msg[270]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-SDL3-RUMBLE-PLANK-REFERENCE: action=start result=%s t_ms=%u scene=%u device=%u personal=%u behaviour=%d low=%u high=%u duration_ms=750",
+                ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+                plank.personal,plank.behaviour,unsigned(output.low),unsigned(output.high));
+            log_line(msg);
+        }
+        return;
+    }
     auto& budget=is_seat?seat_reports:is_shell?shell_reports:is_rocket?rocket_reports:is_crush?crush_reports:is_electric?electric_reports:reports;
     if(g_log && budget<((is_seat || is_shell || is_electric || is_crush || is_rocket)?120u:240u)) {
         ++budget;
@@ -8587,10 +8652,19 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     auto sample = pads.poll(foreground, context,intro_scope);
     sample.scene_id=scene;
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
+    const bool plank_motor=trampoline_motor && plank_motor_requested();
+    static bool plank_config_reported=false;
+    if(!plank_config_reported && plank_motor_requested() && g_log) {
+        plank_config_reported=true;
+        log_line(plank_motor?"RUNTIME-PLANK-RUMBLE-CONFIG: enabled=1 pilot=1":
+                             "RUNTIME-PLANK-RUMBLE-CONFIG: enabled=0 requires-standard-rumble=1");
+    }
     r2fix::TrampolineBounceObservation trampoline_bounce{};
+    r2fix::PlankMotorObservation plank_effect{};
     bool boundary_death=false;
     if(trampoline_trace_requested() || plank_trace_requested() || trampoline_motor)
-        trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor,boundary_death);
+        trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor,
+                                                 boundary_death,plank_motor,plank_effect);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
     g_controller_connected=sample.connected;
     g_controller_family=pads.family();
@@ -8632,8 +8706,8 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         // the motors. The original modes keep their independent paths.
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
-            blocked || impact.requested || trampoline_bounce.requested,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
-            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u);
+            blocked || impact.requested || trampoline_bounce.requested || plank_effect.rupture,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
+            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u,plank_effect);
         if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
         // reuse the existing death pulse, including its delivery policy.
@@ -8658,6 +8732,24 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                     "RUNTIME-SDL3-RUMBLE-SHELL-IMPACT: result=%s t_ms=%u scene=%u device=%u hp_before=%d hp_after=%d low=%u high=%u duration_ms=%u mode=%u",
                     ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
                     shell_exit.before,shell_exit.after,unsigned(output.low),unsigned(output.high),duration,rumble_probe);
+                log_line(msg);
+            }
+        } else if(!impact.requested && !blocked && plank_effect.rupture) {
+            // Contact must still belong to the same authenticated plank
+            // on the native 3->4 edge. Finite pulse wins over its weak
+            // continuous feedback; death/damage keep their higher priority.
+            constexpr auto output=r2fix::plank_rupture_output;
+            constexpr unsigned duration=r2fix::plank_rupture_ms;
+            const bool ok=pads.rumble(output.low,output.high,duration);
+            if(ok)priority.begin(scene,sample.device_id,now,duration);
+            static unsigned rupture_reports=0;
+            if(g_log && rupture_reports<120u) {
+                ++rupture_reports;
+                char msg[270]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-SDL3-RUMBLE-PLANK-RUPTURE: result=%s t_ms=%u scene=%u device=%u personal=%u low=%u high=%u duration_ms=%u pilot=1",
+                    ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+                    plank_effect.personal,unsigned(output.low),unsigned(output.high),duration);
                 log_line(msg);
             }
         } else if(!impact.requested && !blocked && trampoline_bounce.requested) {

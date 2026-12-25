@@ -56,4 +56,39 @@ public:
                                 next.ground_contact!=old.ground_contact);
     }
 };
+// Owner log 20261225-094304: native 1->5 and 6->5 activation,
+// 0->3 cracking and 3->4 rupture; 2/7 are falling-board states.
+// A stationary board (0/1/8), a wall contact or a stale ground pointer
+// cannot produce the ongoing feedback. A rupture is a fresh same-board
+// 3->4 edge with verified ground contact on both observations.
+constexpr bool plank_active_behaviour(int b) noexcept {
+    return b>=2 && b<=7;
+}
+constexpr bool plank_player_live(int b) noexcept {
+    return b>=0 && b<46 && b!=0 && b!=10 && b!=21 && b!=43 && b!=44 && b!=45;
+}
+inline constexpr unsigned plank_contact_max_gap_ms=100u;
+inline constexpr unsigned plank_rupture_ms=250u;
+inline constexpr auto plank_contact_output=translate_dc_rumble({20,2,0});
+inline constexpr auto plank_rupture_output=translate_dc_rumble({50,4,0});
+struct PlankMotorObservation {
+    bool continuous=false,rupture=false;
+    unsigned personal=0;
+    int behaviour=-1;
+};
+class PlankMotorGate {
+    std::uint32_t actor_=0,tick_=0;
+    int behaviour_=-1;
+public:
+    constexpr PlankMotorObservation update(bool supported,std::uint32_t actor,
+        unsigned personal,int b,int player_b,std::uint32_t now) noexcept {
+        if(!supported || actor<0x10000u || b<0 || b>=9 || !plank_player_live(player_b)) {
+            actor_=tick_=0;behaviour_=-1;return {};
+        }
+        const bool same=actor_==actor && std::uint32_t(now-tick_)<=plank_contact_max_gap_ms;
+        const bool rupture=same && behaviour_==3 && b==4;
+        actor_=actor;tick_=now;behaviour_=b;
+        return {plank_active_behaviour(b),rupture,personal,b};
+    }
+};
 } // namespace r2fix

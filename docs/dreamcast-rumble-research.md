@@ -814,3 +814,33 @@ User test: direct nave_15, step onto a board, wait if possible on it
 until it breaks, then repeat; include jumping away before a board
 breaks. Verify live support pointers and state timing before enabling
 the original-style effects.
+
+### Plank contact pilot (physical motor validation pending)
+
+Owner log 20261225-094304 (build #2306) records six complete inventories
+of 37 candidates, 54 reported grounded-plank contact changes. The PC
+ground field resolves to a physical child (type 8) of the authenticated
+plank; ground bit clears when jumping or contacting its side, while
+the obstacle and character pointers may retain the prior plank.
+Ten 1->5 activation edges with current support, eight 0->3 cracking
+edges with support, six 3->4 rupture edges with support and three
+3->4 edges without support were independently observed. Ground
+contact can change at an adjacent board edge without leaving the
+ground. No position-only trigger is authorized.
+
+An explicit RAYMAN2FIX_PLANK_RUMBLE=1 trial in standard mode 22
+(master INI opt-out remains authoritative) requests ongoing weak
+(DC reference 20,2 -> SDL 18724/0) only for the current authenticated
+support in behaviours 2..7, not idle/waiting states. A fresh same-board
+3->4 edge with support on both samples (at most 100ms apart) requests
+a single stronger 250ms pulse (DC reference 50,4, translated; PC
+duration chosen for the trial). If contact was already lost, the
+rupture is silent even if a stale obstacle pointer refers to that
+board. No replay on rescan/focus/owner change or death/respawn.
+Reuse the existing single continuous route, explicit stop/restart
+600ms refresh and 750ms watchdog; death/damage take precedence, stop
+the weak feedback before the rupture and resume only if still
+supported after the finite priority window. Sample only current
+support for the motor path, not all distant actors every poll.
+Separate opt-in plank trace remains available. No standard default
+change; physical test required for perceived timing and intensity.
