@@ -231,7 +231,7 @@ int main() {
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
-                  !selected.checkpoint_death_enabled(),
+                  !selected.checkpoint_death_enabled() && !selected.seat_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
@@ -245,7 +245,14 @@ int main() {
         static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
                       !select_rumble_mode(false,true,L"23").crush_enabled(),
                       "INI opt-out blocks checkpoint-death probe");
-        for(const auto invalid:{L"",L"0",L"00",L"24",L"99",L"222",L" 22",L"22x",L"abc"}) {
+        constexpr auto seat=select_rumble_mode(true,true,L"24");
+        static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
+                      seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
+                      !seat.shell_scan(),"chair trial preserves normal gameplay effects");
+        static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
+                      !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled(),
+                      "validated chair is enabled normally and respects master INI");
+        for(const auto invalid:{L"",L"0",L"00",L"25",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
                   !selected.crush_enabled() && !selected.shell_scan() &&
@@ -386,6 +393,32 @@ int main() {
         check(ref.update(true,31,1,19,rocket.output,700,19).start,"rocket renewal");
         check(ref.update(true,31,1,0,{},701,-1).stop,"rocket exit stops");
         check(!ref.update(false,31,1,19,rocket.output,702,19).start,"rocket unauthenticated");
+    }
+    {
+        constexpr auto seat=select_dc_reference(25,false,false,true,false,false,false,true,true);
+        static_assert(seat.behaviour==25 && seat.output.valid &&
+                      seat.output.low==6688 && seat.output.high==2674 && seat.output.duration_ms==750);
+        static_assert(!select_dc_reference(25,true,true,true,false,true,true,true,false).output.valid);
+        static_assert(!select_dc_reference(25,true,true,true,true,true,true,true,true).output.valid);
+        static_assert(!select_dc_reference(0,false,false,true,false,false,false,true,true).output.valid);
+        static_assert(!authenticate_dc_seat(DcSeatOriginal{}));
+        DcHelicopterReference ref{};
+        const auto scene=pad_playable_scene_id("seat_10");
+        auto decision=ref.update(true,scene,1,25,seat.output,100,25);
+        check(decision.start && !decision.stop,"seat entry");
+        ref.attempted(seat.output,100,true);
+        check(!ref.update(true,scene,1,25,seat.output,699,25).start,"seat bounded renewal");
+        check(ref.update(true,scene,1,25,seat.output,700,25).start,"seat renewal");
+        ref.attempted(seat.output,700,true);
+        check(ref.update(true,scene,1,0,{},701,-1).stop,"seat exit stops");
+        check(!ref.update(false,scene,1,25,seat.output,702,25).start,"seat unauthenticated");
+        check(ref.update(true,scene,1,25,seat.output,703,25).start,"seat reentry");
+        ref.attempted(seat.output,703,true);
+        check(ref.update(false,scene,1,25,seat.output,704,25).stop,"seat loss of eligibility stops");
+        check(ref.update(true,scene,1,25,seat.output,705,25).start,"seat restart");
+        ref.attempted(seat.output,705,true);
+        const auto switched=ref.update(true,scene,2,25,seat.output,706,25);
+        check(switched.stop && switched.start,"seat device change discards previous output");
     }
     {
         constexpr auto normal=select_rumble_mode(true,false,L"");
