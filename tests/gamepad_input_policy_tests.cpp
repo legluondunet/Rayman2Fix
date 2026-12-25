@@ -391,6 +391,32 @@ int main() {
         static_assert(!r2fix::authenticate_shell_rule(synthetic,fingerprint.shape,fingerprint.scalar^1u));
     }
     {
+        TrampolineBounceGate gate{};
+        auto sample=[&](unsigned tick,int b,float z,std::array<float,3> v) {
+            return gate.update({true,tick,b,z,v});
+        };
+        // Observed Ly_10 sample transitions, including a one-frame delay
+        // between a vector change in state 3 and the upward state 26.
+        const std::array<float,3> zero{},a{.024f,-1.52f,0.f},b{2.125f,-8.489f,.035f};
+        check(!sample(0,2,-8275.0f,zero),"web baseline silent");
+        check(!sample(46,2,-8276.668f,zero),"descending next to web silent");
+        check(sample(93,26,-8275.635f,a),"bounce with changed web vector");
+        check(!sample(139,26,-8274.6f,a),"no repeated bounce during ascent");
+        check(!sample(185,2,-8275.0f,a),"new descent");
+        check(!sample(231,3,-8276.368f,b),"web vector change while still descending");
+        check(sample(277,26,-8275.352f,b),"upward confirmation emits one pulse");
+        check(!sample(323,26,-8274.0f,b),"held vector silent");
+        check(!sample(369,2,-8275.0f,b),"fall without contact");
+        check(!sample(415,3,-8274.0f,b),"ordinary jump silent");
+        check(!sample(461,21,-8280.0f,b),"death beside web is not bounce");
+        check(!gate.update({}),"context resets web gate");
+        check(!sample(507,26,-8274.0f,a),"resume with retained vector is silent");
+        check(!sample(553,2,-8275.0f,a),"armed before long gap");
+        check(!sample(1000,26,-8274.0f,b),"stale vector transition silent");
+        check(!sample(1046,2,-8275.0f,b),"new descent");
+        check(!sample(1092,26,-8274.0f,zero),"vector clearing not contact");
+    }
+    {
         constexpr auto normal=select_rumble_mode(true,false,L"");
         constexpr auto rocket=r2fix::select_dc_reference(19,false,false,true,false,
             normal.crush_enabled(),normal.rocket_enabled(),true);
@@ -606,6 +632,47 @@ int main() {
         check(!zero_only.update(h,false,true),"checkpoint flag alone baseline");
         h.hp=5;h.behaviour=21;
         check(!zero_only.update(h,false,true),"checkpoint flag requires death policy");
+    }
+    {
+        // Ly_10 log 20261225-075547: three deaths in native state 21,
+        // with health remaining 12/30. No scene-specific exception.
+        RumbleDamageGate gate{}, historical{};
+        for(unsigned scene : {1u, 13u, 27u}) {
+            RumbleHealthSample h{scene,100,200,1,12,30,110,2};
+            check(!gate.update(h,true,true,true) && !historical.update(h,true,true),"native-state death baseline");
+            h.behaviour=21;
+            check(gate.update(h,true,true,true) && !historical.update(h,true,true),"death without HP loss");
+            check(!gate.update(h,true,true,true),"held death state silent");
+            h.hp=0;
+            check(!gate.update(h,true,true,true),"HP loss later in the same death silent");
+            h.behaviour=43;
+            check(!gate.update(h,true,true,true),"death fade silent");
+            h.behaviour=44;
+            check(!gate.update(h,true,true,true),"death fade bis silent");
+            h.behaviour=21;
+            check(!gate.update(h,true,true,true),"fade re-entry silent");
+            h.behaviour=0;h.hp=12;
+            check(!gate.update(h,true,true,true),"respawn silent");
+            h.behaviour=2;
+            check(!gate.update(h,true,true,true),"normal jump silent");
+            h.behaviour=21;
+            check(gate.update(h,true,true,true),"second death without HP loss");
+            check(!gate.update({},true,true,true),"context loss silent");
+            check(!gate.update(h,true,true,true),"no replay on resuming in death");
+            h.behaviour=1;
+            check(!gate.update(h,true,true,true),"new life");
+            h.behaviour=21;h.device=2;
+            check(!gate.update(h,true,true,true),"no replay for new controller");
+            h.behaviour=1;
+            check(!gate.update(h,true,true,true),"new owner gameplay");
+            h.behaviour=21;h.scene=scene+100;
+            check(!gate.update(h,true,true,true),"no replay on scene change");
+        }
+        RumbleDamageGate disabled{};
+        RumbleHealthSample h{13,100,200,1,12,30,110,2};
+        check(!disabled.update(h,false,true,true),"death disabled baseline");
+        h.behaviour=21;
+        check(!disabled.update(h,false,true,true),"native-state detection obeys disabled death");
     }
     {
         RumbleImpactPriority priority{};

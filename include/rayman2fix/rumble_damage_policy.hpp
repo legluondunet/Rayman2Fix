@@ -19,7 +19,8 @@ class RumbleDamageGate {
     bool checkpoint_death_sent_=false;
 public:
     constexpr bool update(RumbleHealthSample next, bool include_death=false,
-                          bool include_checkpoint_death=false) noexcept {
+                          bool include_checkpoint_death=false,
+                          bool include_state_death=false) noexcept {
         if(!next.valid()) { previous_={}; fatal_hit_pending_=checkpoint_death_sent_=false; return false; }
         const auto old=previous_;
         previous_=next;
@@ -30,6 +31,16 @@ public:
             old.max_hp==next.max_hp && old.cap==next.cap;
         if(!same) {fatal_hit_pending_=checkpoint_death_sent_=false;return false;}
         const bool loss=old.hp>next.hp;
+        // Standard gameplay: the authenticated common Rayman model's
+        // BNT_RayPafAttendLaMort (21) is a death even if HP is unchanged.
+        // Never replay during the two native death fade states or on a
+        // baseline after changing actors, scenes, devices or context.
+        if(include_death && include_state_death && next.behaviour==21) {
+            fatal_hit_pending_=false;
+            const bool entered=old.behaviour!=21 && old.behaviour!=43 && old.behaviour!=44;
+            checkpoint_death_sent_=true;
+            return entered;
+        }
         // A lethal environmental hazard may take HP but return Rayman to
         // a checkpoint without exhausting his health. Only an observed
         // HP loss on entry into the native death state is eligible.

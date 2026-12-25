@@ -7188,7 +7188,8 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
                               std::uint32_t scene,const r2fix::PadSample& sample,
                               r2fix::SdlGamepads& pads,bool pilot,bool include_death=false,
                               RumbleImpactRequest* deferred=nullptr,
-                              bool include_checkpoint_death=false) noexcept {
+                              bool include_checkpoint_death=false,
+                              bool include_state_death=false) noexcept {
     struct Observation {
         std::uint32_t scene=0,so=0,model=0;
         int hp=-1,max=-1,cap=-1,behaviour=-1;
@@ -7230,8 +7231,8 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
         if(family==0 && model==0 && personal==0 && actor.count==46 &&
            sample.connected && sample.device_id)
             health={scene,ray,actor.model,sample.device_id,int(hp),int(max_hp),int(cap),behaviour};
-        const bool requested=damage_gate.update(health,include_death,include_checkpoint_death);
-        death_requested=requested && (hp==0 || (include_checkpoint_death && behaviour==21));
+        const bool requested=damage_gate.update(health,include_death,include_checkpoint_death,include_state_death);
+        death_requested=requested && (hp==0 || ((include_checkpoint_death || include_state_death) && behaviour==21));
         damage_requested=requested && !death_requested;
         if(requested) {
             // Previous HP-edge pilot amplitudes, not exact Dreamcast effects.
@@ -7244,7 +7245,8 @@ void observe_rumble_gameplay(bool foreground,r2fix::PadContext context,
                         previous.model!=actor.model || previous.hp<0;
     const bool health_changed=hp!=previous.hp || max_hp!=previous.max || cap!=previous.cap;
     const bool hit_candidate_edge=(behaviour==14)!=(previous.behaviour==14);
-    if(g_log && reports<240u && (baseline || health_changed || hit_candidate_edge)) {
+    const bool death_candidate_edge=(behaviour==21)!=(previous.behaviour==21);
+    if(g_log && reports<240u && (baseline || health_changed || hit_candidate_edge || death_candidate_edge)) {
         char msg[360]{};
         std::snprintf(msg,sizeof(msg),
             "RUNTIME-SDL3-RUMBLE-EVENT: t_ms=%lu scene=%u family=%u model=%u personal=%u behaviours=%u hp=%u max=%u cap=%u behaviour=%d previous_hp=%d previous_behaviour=%d baseline=%u pilot=%u damage_requested=%u death_requested=%u diagnostic-only=1",
@@ -7544,13 +7546,22 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
 // Owner ly_10.sna: the seven trampoline actors share a single verified
 // 70-node normal rule. Its DC counterpart is reported in the independent
 // vibration inventory, but there is no owner DC level-local data yet.
-// Diagnostic only: sample live positions and the declared vector, never
-// intercept the interpreter, write data, or request a motor event.
+// Trace and opt-in contact pilot: sample live positions and the declared
+// vector; never intercept the interpreter or write native game data.
 bool trampoline_trace_requested() noexcept {
     static const bool enabled=[] {
         wchar_t value[2]{};
         const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_TRAMPOLINE_TRACE",value,2)==1u && value[0]==L'1';
         if(requested && g_log)log_line("RUNTIME-TRAMPOLINE-CONFIG: enabled=1 scene=ly_10 read-only=1 motors=unchanged");
+        return requested;
+    }();
+    return enabled;
+}
+bool trampoline_pilot_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[2]{};
+        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_TRAMPOLINE_PILOT",value,2)==1u && value[0]==L'1';
+        if(requested && g_log)log_line("RUNTIME-TRAMPOLINE-PILOT: requested=1 scene=ly_10 duration_ms=160 default-mode-only=1");
         return requested;
     }();
     return enabled;
@@ -7622,30 +7633,34 @@ bool read_trampoline_trace_vector(const Jail20TraceActor& a,float (&v)[3]) noexc
     }
     return true;
 }
-void observe_trampoline_trace(bool foreground,r2fix::PadContext context,
-                              std::uint32_t scene,const r2fix::PadSample& sample) noexcept {
+unsigned observe_trampoline_trace(bool foreground,r2fix::PadContext context,
+                              std::uint32_t scene,const r2fix::PadSample& sample,bool motor) noexcept {
     static std::array<TrampolineTraceActor,7> candidates{};
     static unsigned count=0,scan_reports=0,reports=0;
     static std::uint32_t last_device=0,last_scan=0,last_sample=0;
     static bool scanned=false,sampled=false;
-    const bool live=r2fix::trampoline_trace_scope(trampoline_trace_requested(),g_log,
+    static std::array<r2fix::TrampolineBounceGate,7> gates{};
+    static std::uint32_t last_ray=0,last_model=0;
+    const bool trace=trampoline_trace_requested() && g_log;
+    const bool live=r2fix::trampoline_trace_scope(trace || motor,true,
         foreground,context,scene,sample.connected,sample.device_id);
     if(!live || last_device!=sample.device_id) {
-        candidates={};count=0;scanned=false;sampled=false;last_scan=last_sample=0;
+        candidates={};gates={};last_ray=last_model=0;count=0;scanned=false;sampled=false;last_scan=last_sample=0;
         last_device=live?sample.device_id:0;
     }
-    if(!live || reports>=700u)return;
+    if(!live || (!motor && reports>=700u))return 0;
     const auto now=std::uint32_t(GetTickCount());
-    if(sampled && std::uint32_t(now-last_sample)<40u)return;
+    if(sampled && std::uint32_t(now-last_sample)<40u)return 0;
     sampled=true;last_sample=now;
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    if(!base)return;
+    if(!base)return 0;
     if(!scanned || (!count && std::uint32_t(now-last_scan)>=1000u)) {
-        if(scan_reports>=16u && !count)return;
+        if(!motor && scan_reports>=16u && !count)return 0;
         scanned=true;last_scan=now;
         const bool ok=find_trampoline_trace_actors(base,candidates,count);
+        gates={};
         if(!ok){candidates={};count=0;}
-        if(scan_reports<16u) {
+        if(g_log && scan_reports<16u) {
             ++scan_reports;
             char msg[210]{};
             std::snprintf(msg,sizeof(msg),
@@ -7654,21 +7669,23 @@ void observe_trampoline_trace(bool foreground,r2fix::PadContext context,
             log_line(msg);
         }
     }
-    if(!count)return;
+    if(!count || (motor && count!=7u))return 0;
     std::uint32_t ray=0;
     Jail20TraceActor player{};
     float raypos[3]{};
     if(!read_u32(base+kRaymanSuperObjectRva,ray) || !jail20_actor(ray,player) ||
        player.count!=46u || !jail20_ids(player,0,0,0) ||
-       !read_superobject_position(ray,raypos))return;
+       !read_superobject_position(ray,raypos)) {gates={};return 0;}
     const int rb=jail20_behaviour(player);
-    if(rb<0)return;
-    // Sample only the nearest horizontal trampoline within a broad window;
-    // these samples are evidence, not proof of actual contact.
+    if(rb<0){gates={};return 0;}
+    if(last_ray!=ray || last_model!=player.model){gates={};last_ray=ray;last_model=player.model;}
+    // Track each authenticated nearby web; keep the trace limited to
+    // the nearest and emit at most one candidate per observation.
     int nearest=-1;
     float distance=1600.1f,relative_z=0,webvec[3]{};
     bool vector_valid=false;
-    unsigned personal=0;
+    unsigned personal=0,bounce=0;
+    float bounce_distance=1600.1f;
     for(unsigned i=0;i<candidates.size();++i) {
         const auto& e=candidates[i];
         if(!e.actor.so)continue;
@@ -7679,16 +7696,21 @@ void observe_trampoline_trace(bool foreground,r2fix::PadContext context,
            a.mind!=e.actor.mind || a.table!=e.actor.table ||
            trampoline_live_slot(a,p)!=int(i) || p!=e.personal ||
            !read_superobject_position(a.so,pos)) {
-            candidates={};count=0;return;
+            candidates={};gates={};count=0;return 0;
         }
         const float dx=raypos[0]-pos[0],dy=raypos[1]-pos[1],dz=raypos[2]-pos[2];
         const float d=dx*dx+dy*dy;
-        if(!r2fix::trampoline_trace_near(d,dz) || d>=distance)continue;
+        if(!r2fix::trampoline_trace_near(d,dz)){gates[i].update({});continue;}
+        float v[3]{};
+        const bool valid=read_trampoline_trace_vector(a,v);
+        if(motor && gates[i].update({valid,now,rb,raypos[2],{v[0],v[1],v[2]}}) &&
+           d<bounce_distance) {bounce=p;bounce_distance=d;}
+        if(d>=distance)continue;
         distance=d;relative_z=dz;nearest=int(i);personal=p;
-        vector_valid=read_trampoline_trace_vector(a,webvec);
-        if(!vector_valid)webvec[0]=webvec[1]=webvec[2]=0.f;
+        vector_valid=valid;
+        for(unsigned j=0;j<3u;++j)webvec[j]=valid?v[j]:0.f;
     }
-    if(nearest<0)return;
+    if(nearest<0 || !trace || reports>=700u)return bounce;
     ++reports;
     char msg[330]{};
     std::snprintf(msg,sizeof(msg),
@@ -7698,6 +7720,7 @@ void observe_trampoline_trace(bool foreground,r2fix::PadContext context,
         double(webvec[0]),double(webvec[1]),double(webvec[2]),unsigned(sample.south));
     log_line(msg);
     if(reports==700u)log_line("RUNTIME-TRAMPOLINE-SAMPLE: end=sample-budget");
+    return bounce;
 }
 
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
@@ -8292,7 +8315,11 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         read_u8(intro_base+0xB9BC8u,intro_pause) && !intro_pause;
     auto sample = pads.poll(foreground, context,intro_scope);
     sample.scene_id=scene;
-    if(trampoline_trace_requested())observe_trampoline_trace(foreground,context,scene,sample);
+    const bool trampoline_motor=trampoline_pilot_requested() && rumble_probe==22u &&
+        !rumble_selection.explicit_probe;
+    unsigned trampoline_bounce=0;
+    if(trampoline_trace_requested() || trampoline_motor)
+        trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
     g_controller_connected=sample.connected;
     g_controller_family=pads.family();
@@ -8324,7 +8351,8 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         static r2fix::RumbleImpactPriority priority{};
         RumbleImpactRequest impact{};
         observe_rumble_gameplay(foreground,context,scene,sample,pads,true,true,&impact,
-            rumble_selection.checkpoint_death_enabled());
+            rumble_selection.checkpoint_death_enabled(),
+            !rumble_selection.explicit_probe);
         const auto now=std::uint32_t(GetTickCount());
         const bool eligible=foreground && context==r2fix::PadContext::gameplay && sample.connected;
         const bool blocked=priority.blocks(eligible,scene,sample.device_id,now);
@@ -8333,7 +8361,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         // the motors. The original modes keep their independent paths.
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
-            blocked || impact.requested,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
+            blocked || impact.requested || trampoline_bounce!=0u,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
             rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u);
         if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
@@ -8359,6 +8387,22 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
                     "RUNTIME-SDL3-RUMBLE-SHELL-IMPACT: result=%s t_ms=%u scene=%u device=%u hp_before=%d hp_after=%d low=%u high=%u duration_ms=%u mode=%u",
                     ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
                     shell_exit.before,shell_exit.after,unsigned(output.low),unsigned(output.high),duration,rumble_probe);
+                log_line(msg);
+            }
+        } else if(!impact.requested && !blocked && trampoline_bounce) {
+            // Provisional short contact feedback; not a measured DC profile.
+            constexpr std::uint16_t low=16000u,high=20000u;
+            constexpr unsigned duration=160u;
+            const bool ok=pads.rumble(low,high,duration);
+            if(ok)priority.begin(scene,sample.device_id,now,duration);
+            static unsigned reports=0;
+            if(g_log && reports<120u) {
+                ++reports;
+                char msg[250]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-SDL3-RUMBLE-TRAMPOLINE: result=%s t_ms=%u scene=%u device=%u personal=%u low=%u high=%u duration_ms=%u pilot=1",
+                    ok?"accepted":"unavailable",unsigned(now),unsigned(scene),
+                    unsigned(sample.device_id),trampoline_bounce,unsigned(low),unsigned(high),duration);
                 log_line(msg);
             }
         }

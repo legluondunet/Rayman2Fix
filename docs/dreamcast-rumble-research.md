@@ -672,3 +672,33 @@ no interpreter hook, game-data write, or new INI key. Nearness and root
 movement alone do not authenticate contact. Owner test: normal gameplay
 mode, slide down the first incline and bounce repeatedly, then supply log
 with observed jump/bounce sequence. No requirement to finish the race.
+
+### Global native death state and opt-in web bounce trial
+
+Owner log 20261225-075547: three deaths in Ly_10 enter native Rayman
+behaviour 21 for about 1.7 seconds (951708656, 951725921, 951739828 ms)
+while health remains at 12/30. The old HP-loss gate excluded all three.
+The owner DC behaviour inventory independently names this common state
+BNT_RayPafAttendLaMort, with 43/44 representing death fades.
+Standard mode now requests the existing 500ms death effect on entry
+into 21 for the authenticated normal Rayman model, regardless of HP loss,
+with no per-level condition beyond the existing playable-scene guard.
+Do not replay on baselines, death/fade re-entry, context or ownership
+changes; preserve historical explicit probe modes and the master INI.
+The diagnostic now also logs native death-state entry/exit without HP
+changes.
+
+Five recorded nearby web-vector changes coincide with rebound ascent
+(behaviour 26 or 3 then 26); three initial normal jumps show no vector
+change. The correlation is promising, not exact Dreamcast parity.
+RAYMAN2FIX_TRAMPOLINE_PILOT=1 (standard mode, GamepadVibration=1) enables
+a separate finite 160ms contact pilot with provisional SDL strengths
+16000/20000. Sample each authenticated web within the existing broad
+window, require recent descent, a changed nonzero vector, and upward
+jump-state confirmation within 160ms. No replay on retained values,
+ordinary jumps, death, invalid samples or stale context. Death and
+damage retain priority. The Ly_10 scope remains a verification limit
+for the web models only, not for the global death effect. Trace remains
+read-only and optional, and its report budget does not disable the pilot.
+A contact producing an identical vector could be missed; physical
+feedback and broader authentic model discovery are still unverified.
