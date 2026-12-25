@@ -18,6 +18,16 @@ inline bool map_transition_full_width(bool map_scene,bool frame,float x0,float y
            std::fabs(x1-100.f)<=0.05f&&std::fabs(y1-100.f)<=0.05f;
 }
 
+// In a verified, unpaused playable scene, an exact native full-screen
+// Frame is a world overlay, not a 4:3 HUD element. Preserve its original
+// material (including alpha/fade animation) and geometry. Menus,
+// unknown scenes, partial frames, glyphs and screen images are excluded.
+// Owner seat_10 trace 20261225-065704: full-screen at HP 12 / behavior 0,
+// not just the previously verified death/retry states.
+inline bool world_transition_full_width(bool playable_world,bool frame,float x0,float y0,float x1,float y1) noexcept {
+    return map_transition_full_width(playable_world,frame,x0,y0,x1,y1);
+}
+
 enum class BlackFrameKind {
     Preserve,
     DialogueBackdrop,
