@@ -23,11 +23,13 @@ struct RumbleModeSelection {
     constexpr bool rocket_enabled() const noexcept {
         return mode>=15u && mode<=24u;
     }
+    // The owner confirmed the Russian seat in mode 24. Preserve
+    // all historical explicit modes while adding it to standard gameplay.
+    constexpr bool seat_enabled() const noexcept {
+        return (explicit_probe && mode==24u) || (!explicit_probe && mode==22u);
+    }
     // The owner confirmed both checkpoint and zero-HP death in mode 23.
     // Enable that same policy by default; keep explicit modes 1–22 historical.
-    // The Russian seat comparison is opt-in. All standard gameplay effects
-    // remain enabled in this comparison. Historical modes stay unchanged.
-    constexpr bool seat_enabled() const noexcept { return explicit_probe && mode==24u; }
     constexpr bool checkpoint_death_enabled() const noexcept {
         return (explicit_probe && mode==23u) || (!explicit_probe && mode==22u) || seat_enabled();
     }

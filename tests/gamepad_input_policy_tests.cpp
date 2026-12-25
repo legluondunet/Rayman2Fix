@@ -249,9 +249,9 @@ int main() {
         static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
                       seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
                       !seat.shell_scan(),"chair trial preserves normal gameplay effects");
-        static_assert(!normal.seat_enabled() && !trial.seat_enabled() &&
-                      !select_rumble_mode(false,true,L"24").seat_enabled(),
-                      "chair is explicit and respects master INI");
+        static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
+                      !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled(),
+                      "validated chair is enabled normally and respects master INI");
         for(const auto invalid:{L"",L"0",L"00",L"25",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&

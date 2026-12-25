@@ -7542,12 +7542,13 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
 }
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
-                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false,bool shell_refresh_enabled=false,bool seat_enabled=false) noexcept {
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false,bool shell_refresh_enabled=false,unsigned seat_mode=0u) noexcept {
+    const bool seat_enabled=seat_mode!=0u;
     static r2fix::DcHelicopterReference reference{};
     static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0,last_rocket_nodes=0,last_seat_nodes=0;
     static bool matched=false,electric_matched=false,crush_matched=false,rocket_matched=false,seat_matched=false;
     static int previous_effect=-1;
-    static unsigned reports=0,electric_reports=0,crush_reports=0,rocket_reports=0,shell_reports=0,seat_reports=0;
+    static unsigned reports=0,electric_reports=0,crush_reports=0,rocket_reports=0,shell_reports=0,seat_reports=0,seat_stop_reports=0;
     static r2fix::DcShellExitGate shell_exit_gate{};
     if(shell_exit)*shell_exit={};
     static Jail20TraceActor shell_cached{};
@@ -7607,8 +7608,9 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
             ++seat_reports;
             char msg[200]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-SEAT-REFERENCE: matched=%u scene=%u device=%u nodes=%u mode=24 diagnostic-only=1",
-                unsigned(seat_matched),unsigned(scene),unsigned(sample.device_id),seat_live?50u:0u);
+                "RUNTIME-SDL3-RUMBLE-SEAT-REFERENCE: matched=%u scene=%u device=%u nodes=%u mode=%u diagnostic-only=%u",
+                unsigned(seat_matched),unsigned(scene),unsigned(sample.device_id),seat_live?50u:0u,
+                seat_mode,unsigned(seat_mode==24u));
             log_line(msg);
         }
         rocket_matched=false;
@@ -7674,7 +7676,7 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
         }
     }
     const int behaviour=(live || shell_live)?jail20_behaviour(actor):-1;
-    if(seat_enabled && g_log) {
+    if(seat_mode==24u && g_log) {
         // Bounded mode-24 state evidence even when authentication or
         // delivery fails. Distinguish the seated Rayman from a possible
         // active-actor slot switch, without widening the motor route.
@@ -7735,11 +7737,11 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     const bool is_seat=selection.behaviour==25;
     const bool was_shell=previous_effect==5;
     const bool is_shell=selection.behaviour==5;
-    const unsigned mode=seat_enabled?24u:shell_refresh_enabled?22u:shell_death_enabled?21u:shell_accel_enabled?20u:shell_exit?19u:shell_enabled?18u:softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
+    const unsigned mode=seat_enabled?seat_mode:shell_refresh_enabled?22u:shell_death_enabled?21u:shell_accel_enabled?20u:shell_exit?19u:shell_enabled?18u:softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
     previous_effect=selection.behaviour;
     if(action.stop) {
         pads.cancel_rumble();
-        auto& budget=was_seat?seat_reports:was_shell?shell_reports:was_rocket?rocket_reports:was_crush?crush_reports:was_electric?electric_reports:reports;
+        auto& budget=was_seat?seat_stop_reports:was_shell?shell_reports:was_rocket?rocket_reports:was_crush?crush_reports:was_electric?electric_reports:reports;
         if(g_log && budget<((was_seat || was_shell || was_electric || was_crush || was_rocket)?120u:240u)) {
             ++budget;
             char msg[220]{};
@@ -8171,7 +8173,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
             blocked || impact.requested,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
-            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled());
+            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u);
         if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
         // reuse the existing death pulse, including its delivery policy.

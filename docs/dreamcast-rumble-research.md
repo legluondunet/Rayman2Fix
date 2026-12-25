@@ -619,3 +619,28 @@ synthesis or proof of the native script call's runtime cadence.
 Test in the first part of Le Toit du Monde (direct seat_10), Log=1,
 GamepadVibration=1, mode 24. Ride the moving chair, check feedback
 throughout, check cessation on pause/end/death and send the log.
+
+
+### Russian seat: physical validation and standard mode
+
+Owner test build #2294 (runtime 2cb9a27e, Xbox 360 045e:028e,
+seat_10, log 20261225-065704): authenticated 50-node native rule
+and four behaviour-25 episodes (5390, 57484, 17656, 47046 ms);
+113 logged accepted start/renewals at low=6688/high=2674,
+no logged unavailable commands. The first two exits recorded
+motor cancellation explicitly; the separate behaviour-edge trace
+shows all four rides ended in behaviour21. The shared action log
+budget was exhausted before the latter two stops; do not treat
+missing lines as evidence of physical termination. Owner confirmed
+the chair vibration on 25 December.
+
+Enable identical seat motor parameters, finite priority, stop/restart
+renewal and live-rule checks by default in mode22, independently of
+Log=1. Preserve every explicit historical mode including mode24;
+the master GamepadVibration=0 disables the chair. Keep detailed
+SEAT-EDGE inventory explicit-mode-only and separate the seat's stop
+log budget from start/renewal records. Standard launch with no
+environment override remains to be physically retested.
+Separately, owner reported the 4:3 transition rectangle after the
+pirate's cinematic seat landing; this is a rendering issue, not a
+rumble change.
