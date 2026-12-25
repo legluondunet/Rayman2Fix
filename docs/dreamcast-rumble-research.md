@@ -852,3 +852,32 @@ feedback via Features.GamepadVibration (on by default), with no separate
 INI key or motor trial environment variable. Explicit historical probe
 modes remain unchanged; the master opt-out disables plank feedback.
 RAYMAN2FIX_PLANK_TRACE=1 remains an independent read-only diagnostic.
+
+### Horizontal nets — explicit read-only contact trace
+
+The same owner PC Nave_15 level contains four STN_filetGI actors (two
+families of instance names, one shared four-normal-behaviour model).
+Five native rules authenticate (34/19/7/89/16 nodes, rule counts
+1/1/1/2), three native transitions resolve to the original table
+(0->1, 1->3, 3->2), and the DSG declaration is 32 bytes / four
+variables (offset/type pairs 0/5, 4/5, 8/11, 20/11).
+No scene or personal number is used to identify the model.
+
+The pinned independent Dreamcast inventory reports a call when the
+net activates and a contact-gated continuous reflex while active.
+The original Dreamcast level bytes are not supplied. Do not assign
+motor timing or strength until the PC activation and contact are
+observed. The nets' PC positions are above the initial planks in
+Nave_15 (around Z=35); the user may prefer a different short route.
+The read-only tools/find_net_scenes.py scan identifies exact matching
+net models from owner-held PC .sna files, without storing game data.
+
+With Log=1 and RAYMAN2FIX_NET_TRACE=1, share the bounded discovery walk
+and the existing current ground/physical-child contact report.
+Sample the net actor behaviours and grounded-contact edges at >=16ms
+intervals. Recheck actor identity on every printed edge and resolve
+only the bounded native physical-child parent chain. Separate
+inventory and trace budgets from the validated planks; no new motor
+requests, no gameplay writes, no new options. No extra net actor
+reads in a standard launch. Owner gameplay requested: land on a
+horizontal net, stay on it during movement, jump away, and send log.

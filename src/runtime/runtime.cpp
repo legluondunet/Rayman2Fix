@@ -42,6 +42,7 @@
 #include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/boundary_death_policy.hpp"
 #include "rayman2fix/plank_trace_policy.hpp"
+#include "rayman2fix/net_trace_policy.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -7688,6 +7689,15 @@ bool plank_trace_requested() noexcept {
     }();
     return enabled;
 }
+bool net_trace_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[2]{};
+        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_NET_TRACE",value,2)==1u && value[0]==L'1';
+        if(requested && g_log)log_line("RUNTIME-NET-CONFIG: enabled=1 read-only=1 motors=unchanged");
+        return requested;
+    }();
+    return enabled;
+}
 struct PlankTraceActor {
     Jail20TraceActor actor{};
     std::uint32_t family=0,model_id=0,personal=0,start_nodes=0,rupture_nodes=0,activate_nodes=0;
@@ -7729,9 +7739,52 @@ bool authenticate_plank_actor(const Jail20TraceActor& a,PlankTraceActor& out) no
        !jail20_field(a.standard,8,personal))return false;
     out={a,family,model_id,personal,n1,n3,n6,{}};return true;
 }
+// This actor model is collected only for the explicit net diagnostic.
+// Its transitions/DSG are independent from the validated plank motor.
+bool authenticate_net_actor(const Jail20TraceActor& a,PlankTraceActor& out) noexcept {
+    if(a.count!=4u || a.table>0xffffffffu-48u)return false;
+    std::array<unsigned,4> counts{};
+    for(unsigned i=0;i<counts.size();++i) {
+        std::uint8_t n=0;
+        if(!read_u8(std::uintptr_t(a.table)+12u*i+8u,n))return false;
+        counts[i]=n;
+    }
+    if(!r2fix::net_model_shape(a.count,counts))return false;
+    std::uint32_t n0=0,n1=0,n2=0,n3=0,n4=0,family=0,model_id=0,personal=0;
+    std::uint32_t mem=0,ref=0,decl=0,infos=0,bytes=0;
+    std::uint8_t count=0;
+    if(!jail20_rule(a,0,0,n0) || !jail20_rule(a,1,0,n1) || !jail20_rule(a,2,0,n2) ||
+       !jail20_rule(a,3,0,n3) || !jail20_rule(a,3,1,n4) ||
+       !jail20_node(n0,33,0,0,8) || !jail20_node(n1,18,0,0,8) ||
+       !jail20_node(n2,6,0,0,8) || !jail20_node(n3,88,0,0,8) || !jail20_node(n4,15,0,0,8) ||
+       !jail20_node(n0,32,a.table+12u,2,28) || !jail20_node(n1,17,a.table+36u,3,28) ||
+       !jail20_node(n3,87,a.table+24u,3,28) ||
+       !jail20_field(a.mind,12,mem) || !jail20_field(mem,0,ref) ||
+       !jail20_field(ref,0,decl) || !jail20_field(decl,4,infos) ||
+       !jail20_field(decl,8,bytes) || decl>0xffffffffu-12u ||
+       !read_u8(std::uintptr_t(decl)+12,count))return false;
+    std::array<std::uint32_t,8> layout{};
+    for(unsigned i=0;i<4u;++i)
+        if(!jail20_field(infos,i*16u,layout[i*2u]) ||
+           !jail20_field(infos,i*16u+4u,layout[i*2u+1u]))return false;
+    if(!r2fix::net_dsg_layout(bytes,count,layout))return false;
+    r2fix::NetIdleRule idle{};
+    r2fix::NetActivationRule activation{};
+    r2fix::NetInactiveRule inactive{};
+    r2fix::NetMovingRule moving{};
+    r2fix::NetAuxiliaryRule auxiliary{};
+    if(!read_shell_rule(n0,idle) || !read_shell_rule(n1,activation) ||
+       !read_shell_rule(n2,inactive) || !read_shell_rule(n3,moving) ||
+       !read_shell_rule(n4,auxiliary) ||
+       !r2fix::authenticate_net_rules(idle,activation,inactive,moving,auxiliary) ||
+       !jail20_field(a.standard,0,family) || !jail20_field(a.standard,4,model_id) ||
+       !jail20_field(a.standard,8,personal))return false;
+    out={a,family,model_id,personal,n1,n3,n0,{}};return true;
+}
 bool plank_actor_current(const PlankTraceActor& e,Jail20TraceActor& a) noexcept {
     return jail20_actor(e.actor.so,a) && a.standard==e.actor.standard && a.mind==e.actor.mind &&
-           a.model==e.actor.model && a.table==e.actor.table && a.count==9u &&
+           a.model==e.actor.model && a.table==e.actor.table && a.count==e.actor.count &&
+           (a.count==9u || a.count==4u) &&
            jail20_ids(a,e.family,e.model_id,e.personal);
 }
 r2fix::PlankContactReport read_plank_contact_report(const Jail20TraceActor& player) noexcept {
@@ -7773,7 +7826,7 @@ r2fix::PlankMotorObservation observe_plank_motor(PlankTraceInventory& inventory,
     std::uint32_t n1=0,n3=0,n6=0;
     // The current support is an authenticated level actor. Recheck that
     // its original rules are still the ones verified at discovery.
-    if(!plank_actor_current(e,a) || !jail20_rule(a,1,0,n1) || n1!=e.start_nodes ||
+    if(!plank_actor_current(e,a) || a.count!=9u || !jail20_rule(a,1,0,n1) || n1!=e.start_nodes ||
        !jail20_rule(a,3,0,n3) || n3!=e.rupture_nodes ||
        !jail20_rule(a,6,0,n6) || n6!=e.activate_nodes)return reset();
     return inventory.motor_gate.update(true,a.so,e.personal,jail20_behaviour(a),
@@ -7781,8 +7834,11 @@ r2fix::PlankMotorObservation observe_plank_motor(PlankTraceInventory& inventory,
 }
 void observe_plank_contacts(PlankTraceInventory& inventory,const Jail20TraceActor& player,
                            std::uint32_t now,std::uint32_t scene,
-                           const r2fix::PlankContactReport& contact,int ground) noexcept {
-    static unsigned reports=0,contact_reports=0;
+                           const r2fix::PlankContactReport& contact,int ground,bool net=false) noexcept {
+    static unsigned state_reports[2]{},collision_reports[2]{};
+    auto& reports=state_reports[unsigned(net)];
+    auto& contact_reports=collision_reports[unsigned(net)];
+    const char* tag=net?"NET":"PLANK";
     if(!inventory.complete || !inventory.count || (reports>=900u && contact_reports>=350u))return;
     const int obstacle=contact.valid?plank_contact_index(inventory,contact.obstacle):-1;
     const int wall=contact.valid && (contact.surface&4u)?plank_contact_index(inventory,contact.wall):-1;
@@ -7797,12 +7853,12 @@ void observe_plank_contacts(PlankTraceInventory& inventory,const Jail20TraceActo
         if(contact.grounded())jail20_field(contact.ground,0,ground_type);
         char msg[320]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-PLANK-CONTACT: t_ms=%u scene=%u ray_b=%d report=%u surface=0x%08X previous_surface=0x%08X grounded=%u ground=%d ground_type=%u obstacle=%d wall=%d character=%d read-only=1",
-            unsigned(now),unsigned(scene),rb,unsigned(contact.valid),unsigned(contact.surface),
+            "RUNTIME-%s-CONTACT: t_ms=%u scene=%u ray_b=%d report=%u surface=0x%08X previous_surface=0x%08X grounded=%u ground=%d ground_type=%u obstacle=%d wall=%d character=%d read-only=1",
+            tag,unsigned(now),unsigned(scene),rb,unsigned(contact.valid),unsigned(contact.surface),
             unsigned(contact.previous_surface),unsigned(contact.grounded()),personal(ground),
             unsigned(ground_type),personal(obstacle),personal(wall),personal(character));
         ++contact_reports;log_line(msg);
-        if(contact_reports==350u)log_line("RUNTIME-PLANK-CONTACT: end=report-budget");
+        if(contact_reports==350u)log_line(net?"RUNTIME-NET-CONTACT: end=report-budget":"RUNTIME-PLANK-CONTACT: end=report-budget");
     }
     inventory.contact_seen=true;inventory.previous_report=contact.valid;
     inventory.previous_grounded=contact.grounded();inventory.previous_ground=ground;
@@ -7825,20 +7881,21 @@ void observe_plank_contacts(PlankTraceInventory& inventory,const Jail20TraceActo
         if(pp){dx=raypos[0]-pos[0];dy=raypos[1]-pos[1];dz=raypos[2]-pos[2];}
         char msg[420]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-PLANK-EDGE: t_ms=%u scene=%u personal=%u previous=%d behaviour=%d ray_b=%d report=%u surface=0x%08X ground=%d obstacle=%d wall=%d character=%d standing=%u previous_standing=%u pos_valid=%u xy_dist=%.3f rel_z=%.3f read-only=1",
-            unsigned(now),unsigned(scene),unsigned(e.personal),old.behaviour,behaviour,rb,
+            "RUNTIME-%s-EDGE: t_ms=%u scene=%u personal=%u previous=%d behaviour=%d ray_b=%d report=%u surface=0x%08X ground=%d obstacle=%d wall=%d character=%d standing=%u previous_standing=%u pos_valid=%u xy_dist=%.3f rel_z=%.3f read-only=1",
+            tag,unsigned(now),unsigned(scene),unsigned(e.personal),old.behaviour,behaviour,rb,
             unsigned(contact.valid),unsigned(contact.surface),personal(ground),personal(obstacle),
             personal(wall),personal(character),unsigned(next.ground_contact),unsigned(old.ground_contact),
             unsigned(pp),double(std::sqrt(dx*dx+dy*dy)),double(dz));
         ++reports;log_line(msg);
-        if(reports==900u)log_line("RUNTIME-PLANK-EDGE: end=report-budget");
+        if(reports==900u)log_line(net?"RUNTIME-NET-EDGE: end=report-budget":"RUNTIME-PLANK-EDGE: end=report-budget");
     }
 }
 bool find_native_rumble_actors(const r2fix::TrampolineWorldKey& key,const Jail20TraceActor& player,
     TrampolineActors& out,unsigned& count,BoundaryDeathActors& boundaries,unsigned& boundary_count,
-    unsigned& visited,PlankTraceInventory* planks=nullptr) noexcept {
+    unsigned& visited,PlankTraceInventory* planks=nullptr,PlankTraceInventory* nets=nullptr) noexcept {
     out={};boundaries={};count=boundary_count=visited=0;
     if(planks)*planks={};
+    if(nets)*nets={};
     if(!key.valid())return false;
     for(const auto root:{key.dynamic,key.inactive}) {
         std::uint32_t child=0,prev=0;
@@ -7871,6 +7928,19 @@ bool find_native_rumble_actors(const r2fix::TrampolineWorldKey& key,const Jail20
                         }
                     }
                 }
+                if(nets && nets->complete) {
+                    PlankTraceActor net{};
+                    if(authenticate_net_actor(a,net)) {
+                        if(nets->count>=nets->actors.size()) {
+                            nets->complete=false;nets->count=0;
+                        } else {
+                            for(unsigned i=0;i<nets->count;++i)
+                                if(nets->actors[i].actor.so==child)nets->complete=false;
+                            if(nets->complete)nets->actors[nets->count++]=net;
+                            else nets->count=0;
+                        }
+                    }
+                }
                 if(authenticate_trampoline_actor(a,candidate)) {
                     if(count>=out.size())return false;
                     for(unsigned i=0;i<count;++i)if(out[i].actor.so==child)return false;
@@ -7897,22 +7967,23 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
     boundary_death=false;plank_effect={};
     static TrampolineActors candidates{};
     static BoundaryDeathActors boundaries{};
-    static PlankTraceInventory planks{};
+    static PlankTraceInventory planks{},nets{};
     static std::array<r2fix::TrampolineBounceGate,r2fix::trampoline_max_candidates> gates{};
     static r2fix::TrampolineDiscoveryGate discovery{};
     static unsigned count=0,boundary_count=0,scan_reports=0,reports=0;
-    static std::uint32_t last_sample=0,sample_scene=0,sample_device=0,last_web=0,last_plank_trace=0;
-    static bool sampled=false,web_sampled=false,plank_trace_sampled=false;
+    static std::uint32_t last_sample=0,sample_scene=0,sample_device=0,last_web=0,last_plank_trace=0,last_net_trace=0;
+    static bool sampled=false,web_sampled=false,plank_trace_sampled=false,net_trace_sampled=false;
     const bool trace=trampoline_trace_requested() && g_log;
     const bool plank_trace=plank_trace_requested() && g_log;
-    const bool live=r2fix::trampoline_live_scope(trace || motor || plank_trace || plank_motor,
+    const bool net_trace=net_trace_requested() && g_log;
+    const bool live=r2fix::trampoline_live_scope(trace || motor || plank_trace || plank_motor || net_trace,
         foreground,context,scene,sample.connected,sample.device_id);
-    const auto reset=[&] {candidates={};boundaries={};planks={};gates={};count=boundary_count=0;web_sampled=plank_trace_sampled=false;};
+    const auto reset=[&] {candidates={};boundaries={};planks={};nets={};gates={};count=boundary_count=0;web_sampled=plank_trace_sampled=net_trace_sampled=false;};
     if(!live) {
         if(discovery.bind({}))reset();
         sampled=false;sample_scene=sample_device=0;return {};
     }
-    if(!motor && !plank_trace && !plank_motor && reports>=700u)return {};
+    if(!motor && !plank_trace && !plank_motor && !net_trace && reports>=700u)return {};
     const auto now=std::uint32_t(GetTickCount());
     // Fast sampling with candidates; no expensive polling in normal
     // levels whose complete scan found no matching trampolines.
@@ -7920,7 +7991,7 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
     // each owner poll; never reuse yesterday's or even the prior poll's
     // ground pointer to keep a continuous motor active.
     if(!(plank_motor && planks.count) && sampled && sample_scene==scene && sample_device==sample.device_id &&
-       std::uint32_t(now-last_sample)<(plank_trace && planks.count?16u:count?40u:250u))return {};
+       std::uint32_t(now-last_sample)<((plank_trace && planks.count)||(net_trace && nets.count)?16u:count?40u:250u))return {};
     sampled=true;last_sample=now;sample_scene=scene;sample_device=sample.device_id;
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     r2fix::TrampolineWorldKey key{scene,sample.device_id};
@@ -7939,7 +8010,7 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
         unsigned visited=0;
         const auto started=GetTickCount();
         const bool ok=find_native_rumble_actors(key,player,candidates,count,boundaries,boundary_count,visited,
-                                               (plank_trace || plank_motor)?&planks:nullptr);
+                                               (plank_trace || plank_motor)?&planks:nullptr,net_trace?&nets:nullptr);
         discovery.attempted(now,ok);
         gates={};
         if(!ok){reset();}
@@ -7957,16 +8028,30 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
                     unsigned(now),unsigned(scene),unsigned(ok && planks.complete),planks.count,visited,unsigned(plank_motor));
                 log_line(msg);
             }
+            if(net_trace) {
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-NET-SCAN: t_ms=%u scene=%u complete=%u matched=%u visited=%u read-only=1",
+                    unsigned(now),unsigned(scene),unsigned(ok && nets.complete),nets.count,visited);
+                log_line(msg);
+            }
         }
     }
-    if((plank_trace || plank_motor) && planks.complete && planks.count) {
-        const auto contact=read_plank_contact_report(player);
+    const bool plank_observe=(plank_trace || plank_motor) && planks.complete && planks.count;
+    const bool net_observe=net_trace && nets.complete && nets.count &&
+        (!net_trace_sampled || std::uint32_t(now-last_net_trace)>=16u);
+    const auto contact=(plank_observe || net_observe)?read_plank_contact_report(player):r2fix::PlankContactReport{};
+    if(plank_observe) {
         const int ground=contact.grounded()?plank_contact_index(planks,contact.ground):-1;
         if(plank_motor)plank_effect=observe_plank_motor(planks,player,now,contact,ground);
         if(plank_trace && (!plank_trace_sampled || std::uint32_t(now-last_plank_trace)>=16u)) {
             plank_trace_sampled=true;last_plank_trace=now;
             observe_plank_contacts(planks,player,now,scene,contact,ground);
         }
+    }
+    if(net_observe) {
+        net_trace_sampled=true;last_net_trace=now;
+        const int ground=contact.grounded()?plank_contact_index(nets,contact.ground):-1;
+        observe_plank_contacts(nets,player,now,scene,contact,ground,true);
     }
     if(motor && boundary_count)boundary_death=read_boundary_death(boundaries,boundary_count,player);
     if(!count)return {};
@@ -8649,7 +8734,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     r2fix::TrampolineBounceObservation trampoline_bounce{};
     r2fix::PlankMotorObservation plank_effect{};
     bool boundary_death=false;
-    if(trampoline_trace_requested() || plank_trace_requested() || trampoline_motor || plank_motor)
+    if(trampoline_trace_requested() || plank_trace_requested() || net_trace_requested() || trampoline_motor || plank_motor)
         trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor,
                                                  boundary_death,plank_motor,plank_effect);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE

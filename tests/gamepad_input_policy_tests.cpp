@@ -5,6 +5,7 @@
 #include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/boundary_death_policy.hpp"
 #include "rayman2fix/plank_trace_policy.hpp"
+#include "rayman2fix/net_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -774,6 +775,16 @@ int main() {
         check(!disabled.update(h,false,true,true),"boundary death disabled baseline");
         h.behaviour=10;
         check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
+    }
+    {
+        static_assert(net_model_shape(4,{1,1,1,2}) && !net_model_shape(9,{1,1,1,2}) &&
+                      !net_model_shape(4,{1,1,1,1}));
+        static_assert(net_dsg_layout(32,4,{0,5,4,5,8,11,20,11}) &&
+                      !net_dsg_layout(32,4,{0,5,4,5,8,11,20,5}) &&
+                      !net_dsg_layout(30,4,{0,5,4,5,8,11,20,11}) &&
+                      !net_dsg_layout(32,9,{0,5,4,5,8,11,20,11}));
+        static_assert(!authenticate_net_rules(NetIdleRule{},NetActivationRule{},NetInactiveRule{},
+                                               NetMovingRule{},NetAuxiliaryRule{}));
     }
     {
         static_assert(plank_model_shape(9,1,1,1));
