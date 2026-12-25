@@ -4,6 +4,7 @@
 #include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/boundary_death_policy.hpp"
+#include "rayman2fix/plank_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -771,6 +772,39 @@ int main() {
         check(!disabled.update(h,false,true,true),"boundary death disabled baseline");
         h.behaviour=10;
         check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
+    }
+    {
+        static_assert(plank_model_shape(9,1,1,1));
+        static_assert(!plank_model_shape(8,1,1,1) && !plank_model_shape(9,2,1,1));
+        static_assert(plank_dsg_layout(30,9,29,0,28,0));
+        static_assert(!plank_dsg_layout(30,9,28,0,29,0) && !plank_dsg_layout(30,9,29,1,28,0));
+        static_assert(!authenticate_plank_rules(PlankStartRule{},PlankBreakRule{},PlankActivationRule{}));
+        static_assert(plank_report_flags(0x4087u) && !plank_report_flags(0x87u) &&
+                      !plank_report_flags(0x4000u));
+        std::array<std::uint32_t,plank_report_word_count> words{};
+        words[0]=4;words[1]=0x10001;words[11]=0x10000;words[21]=0x20000;
+        words[31]=0x30000;words[41]=0x40000;
+        const auto report=decode_plank_contact_report(words);
+        check(report.valid && report.grounded() && report.surface==0x10001 &&
+              report.previous_surface==4 && report.ground==0x20000 && report.obstacle==0x10000 &&
+              report.wall==0x30000 && report.character==0x40000,"physics report pointer fields");
+        words[1]=4;
+        check(!decode_plank_contact_report(words).grounded(),"stale ground pointer without ground bit");
+        words[1]=0x80000001u;
+        check(!decode_plank_contact_report(words).valid && !decode_plank_contact_report(words).grounded(),
+              "collision error bit invalidates report");
+        words[1]=1;words[21]=0;
+        check(!decode_plank_contact_report(words).grounded(),"missing support pointer");
+        PlankTraceGate gate{};
+        check(gate.update({1,false}),"plank baseline");
+        check(!gate.update({1,false}),"quiet actor silent");
+        check(gate.update({6,true}) && gate.previous().ground_contact,"contact and activation");
+        check(gate.update({5,true}),"new behavior with retained contact");
+        check(!gate.update({5,true}),"stable standing silent");
+        check(gate.update({5,false}),"contact exit");
+        check(gate.update({3,false}),"remote break still logged, not a motor request");
+        check(!gate.update({-1,false}),"invalid state clears baseline");
+        check(gate.update({0,false}),"new baseline after invalid data");
     }
     {
         RumbleImpactPriority priority{};

@@ -772,3 +772,45 @@ through the death/respawn states. No replay on context/owner changes.
 Keep historical explicit probe modes and the master INI switch intact.
 Log the new event and native death/respawn transitions even after the
 web trace sample budget. Other boundary models remain unverified.
+
+Owner physical validation of the boundary trial (build #2304, log
+20261225-085039): complete scan with 7 webs and 6 boundary actors,
+11 accepted bounce pulses and 5 accepted death pulses with HP unchanged,
+one per native disabled/respawn episode. PR #90 merged.
+
+### Breakable planks — opt-in, read-only contact trace
+
+Owner PC Nave_15.sna (SHA256
+361f3153bd11d6ac26184a72bf028e8f147abcb5df759c60417d9c5dca4cfa57)
+contains 37 STN_planches instances sharing one 9-normal-behaviour
+model and 4 STN_filetGI instances (the latter are not part of the trial).
+Authenticate the three exact normal rules 1, 3 and 6 (9, 19, 15
+nodes inclusive, with native transitions resolving to the same table),
+and the original nine-variable, 30-byte DSG layout. No local scene or
+actor ID authorizes discovery. Independent Dreamcast inventory
+(PLAN.md pinned earlier) reports stronger contact-conditional break
+feedback and a sustained standing-on-plank reflex; the owner's DC
+Nave data are not supplied.
+
+The retail PC common Fix.sna player's dynamics pointer chain and
+collision report pointer at dynamics+0x150, end flags at +12, were
+checked offline against the supplied retail data. The PC collision
+report field layout is cross-referenced against the public DNMRepor.h,
+DNMObsta.h and dnmdynam.h reference at the same pinned revision.
+Only the bounded report header/obstacle/ground/wall/character prefix
+is read (0xa8 bytes). A ground pointer without the current ground
+bit is not contact. Resolve a matching actor or its bounded native
+parent chain; reauthenticate identity before reporting. This is
+diagnostic only: it is not yet a live validation of ground ownership.
+
+With Log=1 and RAYMAN2FIX_PLANK_TRACE=1, share the existing discovery
+walk and its context/epoch guards; collect up to 128 authenticated
+plank candidates, fail closed for the trace on overflow/incomplete
+walk, and sample the native states and contact edges at the pad-poll
+cadence (at most once per 16ms). Separate 900 state and 350 contact
+record budgets. No new motor request, no INI option, no game writes.
+No additional plank reads when the opt-in trace is not active.
+User test: direct nave_15, step onto a board, wait if possible on it
+until it breaks, then repeat; include jumping away before a board
+breaks. Verify live support pointers and state timing before enabling
+the original-style effects.

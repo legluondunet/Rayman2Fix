@@ -41,6 +41,7 @@
 #include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/boundary_death_policy.hpp"
+#include "rayman2fix/plank_trace_policy.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/controller_info_renderer.hpp"
 #include "rayman2fix/native_ipt_probe.hpp"
@@ -7676,10 +7677,152 @@ bool read_boundary_death(const BoundaryDeathActors& candidates,unsigned count,
     }
     return false;
 }
+// Diagnostic-only observation of the original physical report and plank
+// state transitions. No trigger or amplitude is inferred from proximity.
+bool plank_trace_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[2]{};
+        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_PLANK_TRACE",value,2)==1u && value[0]==L'1';
+        if(requested && g_log)log_line("RUNTIME-PLANK-CONFIG: enabled=1 read-only=1 motors=unchanged");
+        return requested;
+    }();
+    return enabled;
+}
+struct PlankTraceActor {
+    Jail20TraceActor actor{};
+    std::uint32_t family=0,model_id=0,personal=0;
+    r2fix::PlankTraceGate gate{};
+};
+struct PlankTraceInventory {
+    std::array<PlankTraceActor,128> actors{};
+    unsigned count=0;
+    bool complete=true,contact_seen=false,previous_report=false,previous_grounded=false;
+    int previous_ground=-1,previous_obstacle=-1,previous_wall=-1,previous_character=-1;
+};
+bool authenticate_plank_actor(const Jail20TraceActor& a,PlankTraceActor& out) noexcept {
+    std::uint8_t r1=0,r3=0,r6=0,count=0;
+    std::uint32_t n1=0,n3=0,n6=0,family=0,model_id=0,personal=0;
+    std::uint32_t mem=0,ref=0,decl=0,infos=0,bytes=0,off2=0,kind2=0,off3=0,kind3=0;
+    if(a.count!=9u || a.table>0xffffffffu-108u ||
+       !read_u8(std::uintptr_t(a.table)+20,r1) ||
+       !read_u8(std::uintptr_t(a.table)+44,r3) ||
+       !read_u8(std::uintptr_t(a.table)+80,r6) ||
+       !r2fix::plank_model_shape(a.count,r1,r3,r6) ||
+       !jail20_rule(a,1,0,n1) || !jail20_rule(a,3,0,n3) || !jail20_rule(a,6,0,n6) ||
+       !jail20_node(n1,8,0,0,8) || !jail20_node(n3,18,0,0,8) || !jail20_node(n6,14,0,0,8) ||
+       !jail20_node(n1,7,a.table+72u,3,28) || !jail20_node(n3,17,a.table+48u,2,28) ||
+       !jail20_node(n6,13,a.table+60u,2,28) ||
+       !jail20_field(a.mind,12,mem) || !jail20_field(mem,0,ref) ||
+       !jail20_field(ref,0,decl) || !jail20_field(decl,4,infos) ||
+       !jail20_field(decl,8,bytes) || decl>0xffffffffu-12u ||
+       !read_u8(std::uintptr_t(decl)+12,count) ||
+       !jail20_field(infos,32u,off2) || !jail20_field(infos,36u,kind2) ||
+       !jail20_field(infos,48u,off3) || !jail20_field(infos,52u,kind3) ||
+       !r2fix::plank_dsg_layout(bytes,count,off2,kind2,off3,kind3))return false;
+    r2fix::PlankStartRule start{};
+    r2fix::PlankBreakRule rupture{};
+    r2fix::PlankActivationRule activate{};
+    if(!read_shell_rule(n1,start) || !read_shell_rule(n3,rupture) || !read_shell_rule(n6,activate) ||
+       !r2fix::authenticate_plank_rules(start,rupture,activate) ||
+       !jail20_field(a.standard,0,family) || !jail20_field(a.standard,4,model_id) ||
+       !jail20_field(a.standard,8,personal))return false;
+    out={a,family,model_id,personal,{}};return true;
+}
+bool plank_actor_current(const PlankTraceActor& e,Jail20TraceActor& a) noexcept {
+    return jail20_actor(e.actor.so,a) && a.standard==e.actor.standard && a.mind==e.actor.mind &&
+           a.model==e.actor.model && a.table==e.actor.table && a.count==9u &&
+           jail20_ids(a,e.family,e.model_id,e.personal);
+}
+r2fix::PlankContactReport read_plank_contact_report(const Jail20TraceActor& player) noexcept {
+    // The owner Fix.sna's common player has the PC dynamics report at
+    // dynamics+0x150, with the collision-report bit in end flags at +12.
+    // Read the contiguous header and four obstacle records (0xa8 bytes).
+    std::uint32_t p=0,dyn_handle=0,dynamics=0,flags=0,report=0;
+    if(!jail20_field(player.so,4,p) || !jail20_field(p,8,dyn_handle) ||
+       !jail20_field(dyn_handle,0,dynamics) || !jail20_field(dynamics,12,flags) ||
+       !r2fix::plank_report_flags(flags) || !jail20_field(dynamics,0x150u,report))return {};
+    std::array<std::uint32_t,r2fix::plank_report_word_count> words{};
+    SIZE_T got=0;
+    if(report<0x10000u || report>0xffffffffu-sizeof(words) ||
+       !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(report)),
+                          words.data(),sizeof(words),&got) || got!=sizeof(words))return {};
+    return r2fix::decode_plank_contact_report(words);
+}
+// A collision may name a physical child of the actor. Resolve only the
+// bounded native parent chain and recheck the authenticated actor identity.
+int plank_contact_index(const PlankTraceInventory& inventory,std::uint32_t so) noexcept {
+    for(unsigned depth=0;so>=0x10000u && depth<4u;++depth) {
+        for(unsigned i=0;i<inventory.count;++i)if(inventory.actors[i].actor.so==so) {
+            Jail20TraceActor a{};
+            return plank_actor_current(inventory.actors[i],a)?int(i):-1;
+        }
+        std::uint32_t parent=0;
+        if(!jail20_field(so,28u,parent) || parent==so)return -1;
+        so=parent;
+    }
+    return -1;
+}
+void observe_plank_contacts(PlankTraceInventory& inventory,const Jail20TraceActor& player,
+                           std::uint32_t now,std::uint32_t scene) noexcept {
+    static unsigned reports=0,contact_reports=0;
+    if(!inventory.complete || !inventory.count || (reports>=900u && contact_reports>=350u))return;
+    const auto contact=read_plank_contact_report(player);
+    const int ground=contact.grounded()?plank_contact_index(inventory,contact.ground):-1;
+    const int obstacle=contact.valid?plank_contact_index(inventory,contact.obstacle):-1;
+    const int wall=contact.valid && (contact.surface&4u)?plank_contact_index(inventory,contact.wall):-1;
+    const int character=contact.valid?plank_contact_index(inventory,contact.character):-1;
+    const auto personal=[&](int i) {return i>=0?int(inventory.actors[unsigned(i)].personal):-1;};
+    const int rb=jail20_behaviour(player);
+    if(contact_reports<350u && (!inventory.contact_seen || contact.valid!=inventory.previous_report ||
+       contact.grounded()!=inventory.previous_grounded || ground!=inventory.previous_ground ||
+       obstacle!=inventory.previous_obstacle || wall!=inventory.previous_wall ||
+       character!=inventory.previous_character)) {
+        std::uint32_t ground_type=0;
+        if(contact.grounded())jail20_field(contact.ground,0,ground_type);
+        char msg[320]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-PLANK-CONTACT: t_ms=%u scene=%u ray_b=%d report=%u surface=0x%08X previous_surface=0x%08X grounded=%u ground=%d ground_type=%u obstacle=%d wall=%d character=%d read-only=1",
+            unsigned(now),unsigned(scene),rb,unsigned(contact.valid),unsigned(contact.surface),
+            unsigned(contact.previous_surface),unsigned(contact.grounded()),personal(ground),
+            unsigned(ground_type),personal(obstacle),personal(wall),personal(character));
+        ++contact_reports;log_line(msg);
+        if(contact_reports==350u)log_line("RUNTIME-PLANK-CONTACT: end=report-budget");
+    }
+    inventory.contact_seen=true;inventory.previous_report=contact.valid;
+    inventory.previous_grounded=contact.grounded();inventory.previous_ground=ground;
+    inventory.previous_obstacle=obstacle;inventory.previous_wall=wall;inventory.previous_character=character;
+    float raypos[3]{};
+    const bool rp=read_superobject_position(player.so,raypos);
+    for(unsigned i=0;i<inventory.count && reports<900u;++i) {
+        auto& e=inventory.actors[i];
+        // Two native reads per quiet actor, with full identity check on
+        // every logged edge. No position or rule reads on distant idle actors.
+        const int behaviour=jail20_behaviour(e.actor);
+        const auto old=e.gate.previous();
+        const r2fix::PlankTraceSample next{behaviour,int(i)==ground};
+        if(!e.gate.update(next))continue;
+        Jail20TraceActor a{};
+        if(!plank_actor_current(e,a)){e.gate={};continue;}
+        float pos[3]{};
+        const bool pp=rp && read_superobject_position(a.so,pos);
+        float dx=0.f,dy=0.f,dz=0.f;
+        if(pp){dx=raypos[0]-pos[0];dy=raypos[1]-pos[1];dz=raypos[2]-pos[2];}
+        char msg[420]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-PLANK-EDGE: t_ms=%u scene=%u personal=%u previous=%d behaviour=%d ray_b=%d report=%u surface=0x%08X ground=%d obstacle=%d wall=%d character=%d standing=%u previous_standing=%u pos_valid=%u xy_dist=%.3f rel_z=%.3f read-only=1",
+            unsigned(now),unsigned(scene),unsigned(e.personal),old.behaviour,behaviour,rb,
+            unsigned(contact.valid),unsigned(contact.surface),personal(ground),personal(obstacle),
+            personal(wall),personal(character),unsigned(next.ground_contact),unsigned(old.ground_contact),
+            unsigned(pp),double(std::sqrt(dx*dx+dy*dy)),double(dz));
+        ++reports;log_line(msg);
+        if(reports==900u)log_line("RUNTIME-PLANK-EDGE: end=report-budget");
+    }
+}
 bool find_native_rumble_actors(const r2fix::TrampolineWorldKey& key,const Jail20TraceActor& player,
     TrampolineActors& out,unsigned& count,BoundaryDeathActors& boundaries,unsigned& boundary_count,
-    unsigned& visited) noexcept {
+    unsigned& visited,PlankTraceInventory* planks=nullptr) noexcept {
     out={};boundaries={};count=boundary_count=visited=0;
+    if(planks)*planks={};
     if(!key.valid())return false;
     for(const auto root:{key.dynamic,key.inactive}) {
         std::uint32_t child=0,prev=0;
@@ -7699,6 +7842,19 @@ bool find_native_rumble_actors(const r2fix::TrampolineWorldKey& key,const Jail20
                 Jail20TraceActor a{};
                 TrampolineTraceActor candidate{};
                 if(!jail20_actor(child,a)) {prev=child;child=so[5];continue;}
+                if(planks && planks->complete) {
+                    PlankTraceActor plank{};
+                    if(authenticate_plank_actor(a,plank)) {
+                        if(planks->count>=planks->actors.size()) {
+                            planks->complete=false;planks->count=0;
+                        } else {
+                            for(unsigned i=0;i<planks->count;++i)
+                                if(planks->actors[i].actor.so==child)planks->complete=false;
+                            if(planks->complete)planks->actors[planks->count++]=plank;
+                            else planks->count=0;
+                        }
+                    }
+                }
                 if(authenticate_trampoline_actor(a,candidate)) {
                     if(count>=out.size())return false;
                     for(unsigned i=0;i<count;++i)if(out[i].actor.so==child)return false;
@@ -7724,25 +7880,27 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
     boundary_death=false;
     static TrampolineActors candidates{};
     static BoundaryDeathActors boundaries{};
+    static PlankTraceInventory planks{};
     static std::array<r2fix::TrampolineBounceGate,r2fix::trampoline_max_candidates> gates{};
     static r2fix::TrampolineDiscoveryGate discovery{};
     static unsigned count=0,boundary_count=0,scan_reports=0,reports=0;
-    static std::uint32_t last_sample=0,sample_scene=0,sample_device=0;
-    static bool sampled=false;
+    static std::uint32_t last_sample=0,sample_scene=0,sample_device=0,last_web=0;
+    static bool sampled=false,web_sampled=false;
     const bool trace=trampoline_trace_requested() && g_log;
-    const bool live=r2fix::trampoline_live_scope(trace || motor,
+    const bool plank_trace=plank_trace_requested() && g_log;
+    const bool live=r2fix::trampoline_live_scope(trace || motor || plank_trace,
         foreground,context,scene,sample.connected,sample.device_id);
-    const auto reset=[&] {candidates={};boundaries={};gates={};count=boundary_count=0;};
+    const auto reset=[&] {candidates={};boundaries={};planks={};gates={};count=boundary_count=0;web_sampled=false;};
     if(!live) {
         if(discovery.bind({}))reset();
         sampled=false;sample_scene=sample_device=0;return {};
     }
-    if(!motor && reports>=700u)return {};
+    if(!motor && !plank_trace && reports>=700u)return {};
     const auto now=std::uint32_t(GetTickCount());
     // Fast sampling with candidates; no expensive polling in normal
     // levels whose complete scan found no matching trampolines.
     if(sampled && sample_scene==scene && sample_device==sample.device_id &&
-       std::uint32_t(now-last_sample)<(count?40u:250u))return {};
+       std::uint32_t(now-last_sample)<(plank_trace && planks.count?16u:count?40u:250u))return {};
     sampled=true;last_sample=now;sample_scene=scene;sample_device=sample.device_id;
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     r2fix::TrampolineWorldKey key{scene,sample.device_id};
@@ -7760,7 +7918,8 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
     if(discovery.due(now)) {
         unsigned visited=0;
         const auto started=GetTickCount();
-        const bool ok=find_native_rumble_actors(key,player,candidates,count,boundaries,boundary_count,visited);
+        const bool ok=find_native_rumble_actors(key,player,candidates,count,boundaries,boundary_count,visited,
+                                               plank_trace?&planks:nullptr);
         discovery.attempted(now,ok);
         gates={};
         if(!ok){reset();}
@@ -7772,10 +7931,19 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
                 unsigned(now),unsigned(scene),unsigned(ok),count,boundary_count,visited,
                 unsigned(GetTickCount()-started));
             log_line(msg);
+            if(plank_trace) {
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-PLANK-SCAN: t_ms=%u scene=%u complete=%u matched=%u visited=%u read-only=1",
+                    unsigned(now),unsigned(scene),unsigned(ok && planks.complete),planks.count,visited);
+                log_line(msg);
+            }
         }
     }
+    if(plank_trace)observe_plank_contacts(planks,player,now,scene);
     if(motor && boundary_count)boundary_death=read_boundary_death(boundaries,boundary_count,player);
     if(!count)return {};
+    if(web_sampled && std::uint32_t(now-last_web)<40u)return {};
+    web_sampled=true;last_web=now;
     float raypos[3]{};
     const int rb=jail20_behaviour(player);
     if(rb<0 || !read_superobject_position(key.ray,raypos)){gates={};return {};}
@@ -8421,7 +8589,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
     r2fix::TrampolineBounceObservation trampoline_bounce{};
     bool boundary_death=false;
-    if(trampoline_trace_requested() || trampoline_motor)
+    if(trampoline_trace_requested() || plank_trace_requested() || trampoline_motor)
         trampoline_bounce=observe_trampoline_trace(foreground,context,scene,sample,trampoline_motor,boundary_death);
 #if defined(RAYMAN2FIX_STANDALONE_VIDEO_PAGE) && RAYMAN2FIX_STANDALONE_VIDEO_PAGE
     g_controller_connected=sample.connected;
