@@ -5554,13 +5554,13 @@ const r2fix::RumbleModeSelection& gamepad_rumble_selection() {
         const auto selected=r2fix::select_rumble_mode(g_gamepad_vibration,present,
             length<4u?std::wstring_view(value,length):std::wstring_view{});
         if(g_log) {
-            char msg[220]{};
+            char msg[256]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u net=%u",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u net=%u pontoon=%u",
                 selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
                 unsigned(g_gamepad_vibration),
                 unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
-                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()),unsigned(selected.net_enabled()));
+                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()),unsigned(selected.net_enabled()),unsigned(selected.pontoon_enabled()));
             log_line(msg);
         }
         return selected;
@@ -7708,13 +7708,6 @@ bool pontoon_trace_requested() noexcept {
     }();
     return enabled;
 }
-bool pontoon_motor_requested() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[2]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_PONTOON_RUMBLE",value,2)==1u && value[0]==L'1';
-    }();
-    return enabled;
-}
 struct PlankTraceActor {
     Jail20TraceActor actor{};
     std::uint32_t family=0,model_id=0,personal=0,start_nodes=0,rupture_nodes=0,activate_nodes=0;
@@ -8930,12 +8923,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
     const bool plank_motor=rumble_selection.plank_enabled();
     const bool net_motor=rumble_selection.net_enabled();
-    const bool pontoon_motor=rumble_selection.pontoon_enabled(pontoon_motor_requested());
-    static bool pontoon_config_logged=false;
-    if(!pontoon_config_logged && g_log) {
-        pontoon_config_logged=true;
-        log_line(pontoon_motor?"RUNTIME-PONTOON-MOTOR-CONFIG: enabled=1 trial=1":"RUNTIME-PONTOON-MOTOR-CONFIG: enabled=0 trial=1");
-    }
+    const bool pontoon_motor=rumble_selection.pontoon_enabled();
     r2fix::TrampolineBounceObservation trampoline_bounce{};
     r2fix::PlankMotorObservation plank_effect{};
     r2fix::NetMotorObservation net_effect{};

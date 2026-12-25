@@ -985,3 +985,16 @@ timing is not yet demonstrated: this trial is support-gated, not
 a reproduction of the original reflex condition. RAYMAN2FIX_PONTOON_TRACE=1
 also records custom bits at the observed contact/behaviour edges
 for a future refinement. Other validated motor paths unchanged.
+
+Owner log 20261225-132132 (build #2315) and physical confirmation:
+all four pontoons produced accepted feedback, 16 start/renewal requests
+(37:4, 39:5, 38:3, 40:4), 3 explicit stops and no unavailable
+requests. Adjacent supported pontoons can share continuous feedback;
+the 39->38 and repeated 38 contact gaps cease feedback. The user
+confirmed both the perceived vibration and its intensity.
+Promote the unchanged support policy and (30,3) translation to
+normal mode 22 via Features.GamepadVibration (on by default); remove
+the trial-only motor environment variable. Preserve explicit
+historical probe modes and the optional read-only pontoon trace.
+The original Dreamcast animation-end edge remains unverified;
+do not claim exact animation timing from these contact logs.

@@ -22,7 +22,7 @@ constexpr bool pontoon_model_shape(unsigned behaviours,const std::array<unsigned
 constexpr bool pontoon_dsg_layout(unsigned bytes,unsigned count,unsigned offset,unsigned kind) noexcept {
     return bytes==1u && count==1u && offset==0u && kind==2u;
 }
-// First opt-in PC contact trial (owner log 20261225-130857).
+// Physically validated PC contact policy (owner logs 20261225-130857 and 20261225-132132).
 // Both current support and both physical references must resolve to one
 // authenticated actor. The observed contact spans behaviours 1 and 2;
 // behaviour 1 alone is NOT evidence of an active ride. The precise

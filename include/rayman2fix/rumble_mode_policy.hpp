@@ -45,10 +45,10 @@ struct RumbleModeSelection {
     constexpr bool net_enabled() const noexcept {
         return !explicit_probe && mode==22u;
     }
-    // Explicit temporary trial only, never override the master INI or
-    // alter the historical probe modes.
-    constexpr bool pontoon_enabled(bool trial) const noexcept {
-        return trial && !explicit_probe && mode==22u;
+    // Owner log 20261225-132132 and physical gameplay validation:
+    // authenticated pontoon support feedback, preserving diagnostic modes.
+    constexpr bool pontoon_enabled() const noexcept {
+        return !explicit_probe && mode==22u;
     }
     // The owner confirmed both checkpoint and zero-HP death in mode 23.
     // Enable that same policy by default; keep explicit modes 1–22 historical.
