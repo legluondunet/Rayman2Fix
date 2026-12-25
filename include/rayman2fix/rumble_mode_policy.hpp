@@ -50,9 +50,10 @@ struct RumbleModeSelection {
     constexpr bool pontoon_enabled() const noexcept {
         return !explicit_probe && mode==22u;
     }
-    // Opt-in trial only; keep historical probes and master INI opt-out.
-    constexpr bool climbing_wall_trial_enabled(bool requested) const noexcept {
-        return requested && !explicit_probe && mode==22u;
+    // Owner log 20261225-193204 and physical gameplay validation:
+    // authenticated moving climbing-wall feedback in normal mode only.
+    constexpr bool climbing_wall_enabled() const noexcept {
+        return !explicit_probe && mode==22u;
     }
     // The owner confirmed both checkpoint and zero-HP death in mode 23.
     // Enable that same policy by default; keep explicit modes 1–22 historical.

@@ -5562,11 +5562,11 @@ const r2fix::RumbleModeSelection& gamepad_rumble_selection() {
         if(g_log) {
             char msg[256]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u net=%u pontoon=%u",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u net=%u pontoon=%u climbing_wall=%u",
                 selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
                 unsigned(g_gamepad_vibration),
                 unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
-                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()),unsigned(selected.net_enabled()),unsigned(selected.pontoon_enabled()));
+                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()),unsigned(selected.net_enabled()),unsigned(selected.pontoon_enabled()),unsigned(selected.climbing_wall_enabled()));
             log_line(msg);
         }
         return selected;
@@ -7775,15 +7775,6 @@ bool remaining_contact_trace_requested() noexcept {
     }();
     return enabled;
 }
-bool climbing_wall_trial_requested() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[2]{};
-        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_CLIMBING_WALL_RUMBLE",value,2)==1u && value[0]==L'1';
-        if(requested && g_log)log_line("RUNTIME-CLIMBING-WALL-CONFIG: trial_requested=1");
-        return requested;
-    }();
-    return enabled;
-}
 struct PlankTraceActor {
     Jail20TraceActor actor{};
     std::uint32_t family=0,model_id=0,personal=0,start_nodes=0,rupture_nodes=0,activate_nodes=0;
@@ -9158,7 +9149,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     const bool plank_motor=rumble_selection.plank_enabled();
     const bool net_motor=rumble_selection.net_enabled();
     const bool pontoon_motor=rumble_selection.pontoon_enabled();
-    const bool wall_motor=rumble_selection.climbing_wall_trial_enabled(climbing_wall_trial_requested());
+    const bool wall_motor=rumble_selection.climbing_wall_enabled();
     r2fix::TrampolineBounceObservation trampoline_bounce{};
     r2fix::PlankMotorObservation plank_effect{};
     r2fix::NetMotorObservation net_effect{};

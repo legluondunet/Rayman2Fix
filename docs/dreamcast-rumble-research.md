@@ -1046,8 +1046,8 @@ targets and declaration, independent of level and actor ID.
 Record fresh current collision references, ground/wall/obstacle/character,
 behaviour edges, relevant contact-bit and Rayman behaviour changes,
 custom-bit values on edges; no new motor output. Existing motors
-unchanged. No additional authentication/sampling when the trace
-is off. Owner test in Nave_10: climb each reachable moving wall,
+unchanged. At the original trace-only stage, no additional authentication/sampling
+when the trace is off. Owner test in Nave_10: climb each reachable moving wall,
 cross the small bastions and bridge if accessible, jump away,
 then send the journal. Only physically reached objects are considered
 validated, not merely those discovered in the inventory.
@@ -1065,7 +1065,7 @@ current wall report and Rayman behaviour 27. Wall 5 -> 4 was seen
 after release. No supported bastion contact; bridge 43 changes state
 remotely, so do not activate either model by proximity.
 
-Opt-in RAYMAN2FIX_CLIMBING_WALL_RUMBLE=1 in ordinary default mode 22,
+Initial pilot: opt-in RAYMAN2FIX_CLIMBING_WALL_RUMBLE=1 in ordinary default mode 22,
 respecting Features.GamepadVibration and preserving explicit probes.
 Only authenticate the climbing-wall family unless the separate full
 trace is requested. Require live exact attachment, current dynamic
@@ -1076,4 +1076,17 @@ high=0, watchdog=750 ms with refresh through the existing common
 motor route. Stop on release, motion end, pause, scope loss or
 higher-priority effects, including damage/death. Initial activation
 behaviours 1/2, static ropes, bastion and bridge remain silent in
-this trial. No physical rumble validation yet.
+this trial.
+
+Owner log 20261225-193204 (build #2320) and subsequent physical
+validation: two motion episodes for wall 26, with five accepted
+start/renewal requests over 2532 ms and three over 1688 ms, no
+unavailable requests. Both stop requests coincide with the observed
+Rayman exit from behaviour 27, even with residual collision bits.
+Owner confirmed perceived effect and intensity. Promote the exact
+same authenticated contact and output policy to default mode 22
+under Features.GamepadVibration (on by default). Remove trial
+environment switch; keep optional full read-only remaining-contact
+trace and historical explicit comparison modes. When tracing is off,
+only the climbing-wall family is authenticated by this route.
+Bastion and bridge remain research-only pending physical contacts.
