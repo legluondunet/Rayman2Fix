@@ -7,6 +7,7 @@
 #include "rayman2fix/plank_trace_policy.hpp"
 #include "rayman2fix/net_trace_policy.hpp"
 #include "rayman2fix/pontoon_trace_policy.hpp"
+#include "rayman2fix/remaining_contact_trace_policy.hpp"
 #include "rayman2fix/intro_landing_policy.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
@@ -225,47 +226,47 @@ int main() {
     {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled(), "disabled INI blocks normal vibration");
+                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled() && !disabled.climbing_wall_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && normal.crush_enabled() &&
-                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled() && normal.plank_enabled() && normal.net_enabled() && normal.pontoon_enabled(),
-                      "normal mode includes validated crush, rocket, checkpoint death, trampoline, planks and nets, no research scan");
+                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled() && normal.plank_enabled() && normal.net_enabled() && normal.pontoon_enabled() && normal.climbing_wall_enabled(),
+                      "normal mode includes validated crush, rocket, checkpoint death, trampoline, planks, nets, pontoons and climbing walls, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
-                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled(),
+                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled() && !selected.climbing_wall_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled(), "INI opt-out blocks all explicit probes");
+                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled() && !disabled.climbing_wall_enabled(), "INI opt-out blocks all explicit probes");
         }
         constexpr auto trial=select_rumble_mode(true,true,L"23");
         static_assert(trial.mode==23u && trial.checkpoint_death_enabled() &&
                       trial.rocket_enabled() && !trial.crush_enabled() &&
-                      !trial.shell_scan() && !trial.trampoline_enabled() && !trial.plank_enabled() && !trial.net_enabled() && !trial.pontoon_enabled() && normal.checkpoint_death_enabled(),
+                      !trial.shell_scan() && !trial.trampoline_enabled() && !trial.plank_enabled() && !trial.net_enabled() && !trial.pontoon_enabled() && !trial.climbing_wall_enabled() && normal.checkpoint_death_enabled(),
                       "checkpoint death probe uses standard effects without crush");
         static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
                       !select_rumble_mode(false,true,L"23").crush_enabled() &&
                       !select_rumble_mode(false,true,L"23").plank_enabled() &&
-                      !select_rumble_mode(false,true,L"23").net_enabled() && !select_rumble_mode(false,true,L"23").pontoon_enabled(),
+                      !select_rumble_mode(false,true,L"23").net_enabled() && !select_rumble_mode(false,true,L"23").pontoon_enabled() && !select_rumble_mode(false,true,L"23").climbing_wall_enabled(),
                       "INI opt-out blocks checkpoint-death probe");
         constexpr auto seat=select_rumble_mode(true,true,L"24");
         static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
                       seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
-                      !seat.shell_scan() && !seat.trampoline_enabled() && !seat.plank_enabled() && !seat.net_enabled() && !seat.pontoon_enabled(),"chair trial preserves normal gameplay effects");
+                      !seat.shell_scan() && !seat.trampoline_enabled() && !seat.plank_enabled() && !seat.net_enabled() && !seat.pontoon_enabled() && !seat.climbing_wall_enabled(),"chair trial preserves normal gameplay effects");
         static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
                       !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled() &&
                       !select_rumble_mode(false,true,L"24").plank_enabled() &&
-                      !select_rumble_mode(false,true,L"24").net_enabled() && !select_rumble_mode(false,true,L"24").pontoon_enabled(),
+                      !select_rumble_mode(false,true,L"24").net_enabled() && !select_rumble_mode(false,true,L"24").pontoon_enabled() && !select_rumble_mode(false,true,L"24").climbing_wall_enabled(),
                       "validated chair is enabled normally and respects master INI");
         for(const auto invalid:{L"",L"0",L"00",L"25",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
                   !selected.crush_enabled() && !selected.shell_scan() &&
-                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled(), "invalid and disabled overrides fail closed");
+                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled() && !selected.climbing_wall_enabled(), "invalid and disabled overrides fail closed");
         }
     }
     {
@@ -555,6 +556,24 @@ int main() {
         check(direct_level_name("../bast_22").empty(),"path rejected");
         check(direct_level_name("unknown").empty(),"unknown map rejected");
         check(direct_level_name("learn_10").empty() && direct_level_name("ball").empty(),"special maps excluded");
+        const auto early=direct_level_powers("learn_31");
+        check(!early.grapple && !early.charge && !direct_level_powers("bast_22").grapple,"first-visit Fairy Glade powers unchanged");
+        const auto after_ly=direct_level_powers("Learn_60");
+        check(after_ly.grapple && !after_ly.charge,"grapple acquired before Fairy Glade phase five");
+        for(auto map:{"ski_10","ly_10","glob_30","glob_10"}) {
+            const auto v=direct_level_powers(map);
+            check(v.grapple && !v.charge,"first power only before Canopy gift");
+        }
+        for(auto map:{"Glob_20","nave_10","bast_10","learn_40","ly_20","rhop_10"}) {
+            const auto v=direct_level_powers(map);
+            check(v.grapple && v.charge,"late-map powers follow story order, not file-name order");
+        }
+        check(!direct_level_powers("bonux").grapple && !direct_level_powers("ball").charge &&
+              !direct_level_powers("not-a-map").grapple,"bonus/excluded/unknown not modified");
+        check(direct_power_grant(0x80000004u,kDirectGrappleBit,true)==0x80000044u &&
+              direct_power_grant(0x80400000u,kDirectChargeBit,true)==0x80400000u &&
+              direct_power_grant(0x80400000u,kDirectChargeBit,false)==0x80400000u,
+              "power grants preserve unrelated and already-set bits, never clear");
         DirectLevelGate gate{};
         check(!gate.update(false,0) && !gate.update(true,10) && !gate.update(true,509),"wait stable menu");
         check(!gate.update(false,510) && !gate.update(true,520),"lost eligibility resets timer");
@@ -780,6 +799,181 @@ int main() {
         check(!disabled.update(h,false,true,true,true),"disabled boundary death silent");
     }
     {
+        static_assert(remaining_model_shape(remaining_contact_models[0],6,{1,1,1,2,1,2}) &&
+                      remaining_model_shape(remaining_contact_models[1],7,{1,1,1,1,1,2,1}) &&
+                      remaining_model_shape(remaining_contact_models[2],9,{1,1,0,2,1,1,2,1,1}));
+        static_assert(!remaining_model_shape(remaining_contact_models[0],6,{1,1,1,1,1,2}) &&
+                      !remaining_model_shape(remaining_contact_models[2],9,{1,1,1,2,1,1,2,1,1}));
+        static_assert(remaining_dsg_layout(remaining_contact_models[0],113,12,0x07e3fe5au) &&
+                      !remaining_dsg_layout(remaining_contact_models[0],113,12,0u) &&
+                      !remaining_dsg_layout(remaining_contact_models[0],112,12,0x07e3fe5au) &&
+                      !remaining_dsg_layout(remaining_contact_models[0],113,11,0x07e3fe5au));
+        static_assert(contact_transition_target(0x10018u,0x10000u,6)==2u &&
+                      contact_transition_target(0x10019u,0x10000u,6)==0xffffffffu &&
+                      contact_transition_target(0x10048u,0x10000u,6)==0xffffffffu &&
+                      contact_transition_target(0xffffu,0x10000u,6)==0xffffffffu);
+        {
+            // Synthetic rule, not game data. Relocated local target retains
+            // fingerprint, changed behaviour/shape/scalar/terminator fails.
+            std::array<DcPcScriptNode,3> nodes{{{7,0,1,4},{0x10018u,0,2,28},{0,0,0,8}}};
+            HelicopterRuleFingerprint fp{};
+            for(auto n:nodes)check(fp.add(n.value,n.depth,n.type),"synthetic contact fingerprint");
+            auto hash=contact_hash_word(contact_hash_word(2166136261u,1),2);
+            const ContactRuleFingerprint spec{3,fp.shape,fp.scalar,hash};
+            check(remaining_rule_matches(spec,nodes.data(),3,0x10000,6),"contact model rule accepted");
+            nodes[1].value=0x20018u;
+            check(remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"contact rule relocation stable");
+            nodes[1].value=0x20024u;
+            check(!remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"wrong transition rejected");
+            nodes[1].value=0x20018u;nodes[0].value=8;
+            check(!remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"scalar mismatch rejected");
+            nodes[0].value=7;nodes[2].value=1;
+            check(!remaining_rule_matches(spec,nodes.data(),3,0x20000,6),"bad terminator rejected");
+            nodes[2].value=0;
+            check(!remaining_rule_matches(spec,nodes.data(),2,0x20000,6),"short rule rejected");
+        }
+        static_assert(climbing_wall_attachment_contact(true,0x00010004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(false,0x00010004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00000004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010000u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010005u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010014u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x80010004u,27,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,24,0,0,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,27,-1,-1,-1) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,27,0,1,0) &&
+                      !climbing_wall_attachment_contact(true,0x00010004u,27,0,0,1));
+        static_assert(select_climbing_wall_contact(true,true,26,5).continuous &&
+                      select_climbing_wall_contact(true,true,26,5).personal==26 &&
+                      !select_climbing_wall_contact(true,true,26,1).continuous &&
+                      !select_climbing_wall_contact(true,true,26,2).continuous &&
+                      !select_climbing_wall_contact(true,true,26,3).continuous &&
+                      !select_climbing_wall_contact(true,true,26,4).continuous &&
+                      !select_climbing_wall_contact(false,true,26,5).continuous &&
+                      !select_climbing_wall_contact(true,false,26,5).continuous);
+        static_assert(climbing_wall_contact_output.low==18724 && climbing_wall_contact_output.high==0 &&
+                      climbing_wall_contact_output.duration_ms==750);
+        {
+            DcHelicopterReference wall_delivery{};
+            const auto update=[&](bool attached,int behaviour,unsigned now) {
+                const auto observation=select_climbing_wall_contact(attached,true,26,behaviour);
+                return wall_delivery.update_active(true,13,1,observation.continuous,
+                                                   climbing_wall_contact_output,now);
+            };
+            auto action=update(true,2,100);
+            check(!action.start && !action.stop,"climbing wall before motion is silent");
+            action=update(true,5,334);
+            check(action.start && !action.stop,"climbing wall movement starts");
+            wall_delivery.attempted(climbing_wall_contact_output,334,true);
+            action=update(true,5,934);
+            check(action.start && !action.stop,"climbing wall watchdog renewal");
+            wall_delivery.attempted(climbing_wall_contact_output,934,true);
+            action=update(false,5,950);
+            check(action.stop && !action.start,"climbing wall detachment stops during movement");
+            action=update(true,5,966);
+            check(action.start && !action.stop,"climbing wall reattachment restarts");
+            wall_delivery.attempted(climbing_wall_contact_output,966,true);
+            action=update(true,4,982);
+            check(action.stop && !action.start,"climbing wall motion end stops");
+        }
+        static_assert(select_rumble_mode(true,false,L"").remaining_support_trial_enabled(true) &&
+                      !select_rumble_mode(true,false,L"").remaining_support_trial_enabled(false) &&
+                      !select_rumble_mode(false,false,L"").remaining_support_trial_enabled(true) &&
+                      !select_rumble_mode(true,true,L"22").remaining_support_trial_enabled(true) &&
+                      !select_rumble_mode(false,true,L"22").remaining_support_trial_enabled(true));
+        constexpr auto bastion=RemainingSupportModel::bastion,bridge=RemainingSupportModel::bridge;
+        static_assert(remaining_support_contact(bastion,true,0x00010001u,2,0,0,0) &&
+                      remaining_support_contact(bastion,true,0x00010001u,36,1,1,1) &&
+                      remaining_support_contact(bastion,true,0x00010001u,1,0,0,0) &&
+                      remaining_support_contact(bastion,true,0x00010005u,36,0,0,0) &&
+                      remaining_support_contact(bastion,true,0x00010005u,36,0,-1,0) &&
+                      remaining_support_contact(bridge,true,0x00010001u,36,0,0,0));
+        static_assert(!remaining_support_contact(bastion,false,0x00010001u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00000001u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010000u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010004u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010011u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x80010005u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,24,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,26,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,10,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,-1,-1,-1) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,0,1,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,0,0,1) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,0,-1,-1) &&
+                      !remaining_support_contact(bastion,true,0x00010001u,2,0,-1,0) &&
+                      !remaining_support_contact(bridge,true,0x00010005u,2,0,0,0) &&
+                      !remaining_support_contact(bridge,true,0x00010001u,2,0,-1,0) &&
+                      !remaining_support_contact(RemainingSupportModel::none,true,0x00010001u,2,0,0,0));
+        static_assert(remaining_support_active(bastion,2) &&
+                      !remaining_support_active(bastion,0) && !remaining_support_active(bastion,1) &&
+                      !remaining_support_active(bastion,3) && !remaining_support_active(bastion,4) &&
+                      !remaining_support_active(bastion,5) && !remaining_support_active(bastion,6));
+        static_assert(remaining_support_active(bridge,5) && remaining_support_active(bridge,6) &&
+                      remaining_support_active(bridge,7) && !remaining_support_active(bridge,8) &&
+                      !remaining_support_active(bridge,4) && !remaining_support_active(bridge,3) &&
+                      !remaining_support_active(bridge,2) && !remaining_support_active(bridge,1) &&
+                      !remaining_support_active(bridge,0) && !remaining_support_active(RemainingSupportModel::none,2));
+        static_assert(select_remaining_support(bastion,true,true,74,2).continuous &&
+                      select_remaining_support(bridge,true,true,43,6).personal==43 &&
+                      select_remaining_support(bridge,true,true,43,6).model==bridge &&
+                      !select_remaining_support(bastion,false,true,74,2).continuous &&
+                      !select_remaining_support(bridge,true,false,43,6).continuous &&
+                      !select_remaining_support(bridge,true,true,43,4).continuous);
+        static_assert(remaining_support_output.low==18724 && remaining_support_output.high==0 &&
+                      remaining_support_output.duration_ms==750);
+        {
+            DcHelicopterReference delivery{};
+            const auto update=[&](RemainingSupportModel model,bool attached,int behaviour,unsigned now) {
+                const auto observation=select_remaining_support(model,attached,true,43,behaviour);
+                return delivery.update_active(true,13,1,observation.continuous,
+                                             remaining_support_output,now);
+            };
+            auto action=update(bastion,false,2,100);
+            check(!action.start && !action.stop,"remote bastion activation is silent");
+            action=update(bastion,true,2,200);
+            check(action.start && !action.stop,"current bastion support starts");
+            delivery.attempted(remaining_support_output,200,true);
+            action=update(bastion,true,2,800);
+            check(action.start && !action.stop,"bastion support renews");
+            delivery.attempted(remaining_support_output,800,true);
+            action=update(bastion,false,2,816);
+            check(action.stop && !action.start,"bastion jump stops");
+            action=update(bridge,false,7,900);
+            check(!action.start && !action.stop,"remote bridge activation stays silent");
+            action=update(bridge,true,6,1000);
+            check(action.start && !action.stop,"crossing moving bridge starts");
+            delivery.attempted(remaining_support_output,1000,true);
+            action=update(bridge,true,5,1600);
+            check(action.start && !action.stop,"bridge final motion phase renews");
+            delivery.attempted(remaining_support_output,1600,true);
+            action=update(bridge,true,4,1616);
+            check(action.stop && !action.start,"bridge motion end stops even on support");
+        }
+        {
+            // Alternating native ground/ground+wall reports from the
+            // owner's bastion contact. No motor stop/restart on wall bits.
+            DcHelicopterReference delivery{};
+            const auto update=[&](bool grounded,std::uint32_t surface,int player_b,int obstacle,unsigned now) {
+                const bool supported=remaining_support_contact(bastion,grounded,surface,player_b,0,obstacle,0);
+                const auto observation=select_remaining_support(bastion,supported,true,74,2);
+                return delivery.update_active(true,13,1,observation.continuous,remaining_support_output,now);
+            };
+            auto action=update(true,0x00010001u,36,0,100);
+            check(action.start && !action.stop,"bastion initial support");
+            delivery.attempted(remaining_support_output,100,true);
+            for(unsigned i=1;i<=16;++i) {
+                const auto surface=i%2?0x00010005u:0x00010001u;
+                const int obstacle=i%2?-1:0;
+                action=update(true,surface,36,obstacle,100+31*i);
+                check(!action.stop && !action.start,"simultaneous wall contact preserves continuous bastion support");
+            }
+            action=update(true,0x00010005u,36,-1,716);
+            check(action.start && !action.stop,"mixed-contact bastion renews normally");
+            delivery.attempted(remaining_support_output,716,true);
+            action=update(false,0,24,0,732);
+            check(action.stop && !action.start,"actual bastion departure stops without grace period");
+        }
         static_assert(pontoon_model_shape(3,{2,1,1}) && !pontoon_model_shape(4,{2,1,1}) &&
                       !pontoon_model_shape(3,{1,2,1}));
         static_assert(pontoon_dsg_layout(1,1,0,2) && !pontoon_dsg_layout(4,1,0,2) &&

@@ -998,3 +998,140 @@ the trial-only motor environment variable. Preserve explicit
 historical probe modes and the optional read-only pontoon trace.
 The original Dreamcast animation-end edge remains unverified;
 do not claim exact animation timing from these contact logs.
+
+## Remaining contact models — local PC inventory
+
+The independent Dreamcast inventory at the pinned reference identifies
+three other contact-reflex families: STN_varappe (climbing wall),
+STN_pitibastion (bastion), STN_pont (bridge), with a reported (20,2)
+request while the original reflex is active. The owner-provided
+local PC scene files Ly_10, Nave_15, Bonux, Learn_10 and Rodeo_10
+contain no matching model declaration in their native module-4 names.
+
+Run tools/find_remaining_contact_scenes.py over the owner's installation
+alongside inspect_rayman2_sna.py. This first-pass read-only inventory
+checks complete native name records and self-referencing name pointers,
+then counts named instances of exact model labels. It does NOT prove
+live actor identity, actual contact, behaviour fingerprints, or motor
+timing. --include-known is a positive control: independently observed
+Ly_10 four pontoons and Nave_15 four nets and 37 named planks.
+No decoded blocks or original assets are emitted. Request a candidate
+level SNA to authenticate the native rules before implementing any
+additional runtime feedback.
+
+### Nave_10 — authenticated remaining contact models
+
+Owner's PC inventory across 71 files: Cask_30 (climbing-wall model,
+zero named instances); Nave_10 (four named walls, two named bastions,
+bridge declaration, zero label-pattern instances). The supplied
+Nave_10 resolves a separate bridge actor named STH_pontdroite.
+Module-4 instance/mind association, model ordering and native rule
+transitions agree with the independent Dreamcast inventory. Four
+wall actors (17/22, personal 26,67,83,84), two bastions (21/27,
+74,77), one bridge candidate (19/25,43); IDs are evidence only, not
+runtime selectors. Their rule counts respectively (1,1,1,2,1,2),
+(1,1,1,1,1,2,1), (1,1,0,2,1,1,2,1,1); all original rule fingerprints,
+normalized internal transition targets (external references distinguished),
+and DSG declaration/layout hashes are independently extracted.
+Wall start switch from 2 to 5; bastion 1 to 2; bridge 8 to 7, consistent
+with the reported original reflex-switch sites. Reported off switches
+are 5 to 3, 5 to 4, and 5 to 4 respectively. No live trigger inferred.
+Bridge 43 and bastion 74 positions are close (x/y around -165/39 and
+-158/37), while the four walls are spread across the area.
+
+RAYMAN2FIX_REMAINING_CONTACT_TRACE=1, Log=1: bounded generic discovery
+with separate inventories and budgets for the three families.
+Authenticate complete original rule fingerprints, local transition
+targets and declaration, independent of level and actor ID.
+Record fresh current collision references, ground/wall/obstacle/character,
+behaviour edges, relevant contact-bit and Rayman behaviour changes,
+custom-bit values on edges; no new motor output. Existing motors
+unchanged. At the original trace-only stage, no additional authentication/sampling
+when the trace is off. Owner test in Nave_10: climb each reachable moving wall,
+cross the small bastions and bridge if accessible, jump away,
+then send the journal. Only physically reached objects are considered
+validated, not merely those discovered in the inventory.
+
+Owner log 20261225-191331 (build #2319): direct-level launch
+successfully grants grapple and charge in current memory, which
+allowed the owner to reach wall personal 26. The trace shows two
+real climbs, with Rayman behaviour 27 and surface 0x00010004 and
+all three current obstacle/wall/character references resolving to
+the same authenticated actor. Wall actor progression 1 -> 2 -> 5
+after approximately 0.85 s; the first active interval lasts over
+five seconds until release. Detached samples retain the old obstacle
+pointer, and one detached sample still has wall bits; require both
+current wall report and Rayman behaviour 27. Wall 5 -> 4 was seen
+after release. No supported bastion contact; bridge 43 changes state
+remotely, so do not activate either model by proximity.
+
+Initial pilot: opt-in RAYMAN2FIX_CLIMBING_WALL_RUMBLE=1 in ordinary default mode 22,
+respecting Features.GamepadVibration and preserving explicit probes.
+Only authenticate the climbing-wall family unless the separate full
+trace is requested. Require live exact attachment, current dynamic
+wall bits, all three matching actor references, authenticated native
+identity and original rule pointers, and wall behaviour 5. Translate
+the reported Dreamcast (20,2) continuous request to SDL low=18724,
+high=0, watchdog=750 ms with refresh through the existing common
+motor route. Stop on release, motion end, pause, scope loss or
+higher-priority effects, including damage/death. Initial activation
+behaviours 1/2, static ropes, bastion and bridge remain silent in
+this trial.
+
+Owner log 20261225-193204 (build #2320) and subsequent physical
+validation: two motion episodes for wall 26, with five accepted
+start/renewal requests over 2532 ms and three over 1688 ms, no
+unavailable requests. Both stop requests coincide with the observed
+Rayman exit from behaviour 27, even with residual collision bits.
+Owner confirmed perceived effect and intensity. Promote the exact
+same authenticated contact and output policy to default mode 22
+under Features.GamepadVibration (on by default). Remove trial
+environment switch; keep optional full read-only remaining-contact
+trace and historical explicit comparison modes. When tracing is off,
+only the climbing-wall family is authenticated by this route.
+Bastion and bridge remain research-only pending physical contacts.
+
+### Nave_10 — bastion and bridge support pilot
+
+The same owner log 20261225-193204 (build #2320) also contains
+three fresh ground contacts on bastion personal 74, all in behaviour
+2 (219 ms, 219 ms and 125 ms), and two on bridge personal 43
+(1547 ms and 1875 ms). Each actual support has surface 0x00010001,
+ground/obstacle/character all resolving to the same authenticated
+actor, and Rayman behaviour 2 or 36. On both objects the obstacle
+and character references linger after jumping: require current ground
+and dynamic surface, plus standing/walking behaviour (1, 2, 36).
+Bastion 1->2 and bridge 8->7 transitions occur before ground contact;
+never start by proximity or state transition alone. Bridge immediately
+progresses 7->6 and later 6->5, including while Rayman remains on it.
+The independent reference reports bridge off at 5->4. In the first
+pilot restrict bastion to the physically observed behaviour 2;
+bridge allows active 7/6/5 and stops on 4 or loss of support.
+Other bastion phases remain unvalidated and may require refinement.
+
+Opt-in RAYMAN2FIX_BASTION_BRIDGE_RUMBLE=1 in ordinary default mode 22,
+respecting Features.GamepadVibration and preserving explicit probes.
+Require authenticated current native actor identity, all original rule
+pointers/counts, and exact support. Use reported Dreamcast (20,2),
+SDL low=18724/high=0, shared continuous delivery and 750 ms watchdog;
+same priority behind player/vehicle/impact and prior contact routes.
+Two separate motor log labels distinguish the models. The optional
+read-only full remaining-contact trace is independent of the pilot.
+Validated wall behaviour is unchanged. No new physical motor validation yet.
+
+Owner log 20261226-091209 (build #2322): bridge 43 yields two
+continuous episodes, 1140 ms and 2000 ms; six accepted starts/renewals
+and two stops at departure. Wall feedback still works without the
+former opt-in. Bastions 74 and 77 yield 15 accepted starts but
+unwanted repeated stops within three real support episodes (547,
+500 and 125 ms). Current ground and character remain on the same
+verified actor; the surface alternates 0x00010001 / 0x00010005,
+and the generic obstacle sometimes no longer resolves to the
+bastion on the mixed ground+wall report. Refine bastion only:
+permit the simultaneous wall bit and, only in that case, an
+unmatched obstacle; still require fresh dynamic ground and matching
+character on the authenticated actor, standing/walking, and b2.
+A different authenticated obstacle or lost ground/character is
+rejected. No timed hold/debounce or stale support after jump.
+Bridge gate, motor amplitude and previously validated routes
+unchanged. Physical perception still to be confirmed after retest.
