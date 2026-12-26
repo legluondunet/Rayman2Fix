@@ -881,22 +881,30 @@ int main() {
                       !select_rumble_mode(false,false,L"").remaining_support_trial_enabled(true) &&
                       !select_rumble_mode(true,true,L"22").remaining_support_trial_enabled(true) &&
                       !select_rumble_mode(false,true,L"22").remaining_support_trial_enabled(true));
-        static_assert(remaining_support_contact(true,0x00010001u,2,0,0,0) &&
-                      remaining_support_contact(true,0x00010001u,36,1,1,1) &&
-                      remaining_support_contact(true,0x00010001u,1,0,0,0));
-        static_assert(!remaining_support_contact(false,0x00010001u,2,0,0,0) &&
-                      !remaining_support_contact(true,0x00000001u,2,0,0,0) &&
-                      !remaining_support_contact(true,0x00010000u,2,0,0,0) &&
-                      !remaining_support_contact(true,0x00010005u,2,0,0,0) &&
-                      !remaining_support_contact(true,0x00010011u,2,0,0,0) &&
-                      !remaining_support_contact(true,0x80010001u,2,0,0,0) &&
-                      !remaining_support_contact(true,0x00010001u,24,0,0,0) &&
-                      !remaining_support_contact(true,0x00010001u,26,0,0,0) &&
-                      !remaining_support_contact(true,0x00010001u,10,0,0,0) &&
-                      !remaining_support_contact(true,0x00010001u,2,-1,-1,-1) &&
-                      !remaining_support_contact(true,0x00010001u,2,0,1,0) &&
-                      !remaining_support_contact(true,0x00010001u,2,0,0,1));
         constexpr auto bastion=RemainingSupportModel::bastion,bridge=RemainingSupportModel::bridge;
+        static_assert(remaining_support_contact(bastion,true,0x00010001u,2,0,0,0) &&
+                      remaining_support_contact(bastion,true,0x00010001u,36,1,1,1) &&
+                      remaining_support_contact(bastion,true,0x00010001u,1,0,0,0) &&
+                      remaining_support_contact(bastion,true,0x00010005u,36,0,0,0) &&
+                      remaining_support_contact(bastion,true,0x00010005u,36,0,-1,0) &&
+                      remaining_support_contact(bridge,true,0x00010001u,36,0,0,0));
+        static_assert(!remaining_support_contact(bastion,false,0x00010001u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00000001u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010000u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010004u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010011u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x80010005u,2,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,24,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,26,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,10,0,0,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,-1,-1,-1) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,0,1,0) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,0,0,1) &&
+                      !remaining_support_contact(bastion,true,0x00010005u,2,0,-1,-1) &&
+                      !remaining_support_contact(bastion,true,0x00010001u,2,0,-1,0) &&
+                      !remaining_support_contact(bridge,true,0x00010005u,2,0,0,0) &&
+                      !remaining_support_contact(bridge,true,0x00010001u,2,0,-1,0) &&
+                      !remaining_support_contact(RemainingSupportModel::none,true,0x00010001u,2,0,0,0));
         static_assert(remaining_support_active(bastion,2) &&
                       !remaining_support_active(bastion,0) && !remaining_support_active(bastion,1) &&
                       !remaining_support_active(bastion,3) && !remaining_support_active(bastion,4) &&
@@ -941,6 +949,30 @@ int main() {
             delivery.attempted(remaining_support_output,1600,true);
             action=update(bridge,true,4,1616);
             check(action.stop && !action.start,"bridge motion end stops even on support");
+        }
+        {
+            // Alternating native ground/ground+wall reports from the
+            // owner's bastion contact. No motor stop/restart on wall bits.
+            DcHelicopterReference delivery{};
+            const auto update=[&](bool grounded,std::uint32_t surface,int player_b,int obstacle,unsigned now) {
+                const bool supported=remaining_support_contact(bastion,grounded,surface,player_b,0,obstacle,0);
+                const auto observation=select_remaining_support(bastion,supported,true,74,2);
+                return delivery.update_active(true,13,1,observation.continuous,remaining_support_output,now);
+            };
+            auto action=update(true,0x00010001u,36,0,100);
+            check(action.start && !action.stop,"bastion initial support");
+            delivery.attempted(remaining_support_output,100,true);
+            for(unsigned i=1;i<=16;++i) {
+                const auto surface=i%2?0x00010005u:0x00010001u;
+                const int obstacle=i%2?-1:0;
+                action=update(true,surface,36,obstacle,100+31*i);
+                check(!action.stop && !action.start,"simultaneous wall contact preserves continuous bastion support");
+            }
+            action=update(true,0x00010005u,36,-1,716);
+            check(action.start && !action.stop,"mixed-contact bastion renews normally");
+            delivery.attempted(remaining_support_output,716,true);
+            action=update(false,0,24,0,732);
+            check(action.stop && !action.start,"actual bastion departure stops without grace period");
         }
         static_assert(pontoon_model_shape(3,{2,1,1}) && !pontoon_model_shape(4,{2,1,1}) &&
                       !pontoon_model_shape(3,{1,2,1}));

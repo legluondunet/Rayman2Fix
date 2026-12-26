@@ -8086,7 +8086,7 @@ r2fix::ClimbingWallMotorObservation observe_climbing_wall_motor(const PlankTrace
 r2fix::RemainingSupportMotorObservation observe_remaining_support_motor(
         const RemainingContactInventories& inventories,const Jail20TraceActor& player,
         const r2fix::PlankContactReport& contact) noexcept {
-    if(!contact.grounded() || (contact.surface&0x80010015u)!=0x00010001u)return {};
+    if(!contact.grounded() || (contact.surface&0x80010011u)!=0x00010001u)return {};
     const int rb=jail20_behaviour(player);
     if(rb!=1 && rb!=2 && rb!=36)return {};
     for(unsigned kind=1;kind<inventories.size();++kind) {
@@ -8097,11 +8097,11 @@ r2fix::RemainingSupportMotorObservation observe_remaining_support_motor(
         const int obstacle=contact.obstacle==contact.ground?ground:plank_contact_index(inv,contact.obstacle);
         const int character=contact.character==contact.ground?ground:
             (contact.character==contact.obstacle?obstacle:plank_contact_index(inv,contact.character));
-        if(!r2fix::remaining_support_contact(contact.grounded(),contact.surface,rb,ground,obstacle,character))continue;
+        const auto model=static_cast<r2fix::RemainingSupportModel>(kind);
+        if(!r2fix::remaining_support_contact(model,contact.grounded(),contact.surface,rb,ground,obstacle,character))continue;
         const auto& e=inv.actors[unsigned(ground)];
         Jail20TraceActor a{};
         if(!plank_actor_current(e,a))continue;
-        const auto model=static_cast<r2fix::RemainingSupportModel>(kind);
         const int behaviour=jail20_behaviour(a);
         if(!r2fix::remaining_support_active(model,behaviour) || !remaining_actor_rules_current(e,a,kind))continue;
         return r2fix::select_remaining_support(model,true,true,e.personal,behaviour);

@@ -1118,3 +1118,20 @@ same priority behind player/vehicle/impact and prior contact routes.
 Two separate motor log labels distinguish the models. The optional
 read-only full remaining-contact trace is independent of the pilot.
 Validated wall behaviour is unchanged. No new physical motor validation yet.
+
+Owner log 20261226-091209 (build #2322): bridge 43 yields two
+continuous episodes, 1140 ms and 2000 ms; six accepted starts/renewals
+and two stops at departure. Wall feedback still works without the
+former opt-in. Bastions 74 and 77 yield 15 accepted starts but
+unwanted repeated stops within three real support episodes (547,
+500 and 125 ms). Current ground and character remain on the same
+verified actor; the surface alternates 0x00010001 / 0x00010005,
+and the generic obstacle sometimes no longer resolves to the
+bastion on the mixed ground+wall report. Refine bastion only:
+permit the simultaneous wall bit and, only in that case, an
+unmatched obstacle; still require fresh dynamic ground and matching
+character on the authenticated actor, standing/walking, and b2.
+A different authenticated obstacle or lost ground/character is
+rejected. No timed hold/debounce or stale support after jump.
+Bridge gate, motor amplitude and previously validated routes
+unchanged. Physical perception still to be confirmed after retest.

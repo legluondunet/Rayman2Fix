@@ -112,16 +112,22 @@ constexpr ClimbingWallMotorObservation select_climbing_wall_contact(bool current
     return current_attachment && authenticated && behaviour==5?
         ClimbingWallMotorObservation{true,personal,behaviour}:ClimbingWallMotorObservation{};
 }
-// Owner log 20261225-193204: bastion and bridge both have fresh
-// dynamic ground report, all three physical references match, and
-// Rayman is standing/walking. A jump with lingering references must
-// not keep the effect alive.
+// Owner logs 20261225-193204 and 20261226-091209: both models
+// require fresh dynamic support and matching ground/character references.
+// Bastions can report simultaneous ground+wall collision (0x10005) on
+// alternate samples; the generic obstacle may describe that other wall.
+// Preserve exact pure-ground matching and the unchanged bridge policy.
+// Never keep stale support alive using a timer or proximity.
 enum class RemainingSupportModel : unsigned { none=0,bastion=1,bridge=2 };
-constexpr bool remaining_support_contact(bool grounded,std::uint32_t surface,
+constexpr bool remaining_support_contact(RemainingSupportModel model,bool grounded,std::uint32_t surface,
         int player_b,int ground,int obstacle,int character) noexcept {
-    return grounded && (surface&0x80010015u)==0x00010001u &&
-        (player_b==1 || player_b==2 || player_b==36) &&
-        ground>=0 && ground==obstacle && ground==character;
+    if(!grounded || (surface&0x80010011u)!=0x00010001u ||
+        (player_b!=1 && player_b!=2 && player_b!=36) ||
+        ground<0 || ground!=character)return false;
+    if(model==RemainingSupportModel::bridge)
+        return (surface&4u)==0 && ground==obstacle;
+    if(model!=RemainingSupportModel::bastion)return false;
+    return obstacle==ground || ((surface&4u)!=0 && obstacle==-1);
 }
 constexpr bool remaining_support_active(RemainingSupportModel model,int behaviour) noexcept {
     // Limit bastion pilot to the observed contact phase (2).
