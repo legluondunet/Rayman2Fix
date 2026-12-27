@@ -729,3 +729,42 @@ for East/Start. Physical keyboard and ordinary gameplay are unchanged.
 Host tests cover native Escape delivery, release, independent Start,
 normal Circle/fire, the original menu route and input-scope isolation.
 In-game retest still required.
+
+### Direct level launch: restore the two permanent powers (2026-12-25)
+
+Owner log 20261225-160245: Nave_10 direct dispatch and arrival confirmed,
+B / fire action delivered, but the Purple Lum could not be grabbed. The
+owner entered the native HANGON code during pause and confirmed grappling
+worked (20261225-160757; subsequent climbing-wall contact recorded).
+
+Read-only analysis of the owner's retail Fix.sna independently verified
+native keyboard-sequence actions and their procedure-351 story V42 setters:
+HANGON -> one-based bit 1095, GLOWFIST -> bit 1143. The reversed AZERTY
+input-key sequences identify both codes independently of script names;
+NOMOVIES -> 1188 served as a cross-check. The native level-selector
+progression also sets 1095 after the Fairy Glade and 1143 after the Canopy.
+These are permanent abilities, not temporary Power Fist bonuses.
+
+Use explicit section mapping (catalog order is not story order). Preserve
+normal first-visit state for Learn_30, Learn_31, Bast_20, Bast_22; grant
+only grappling from Learn_60 onward until Glob_10; grant both for Glob_20,
+Whale Bay and later maps including Bast_10, Learn_40 and Ly_20. Bonux
+needs neither. Learn_31 can also be revisited from the Echoing Caves;
+its direct launch assumes the normal first entrance; existing acquired
+bits are never cleared. Stage/power timing references:
+https://raymanpc.com/forum/threads/project-unlockray-ulr-rel.2406/page-19
+https://raymanpc.com/wiki/en/The_Fairy%27s_Glade
+https://raymanpc.com/wiki/en/The_Canopy
+
+Only the one-shot explicit --level route after confirmed native Playing
+may add these bits; use the existing exact story-actor / V42 layout and
+current vs initial/default buffer separation guard, cross-check the legacy
+locator, and atomically update only the required masked words using the
+existing writable-page guard. Read back the flags and log result; no
+native keyboard injection, no other story flags, no direct save-file
+edits, no default/initial buffer edits, no retry after failure. Ordinary
+launch is unchanged. The two powers can be persisted if a player chooses
+to save native progress after a direct jump; use a test save for testing.
+No claim to emulate prior masks, Lums, cutscene or door progression.
+Gameplay validation still required: Nave_10 with no HANGON, early Fairy
+Glade no premature grappling, Canopy transition / charged attacks.
