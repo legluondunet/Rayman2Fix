@@ -55,10 +55,10 @@ struct RumbleModeSelection {
     constexpr bool climbing_wall_enabled() const noexcept {
         return !explicit_probe && mode==22u;
     }
-    // Bastion/bridge pilot only, preserving the master opt-out and
-    // historical explicit comparisons.
-    constexpr bool remaining_support_trial_enabled(bool requested) const noexcept {
-        return requested && !explicit_probe && mode==22u;
+    // Owner log 20261227-092356 and physical gameplay validation:
+    // authenticated bastion/bridge support feedback in normal mode only.
+    constexpr bool remaining_support_enabled() const noexcept {
+        return !explicit_probe && mode==22u;
     }
     // The owner confirmed both checkpoint and zero-HP death in mode 23.
     // Enable that same policy by default; keep explicit modes 1–22 historical.

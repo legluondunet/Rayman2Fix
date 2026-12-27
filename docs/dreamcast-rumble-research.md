@@ -1135,3 +1135,20 @@ A different authenticated obstacle or lost ground/character is
 rejected. No timed hold/debounce or stale support after jump.
 Bridge gate, motor amplitude and previously validated routes
 unchanged. Physical perception still to be confirmed after retest.
+
+Owner log 20261227-092356 (build #2323), followed by physical
+confirmation of vibration and intensity: bastion 74 one support
+of 484 ms, bastion 77 five supports of 484/562/656/672/937 ms.
+Nine accepted start/renewal requests, six corresponding stops,
+no in-contact repeated stop/restart. Bridge 43 one continuous
+1953 ms episode, four accepted start/renewal requests including
+behaviour 5 at the end, one stop. Both stop at departure.
+All four climbing-wall actors (26/67/83/84) also delivered
+accepted feedback. One 16 ms interruption immediately before
+detachment from wall 83; no sustained regression reported.
+Promote the exact validated bastion/bridge policy to default mode
+22 under Features.GamepadVibration (on by default). Remove trial
+motor environment variable, retain optional read-only contact
+trace; preserve historical explicit probes and the shared motor
+priority. Other bastion phases remain unobserved, deliberately
+not enabled. No changes to amplitude or contact/renewal logic.
