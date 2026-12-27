@@ -1152,3 +1152,45 @@ motor environment variable, retain optional read-only contact
 trace; preserve historical explicit probes and the shared motor
 priority. Other bastion phases remain unobserved, deliberately
 not enabled. No changes to amplitude or contact/renewal logic.
+
+## Flying shell and Rhop shake — remaining reference sites (27 December 2026)
+
+The pinned independent inventory (Torisutan/rayman2-pc-sdl,
+889950e35dd0d968e76615415a8aaaec2b8778ee,
+docs/PLAN.md and Rayman2.exe/include/GAM/Specif/RumbleSites.h) identifies
+two unimplemented reference sites: MIC_Obus_Complexe normal 12/0 (PC
+176 nodes, original DC request 60,1,0) and SUN_Rhop_MK1 reflex 2/0
+(PC 43 nodes, original DC request 15,7,0). The previously validated
+ground-shell route remains restricted to three Ride/Rodeo maps.
+Other unmeasured variants/macros are not declared complete.
+
+Owner-supplied PC Astro_00, Astro_10 and Rhop_10 SNA files plus the
+existing Rodeo_10 positive control independently yield the same
+21-behaviour shell model and normal rule count table. In all four:
+5/0 (179 nodes, 186381A7/7D015BEC), 11/0 (108 nodes,
+C0317072/E819FB56), and 12/0 (176 nodes, 9E337CFF/933ECED4).
+The earlier Plane rule did not match direct removal of the DC command;
+this is the actual PC fingerprint, not a reconstruction of DC nodes.
+Rhop_10 independently contains a unique candidate with a 43-node
+reflex 2/0 (EF33B30D/9682B948), normal count 25, reflex count 4,
+reflex rule counts 3/0/2/1. All six reflex fingerprints and an
+18-node normal-model anchor agree with the PC descriptor layout.
+Serialized instance labels and pointers alone are not authorization;
+live actual owner or boss reflex identity must be observed.
+
+Optional RAYMAN2FIX_FLIGHT_TRACE=1, Log=1. Read-only, normal launch
+policy unchanged including existing motor priority and master setting.
+Scope to Astro_00, Astro_10 and Rhop_10 in foreground gameplay with
+a connected controller. Sample at most every 20 ms. Separate bounded
+current-owner, shell actor, boss reflex and inventory traces; periodic
+bounded world walk with exact parent/sibling consistency. Authenticate
+all three shell rules and complete normal count table. For Rhop require
+normal/reflex tables, normal anchor, every nonempty reflex rule.
+Report normal and reflex changes, current native player-slot owner,
+and candidate shell ownership; no motor delivery added. A remote
+actor in behavior 12 is not evidence that the player is flying it.
+A reflex 2 observation is not proof of the original vibration cadence.
+No game files modified. Test direct Astro_10 first: mount/fly a shell,
+hold a flight for several seconds, if possible reach a landing or
+collision, then exit and send the log. Rhop_10 later with the same
+diagnostic: observe the boss encounter and identify actual shakes.

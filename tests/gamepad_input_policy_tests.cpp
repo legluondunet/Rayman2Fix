@@ -13,6 +13,7 @@
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_policy.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/flight_trace_policy.hpp"
 #include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
@@ -401,6 +402,26 @@ int main() {
                       !trampoline_trace_near(-1.f,0.f));
         static_assert(!r2fix::authenticate_dc_shell_ride(r2fix::DcShellRideOriginal{}));
         static_assert(!r2fix::authenticate_dc_shell_destroy(r2fix::DcShellDestroyOriginal{}));
+        static_assert(!r2fix::authenticate_dc_shell_plane(r2fix::DcShellPlaneOriginal{}));
+        static_assert(r2fix::flight_rule_counts_match(r2fix::flight_shell_rule_counts,r2fix::flight_shell_rule_counts));
+        static_assert(!r2fix::flight_rule_counts_match(r2fix::rhop_reflex_rule_counts,std::array<unsigned,4>{3,1,2,1}));
+        constexpr auto astro=r2fix::pad_playable_scene_id("astro_10");
+        static_assert(r2fix::flight_trace_map(r2fix::pad_playable_scene_id("astro_00")) &&
+                      r2fix::flight_trace_map(astro) &&
+                      r2fix::flight_trace_map(r2fix::pad_playable_scene_id("rhop_10")) &&
+                      !r2fix::flight_trace_map(r2fix::pad_playable_scene_id("rodeo_10")) &&
+                      !r2fix::flight_trace_map(0u));
+        static_assert(r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(false,true,true,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,false,true,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,true,false,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,true,true,PadContext::pause_menu,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,false,1) &&
+                      !r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,true,0));
+        static_assert(r2fix::FlightTraceState{12,-1,true}==r2fix::FlightTraceState{12,-1,true});
+        static_assert(!(r2fix::FlightTraceState{12,-1,false}==r2fix::FlightTraceState{12,-1,true}));
+        static_assert(!(r2fix::FlightTraceState{2,1,false}==r2fix::FlightTraceState{2,2,false}));
+
         constexpr std::array<r2fix::DcPcScriptNode,2> synthetic{{{11,0,1,4},{0,0,0,8}}};
         constexpr auto fingerprint=[] {
             r2fix::HelicopterRuleFingerprint fp{};

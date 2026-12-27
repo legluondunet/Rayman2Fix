@@ -38,6 +38,7 @@
 #include "rayman2fix/rumble_mode_policy.hpp"
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/flight_trace_policy.hpp"
 #include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/trampoline_trace_policy.hpp"
 #include "rayman2fix/boundary_death_policy.hpp"
@@ -7611,6 +7612,216 @@ void observe_shell_reference(bool foreground,r2fix::PadContext context,
         e.to_ray=to_ray;e.to_shell=to_shell;
     }
 }
+// Independent opt-in observation: no motor requests, native state writes,
+// or changes to the historical ground-shell probe and standard mode.
+bool flight_trace_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[2]{};
+        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_FLIGHT_TRACE",value,2)==1u && value[0]==L'1';
+        if(requested && g_log)log_line("RUNTIME-FLIGHT-CONFIG: enabled=1 read-only=1 motors=unchanged");
+        return requested;
+    }();
+    return enabled;
+}
+template<std::size_t N>
+bool flight_rule_counts(const Jail20TraceActor& a,const std::array<unsigned,N>& expected) noexcept {
+    if(a.count!=N || a.table>0xffffffffu-12u*N)return false;
+    std::array<unsigned,N> counts{};
+    for(unsigned b=0;b<N;++b) {
+        std::uint8_t n=0;
+        if(!read_u8(std::uintptr_t(a.table)+12u*b+8u,n))return false;
+        counts[b]=n;
+    }
+    return r2fix::flight_rule_counts_match(expected,counts);
+}
+template<std::size_t N>
+bool flight_read_rule(const Jail20TraceActor& a,unsigned b,unsigned r,
+                      std::uint32_t shape,std::uint32_t scalar) noexcept {
+    std::uint32_t at=0;
+    std::array<r2fix::DcPcScriptNode,N> nodes{};
+    return jail20_rule(a,b,r,at) && read_shell_rule(at,nodes) &&
+           r2fix::authenticate_shell_rule(nodes,shape,scalar);
+}
+bool authenticate_flight_shell(const Jail20TraceActor& a) noexcept {
+    std::uint32_t n=0;
+    r2fix::DcShellPlaneOriginal source{};
+    return flight_rule_counts(a,r2fix::flight_shell_rule_counts) &&
+           flight_read_rule<179>(a,5,0,0x186381a7u,0x7d015becu) &&
+           flight_read_rule<108>(a,11,0,0xc0317072u,0xe819fb56u) &&
+           jail20_rule(a,12,0,n) && read_shell_rule(n,source) &&
+           r2fix::authenticate_dc_shell_plane(source);
+}
+bool flight_reflex_table(const Jail20TraceActor& a,Jail20TraceActor& reflex) noexcept {
+    reflex=a;
+    std::uint32_t desc=0;
+    return jail20_field(a.model,4,desc) && jail20_field(desc,0,reflex.table) &&
+           reflex.table>=0x10000u && jail20_field(desc,4,reflex.count) &&
+           reflex.count>0 && reflex.count<=100;
+}
+int flight_reflex_behaviour(const Jail20TraceActor& a,const Jail20TraceActor& reflex) noexcept {
+    std::uint32_t memory=0,current=0;
+    if(!jail20_field(a.mind,8,memory) || !jail20_field(memory,8,current) || current<reflex.table)return -1;
+    const auto offset=current-reflex.table;
+    return offset%12u==0 && offset/12u<reflex.count?int(offset/12u):-1;
+}
+bool authenticate_rhop_shake(const Jail20TraceActor& a,Jail20TraceActor& reflex) noexcept {
+    // All four reflex counts and every nonempty reflex rule, plus a
+    // normal-model anchor. Rhop's 43-node rule 2/0 is the DC site.
+    return flight_rule_counts(a,r2fix::rhop_normal_rule_counts) &&
+           flight_reflex_table(a,reflex) &&
+           flight_rule_counts(reflex,r2fix::rhop_reflex_rule_counts) &&
+           flight_read_rule<18>(a,0,0,0xb05fb50cu,0x04b3f34du) &&
+           flight_read_rule<78>(reflex,0,0,0x346ceefeu,0xda50c649u) &&
+           flight_read_rule<27>(reflex,0,1,0x775143a7u,0x2566422au) &&
+           flight_read_rule<125>(reflex,0,2,0xa10acfe1u,0x346a2dcbu) &&
+           flight_read_rule<43>(reflex,2,0,0xef33b30du,0x9682b948u) &&
+           flight_read_rule<68>(reflex,2,1,0x7536736u,0x7808bdf5u) &&
+           flight_read_rule<122>(reflex,3,0,0xbad38122u,0x2063a4cbu);
+}
+bool same_flight_actor(const Jail20TraceActor& a,const Jail20TraceActor& b) noexcept {
+    return a.so==b.so && a.standard==b.standard && a.mind==b.mind &&
+           a.model==b.model && a.table==b.table && a.count==b.count;
+}
+struct FlightTraceActor {
+    Jail20TraceActor actor{},reflex{};
+    r2fix::FlightTraceState state{};
+    bool boss=false,seen=false;
+};
+using FlightTraceActors=std::array<FlightTraceActor,12>;
+bool discover_flight_actors(std::uintptr_t base,bool rhop,FlightTraceActors& out,unsigned& count) noexcept {
+    count=0;out={};
+    for(const auto rva:{0x100FD0u,0x100FC4u}) {
+        std::uint32_t root=0,child=0,prev=0;
+        if(!read_u32(base+rva,root) || !jail20_field(root,8,child))return false;
+        unsigned n=0;
+        for(;child && n<4096u;++n) {
+            std::uint32_t so[8]{};
+            SIZE_T got=0;
+            if(child<0x10000u || child>0xffffffffu-sizeof(so) ||
+               !ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(child)),
+                                  so,sizeof(so),&got) || got!=sizeof(so) ||
+               so[6]!=prev || so[7]!=root || so[5]==child)return false;
+            if(so[0]==2u) {
+                Jail20TraceActor a{},reflex{};
+                if(jail20_actor(child,a)) {
+                    const bool shell=a.count==21u && authenticate_flight_shell(a);
+                    const bool boss=rhop && a.count==25u && authenticate_rhop_shake(a,reflex);
+                    if(shell || boss) {
+                        if(count>=out.size())return false;
+                        for(unsigned i=0;i<count;++i)if(out[i].actor.so==child)return false;
+                        out[count++]={a,reflex,{},boss,false};
+                    }
+                }
+            }
+            prev=child;child=so[5];
+        }
+        if(child)return false;
+    }
+    return true;
+}
+void observe_flight_trace(bool foreground,r2fix::PadContext context,std::uint32_t scene,
+                          const r2fix::PadSample& sample) noexcept {
+    static FlightTraceActors actors{};
+    static std::uint32_t last_scene=0,last_device=0,last_scan=0,last_sample=0;
+    static Jail20TraceActor last_owner{};
+    static int last_owner_b=-2;
+    static bool last_owner_shell=false,scanned=false;
+    static unsigned count=0,owner_reports=0,shell_reports=0,boss_reports=0,scan_reports=0;
+    const bool live=r2fix::flight_trace_scope(flight_trace_requested(),g_log,foreground,context,
+                                            scene,sample.connected,sample.device_id);
+    if(!live || scene!=last_scene || sample.device_id!=last_device) {
+        actors={};count=0;scanned=false;last_sample=0;last_owner={};
+        last_owner_b=-2;last_owner_shell=false;
+    }
+    last_scene=live?scene:0;last_device=live?sample.device_id:0;
+    if(!live || (owner_reports>=200u && shell_reports>=400u && boss_reports>=400u))return;
+    const auto now=std::uint32_t(GetTickCount());
+    if(last_sample && std::uint32_t(now-last_sample)<20u)return;
+    last_sample=now;
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    if(!base)return;
+    std::uint32_t owner=0;
+    Jail20TraceActor player{};
+    const bool owner_valid=read_u32(base+kRaymanSuperObjectRva,owner) && jail20_actor(owner,player);
+    if(!owner_valid)player={};
+    const int owner_b=owner_valid?jail20_behaviour(player):-1;
+    const bool rayman=owner_valid && player.count==46u && jail20_ids(player,0,0,0);
+    const bool owned_shell=owner_valid && player.count==21u && authenticate_flight_shell(player);
+    // Ordinary Rayman animation churn must not exhaust the owner budget
+    // before acquiring a shell. Record changes of owner or shell state.
+    if((!same_flight_actor(player,last_owner) ||
+        (owned_shell && owner_b!=last_owner_b) || owned_shell!=last_owner_shell) && owner_reports<200u) {
+        ++owner_reports;
+        std::uint32_t family=0,model=0,personal=0;
+        if(owner_valid) {
+            jail20_field(player.standard,0,family);
+            jail20_field(player.standard,4,model);
+            jail20_field(player.standard,8,personal);
+        }
+        char msg[330]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-FLIGHT-OWNER: t_ms=%u scene=%u device=%u valid=%u rayman=%u shell=%u family=%u model=%u personal=%u normal=%d previous=%d south=%u east=%u read-only=1",
+            unsigned(now),unsigned(scene),unsigned(sample.device_id),unsigned(owner_valid),unsigned(rayman),
+            unsigned(owned_shell),unsigned(family),unsigned(model),unsigned(personal),owner_b,last_owner_b,
+            unsigned(sample.south),unsigned(sample.east));
+        log_line(msg);
+    }
+    last_owner=player;last_owner_b=owner_b;last_owner_shell=owned_shell;
+    // The global slot can switch to a player-controlled shell; independently
+    // inventory non-owner shell instances and the boss reflex to distinguish
+    // autonomous actors from the local player's vehicle.
+    if(!scanned || std::uint32_t(now-last_scan)>=1000u) {
+        FlightTraceActors fresh{};
+        unsigned found=0;
+        const bool ok=discover_flight_actors(base,scene==r2fix::pad_playable_scene_id("rhop_10"),fresh,found);
+        scanned=true;last_scan=now;
+        if(ok) {
+            for(unsigned i=0;i<found;++i)for(unsigned j=0;j<count;++j)
+                if(same_flight_actor(fresh[i].actor,actors[j].actor) &&
+                   fresh[i].boss==actors[j].boss && same_flight_actor(fresh[i].reflex,actors[j].reflex)) {
+                    fresh[i].seen=actors[j].seen;fresh[i].state=actors[j].state;
+                }
+            actors=fresh;count=found;
+        } else {actors={};count=0;}
+        if(scan_reports<24u) {
+            ++scan_reports;
+            unsigned shells=0,bosses=0;
+            for(unsigned i=0;i<count;++i)if(actors[i].boss)++bosses;else ++shells;
+            char msg[180]{};
+            std::snprintf(msg,sizeof(msg),
+                "RUNTIME-FLIGHT-SCAN: t_ms=%u scene=%u complete=%u shells=%u bosses=%u read-only=1",
+                unsigned(now),unsigned(scene),unsigned(ok),shells,bosses);
+            log_line(msg);
+        }
+    }
+    for(unsigned i=0;i<count;++i) {
+        auto& e=actors[i];
+        Jail20TraceActor a{},reflex{};
+        if(!jail20_actor(e.actor.so,a) || !same_flight_actor(a,e.actor) ||
+           (e.boss && (!flight_reflex_table(a,reflex) || !same_flight_actor(reflex,e.reflex)))) {
+            e.seen=false;continue;
+        }
+        const r2fix::FlightTraceState state{jail20_behaviour(a),e.boss?flight_reflex_behaviour(a,reflex):-1,
+                                          owner_valid && same_flight_actor(a,player)};
+        if(state.normal<0 || (e.boss && state.reflex<0)) {e.seen=false;continue;}
+        if(e.seen && state==e.state)continue;
+        auto& reports=e.boss?boss_reports:shell_reports;
+        if(reports<400u) {
+            std::uint32_t family=0,model=0,personal=0;
+            if(jail20_field(a.standard,0,family) && jail20_field(a.standard,4,model) && jail20_field(a.standard,8,personal)) {
+                ++reports;
+                char msg[350]{};
+                std::snprintf(msg,sizeof(msg),
+                    "RUNTIME-FLIGHT-%s: t_ms=%u scene=%u family=%u model=%u personal=%u normal=%d previous=%d reflex=%d reflex_previous=%d owned=%u player_normal=%d read-only=1",
+                    e.boss?"RHOP":"SHELL",unsigned(now),unsigned(scene),unsigned(family),unsigned(model),unsigned(personal),
+                    state.normal,e.seen?e.state.normal:-1,state.reflex,e.seen?e.state.reflex:-1,
+                    unsigned(state.owned),owner_b);
+                log_line(msg);
+            }
+        }
+        e.seen=true;e.state=state;
+    }
+}
 // Owner ly_10.sna: the seven trampoline actors share a single verified
 // 70-node normal rule. Its DC counterpart is reported in the independent
 // vibration inventory, but there is no owner DC level-local data yet.
@@ -9212,6 +9423,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         read_u8(intro_base+0xB9BC8u,intro_pause) && !intro_pause;
     auto sample = pads.poll(foreground, context,intro_scope);
     sample.scene_id=scene;
+    if(flight_trace_requested())observe_flight_trace(foreground,context,scene,sample);
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
     const bool plank_motor=rumble_selection.plank_enabled();
     const bool net_motor=rumble_selection.net_enabled();
