@@ -73,4 +73,11 @@ constexpr DcReferenceSelection select_dc_shell_reference(int behaviour,bool veri
     // request. The input-based condition is a pilot, not script parity.
     return {5,translate_dc_rumble(acceleration?DcRumbleRequest{40,3,0}:DcRumbleRequest{30,2,0})};
 }
+// Flying shell: native normal behaviour 12. The DC reference request
+// is (60,1,0); owner trace confirms that the active player slot changes
+// to this authenticated model only while the player is flying it.
+constexpr DcReferenceSelection select_dc_flying_shell(int behaviour,bool verified,bool suppressed) noexcept {
+    return verified && !suppressed && behaviour==12?
+        DcReferenceSelection{12,translate_dc_rumble({60,1,0})}:DcReferenceSelection{};
+}
 } // namespace r2fix

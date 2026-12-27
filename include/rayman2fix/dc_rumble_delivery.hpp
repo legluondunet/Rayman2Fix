@@ -80,7 +80,7 @@ public:
         int target_behaviour=4) noexcept {
         return update_active(verified,scene,device,behaviour==target_behaviour &&
             (target_behaviour==5 || target_behaviour==4 || target_behaviour==39 ||
-             target_behaviour==17 || target_behaviour==19 || target_behaviour==25),output,now);
+             target_behaviour==17 || target_behaviour==19 || target_behaviour==25 || target_behaviour==12),output,now);
     }
     constexpr void attempted(DcRumbleOutput output,std::uint32_t now,bool accepted) noexcept {
         renewal_.attempted(output,now,accepted);
@@ -97,14 +97,15 @@ struct DcShellExitImpact {
 class DcShellExitGate {
     std::uint32_t scene_=0,device_=0,actor_=0,at_=0;
     int hp_=-1,max_=-1;
+    bool plane_=false;
 public:
-    constexpr void reset() noexcept {scene_=device_=actor_=at_=0;hp_=max_=-1;}
+    constexpr void reset() noexcept {scene_=device_=actor_=at_=0;hp_=max_=-1;plane_=false;}
     constexpr DcShellExitImpact update(bool eligible,std::uint32_t scene,std::uint32_t device,
-        std::uint32_t actor,bool shell,bool rayman,int behaviour,int hp,int max,std::uint32_t now,bool include_death=false) noexcept {
+        std::uint32_t actor,bool shell,bool rayman,int behaviour,int hp,int max,std::uint32_t now,bool include_death=false,bool plane=false) noexcept {
         if(!eligible || !scene || !device || !actor || max<=0 || hp<0 || hp>max) {reset();return {};}
-        if(scene_!=scene || device_!=device)reset();
-        if(shell && behaviour==5 && hp>0) {
-            scene_=scene;device_=device;actor_=actor;at_=now;hp_=hp;max_=max;return {};
+        if(scene_!=scene || device_!=device || plane_!=plane)reset();
+        if(shell && behaviour==(plane?12:5) && hp>0) {
+            scene_=scene;device_=device;actor_=actor;at_=now;hp_=hp;max_=max;plane_=plane;return {};
         }
         if(hp_<0 || std::uint32_t(now-at_)>150u || max!=max_) {reset();return {};}
         if(shell && actor==actor_ && behaviour==19)return {};

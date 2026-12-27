@@ -7623,6 +7623,16 @@ bool flight_trace_requested() noexcept {
     }();
     return enabled;
 }
+// Trial only in standard mode; do not broaden historical probes.
+bool flying_shell_motor_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[2]{};
+        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_FLYING_SHELL_RUMBLE",value,2)==1u && value[0]==L'1';
+        if(requested && g_log)log_line("RUNTIME-FLYING-SHELL-CONFIG: requested=1 standard-mode-only=1");
+        return requested;
+    }();
+    return enabled;
+}
 template<std::size_t N>
 bool flight_rule_counts(const Jail20TraceActor& a,const std::array<unsigned,N>& expected) noexcept {
     if(a.count!=N || a.table>0xffffffffu-12u*N)return false;
@@ -8697,7 +8707,7 @@ r2fix::TrampolineBounceObservation observe_trampoline_trace(bool foreground,r2fi
 
 void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                                   std::uint32_t scene,const r2fix::PadSample& sample,
-                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false,bool shell_refresh_enabled=false,unsigned seat_mode=0u,r2fix::PlankMotorObservation plank={},r2fix::NetMotorObservation net={},r2fix::PontoonMotorObservation pontoon={},r2fix::ClimbingWallMotorObservation wall={},r2fix::RemainingSupportMotorObservation support={}) noexcept {
+                                  r2fix::SdlGamepads& pads,bool strong,bool suppress=false,bool electric_enabled=false,bool crush_enabled=false,bool rocket_enabled=false,bool softer_helicopter=false,bool shell_enabled=false,r2fix::DcShellExitImpact* shell_exit=nullptr,bool shell_accel_enabled=false,bool shell_death_enabled=false,bool shell_refresh_enabled=false,unsigned seat_mode=0u,r2fix::PlankMotorObservation plank={},r2fix::NetMotorObservation net={},r2fix::PontoonMotorObservation pontoon={},r2fix::ClimbingWallMotorObservation wall={},r2fix::RemainingSupportMotorObservation support={},bool flying_shell_enabled=false) noexcept {
     const bool seat_enabled=seat_mode!=0u;
     static r2fix::DcHelicopterReference reference{};
     static std::uint32_t last_scene=0,last_ray=0,last_model=0,last_nodes=0,last_electric_nodes=0,last_crush_nodes=0,last_rocket_nodes=0,last_seat_nodes=0;
@@ -8705,6 +8715,7 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     static int previous_effect=-1;
     static unsigned reports=0,electric_reports=0,crush_reports=0,rocket_reports=0,shell_reports=0,seat_reports=0,seat_stop_reports=0,plank_reports=0,plank_stop_reports=0,net_reports=0,net_stop_reports=0,pontoon_reports=0,pontoon_stop_reports=0,wall_reports=0,wall_stop_reports=0;
     static unsigned support_reports[2]{},support_stop_reports[2]{},previous_support_personal=0;
+    static unsigned flying_reports=0,flying_stop_reports=0;
     static unsigned previous_plank_personal=0,previous_net_personal=0,previous_pontoon_personal=0,previous_wall_personal=0;
     constexpr int plank_effect_tag=100,net_effect_tag=101,pontoon_effect_tag=102,wall_effect_tag=103,bastion_effect_tag=104,bridge_effect_tag=105; // delivery tag, not a native behaviour
     static r2fix::DcShellExitGate shell_exit_gate{};
@@ -8721,10 +8732,12 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
         base && read_u32(base+kRaymanSuperObjectRva,ray) && jail20_actor(ray,actor);
     const bool live=actor_live && actor.count==46 && jail20_ids(actor,0,0,0) &&
         jail20_rule(actor,4,0,nodes) && nodes && nodes<=0xffffffffu-254u*8u;
-    const bool shell_live=actor_live && shell_enabled && actor.count==21u &&
-        (scene==r2fix::pad_playable_scene_id("rodeo_10") ||
+    const bool flight_scene=flying_shell_enabled && r2fix::flight_trace_map(scene);
+    const bool ground_shell_scene=scene==r2fix::pad_playable_scene_id("rodeo_10") ||
          scene==r2fix::pad_playable_scene_id("rodeo_40") ||
-         scene==r2fix::pad_playable_scene_id("rodeo_60"));
+         scene==r2fix::pad_playable_scene_id("rodeo_60");
+    const bool shell_live=actor_live && shell_enabled && actor.count==21u &&
+        (ground_shell_scene || flight_scene);
     if(!shell_live) {
         shell_cached={};shell_scene=shell_device=0;shell_matched=false;
         shell_ride=shell_destroy=-1;
@@ -8732,8 +8745,9 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
               shell_cached.so!=actor.so || shell_cached.model!=actor.model ||
               shell_cached.mind!=actor.mind || shell_cached.table!=actor.table) {
         shell_cached=actor;shell_scene=scene;shell_device=sample.device_id;
-        shell_matched=authenticate_shell_model(actor,shell_ride,shell_destroy) &&
-            shell_ride==5 && shell_destroy==11;
+        shell_matched=flight_scene?authenticate_flight_shell(actor):
+            (authenticate_shell_model(actor,shell_ride,shell_destroy) &&
+             shell_ride==5 && shell_destroy==11);
     }
     const bool electric_live=live && electric_enabled &&
         jail20_rule(actor,39,0,electric_nodes) && electric_nodes &&
@@ -8874,11 +8888,13 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
             read_u8(std::uintptr_t(actor.standard)+0x21u,hp) &&
             read_u8(std::uintptr_t(actor.standard)+0x22u,max_hp);
         *shell_exit=shell_exit_gate.update(valid,scene,sample.device_id,ray,
-            shell_live && shell_matched,live,behaviour,int(hp),int(max_hp),std::uint32_t(GetTickCount()),shell_death_enabled);
+            shell_live && shell_matched,live,behaviour,int(hp),int(max_hp),std::uint32_t(GetTickCount()),shell_death_enabled,flight_scene);
         suppress=suppress || shell_exit->requested();
     }
     const bool shell_accelerating=shell_accel_enabled && shell_live && shell_matched && behaviour==5 && sample.east;
-    auto selection=shell_live?r2fix::select_dc_shell_reference(behaviour,shell_matched,suppress,shell_accelerating):
+    auto selection=shell_live?(flight_scene?
+        r2fix::select_dc_flying_shell(behaviour,shell_matched,suppress):
+        r2fix::select_dc_shell_reference(behaviour,shell_matched,suppress,shell_accelerating)):
         r2fix::select_dc_reference(behaviour,live && matched,
         electric_live && electric_matched,strong,suppress,crush_live && crush_matched,rocket_live && rocket_matched,softer_helicopter,seat_live && seat_matched);
     // The shared continuous route owns the motors. Non-player plank
@@ -8916,6 +8932,8 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     const bool is_seat=selection.behaviour==25;
     const bool was_shell=previous_effect==5;
     const bool is_shell=selection.behaviour==5;
+    const bool was_flying=previous_effect==12;
+    const bool is_flying=selection.behaviour==12;
     const unsigned mode=seat_enabled?seat_mode:shell_refresh_enabled?22u:shell_death_enabled?21u:shell_accel_enabled?20u:shell_exit?19u:shell_enabled?18u:softer_helicopter?17u:rocket_enabled?15u:crush_enabled?14u:electric_enabled?13u:strong?11u:10u;
     previous_effect=selection.behaviour;
     const unsigned last_plank_personal=previous_plank_personal;
@@ -8971,19 +8989,19 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
                 unsigned(sample.device_id),last_support_personal);
             log_line(msg);
         }
-        auto& budget=was_seat?seat_stop_reports:was_shell?shell_reports:was_rocket?rocket_reports:was_crush?crush_reports:was_electric?electric_reports:reports;
-        if(!was_plank && !was_net && !was_pontoon && !was_wall && !was_support && g_log && budget<((was_seat || was_shell || was_electric || was_crush || was_rocket)?120u:240u)) {
+        auto& budget=was_flying?flying_stop_reports:was_seat?seat_stop_reports:was_shell?shell_reports:was_rocket?rocket_reports:was_crush?crush_reports:was_electric?electric_reports:reports;
+        if(!was_plank && !was_net && !was_pontoon && !was_wall && !was_support && g_log && budget<((was_flying || was_seat || was_shell || was_electric || was_crush || was_rocket)?120u:240u)) {
             ++budget;
             char msg[220]{};
             std::snprintf(msg,sizeof(msg),
                 "RUNTIME-SDL3-RUMBLE-%s-REFERENCE: action=stop t_ms=%u scene=%u device=%u behaviour=%d mode=%u",
-                was_seat?"SEAT":was_shell?"SHELL":was_rocket?"ROCKET":was_crush?"CRUSH":was_electric?"ELECTRIC":"HELICO",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+                was_flying?"FLYING-SHELL":was_seat?"SEAT":was_shell?"SHELL":was_rocket?"ROCKET":was_crush?"CRUSH":was_electric?"ELECTRIC":"HELICO",unsigned(now),unsigned(scene),unsigned(sample.device_id),
                 behaviour,mode);
             log_line(msg);
         }
     }
     if(!action.start)return;
-    const bool ok=pads.rumble_dc(output.low,output.high,(shell_refresh_enabled && is_shell) || is_seat || is_plank || is_net || is_pontoon || is_wall || is_support);
+    const bool ok=pads.rumble_dc(output.low,output.high,(shell_refresh_enabled && (is_shell || is_flying)) || is_seat || is_plank || is_net || is_pontoon || is_wall || is_support);
     reference.attempted(output,now,ok);
     if(is_plank) {
         if(g_log && plank_reports<240u) {
@@ -9046,13 +9064,13 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
         }
         return;
     }
-    auto& budget=is_seat?seat_reports:is_shell?shell_reports:is_rocket?rocket_reports:is_crush?crush_reports:is_electric?electric_reports:reports;
-    if(g_log && budget<((is_seat || is_shell || is_electric || is_crush || is_rocket)?120u:240u)) {
+    auto& budget=is_flying?flying_reports:is_seat?seat_reports:is_shell?shell_reports:is_rocket?rocket_reports:is_crush?crush_reports:is_electric?electric_reports:reports;
+    if(g_log && budget<((is_flying || is_seat || is_shell || is_electric || is_crush || is_rocket)?120u:240u)) {
         ++budget;
         char msg[280]{};
         std::snprintf(msg,sizeof(msg),
             "RUNTIME-SDL3-RUMBLE-%s-REFERENCE: action=start result=%s t_ms=%u scene=%u device=%u behaviour=%d mode=%u low=%u high=%u duration_ms=750",
-            is_seat?"SEAT":is_shell?"SHELL":is_rocket?"ROCKET":is_crush?"CRUSH":is_electric?"ELECTRIC":"HELICO",ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
+            is_flying?"FLYING-SHELL":is_seat?"SEAT":is_shell?"SHELL":is_rocket?"ROCKET":is_crush?"CRUSH":is_electric?"ELECTRIC":"HELICO",ok?"accepted":"unavailable",unsigned(now),unsigned(scene),unsigned(sample.device_id),
             behaviour,mode,unsigned(output.low),unsigned(output.high));
         log_line(msg);
     }
@@ -9482,7 +9500,8 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         r2fix::DcShellExitImpact shell_exit{};
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
             blocked || impact.requested || trampoline_bounce.requested || plank_effect.rupture,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
-            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u,plank_effect,net_effect,pontoon_effect,wall_effect,support_effect);
+            rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u,plank_effect,net_effect,pontoon_effect,wall_effect,support_effect,
+            !rumble_selection.explicit_probe && rumble_probe==22u && flying_shell_motor_requested());
         if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
         // reuse the existing death pulse, including its delivery policy.

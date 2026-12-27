@@ -1194,3 +1194,35 @@ No game files modified. Test direct Astro_10 first: mount/fly a shell,
 hold a flight for several seconds, if possible reach a landing or
 collision, then exit and send the log. Rhop_10 later with the same
 diagnostic: observe the boss encounter and identify actual shakes.
+
+### Astro_10 — live ownership verified; opt-in flight feedback
+
+Owner log 20261227-235059 (build #2326): direct Astro_10 arrival
+and acquired powers verified. The same 21-behaviour shell (family/model/
+personal 11/13/13 in this map) starts at normal 20, switches to 12,
+then takes the actual player slot. A 31 ms sample shows behaviour 12
+before ownership, so passive discovery alone would falsely vibrate.
+Observed owned-flight intervals include approximately 2.47 s, 11.81 s,
+11.56 s, and 18.34 s; additional intervals straddle scope resets.
+It leaves 12 for 19 on collision and returns the slot to normal Rayman
+behaviour 10 or fatal 21. Four verified collision HP losses
+(12->9, 9->7, 7->5, 5->2), then 2->0 fatal; no native damage/death
+pulse was emitted across the ownership change. Existing ground-shell
+HP handoff already covers the equivalent native riding transition.
+
+Pilot RAYMAN2FIX_FLYING_SHELL_RUMBLE=1, normal mode 22 only, respecting
+Features.GamepadVibration and preserving explicit probes. Require actual
+active actor and the already authenticated three original shell rules
+and rule-count table in Astro_00, Astro_10 or Rhop_10. Select the DC
+reference (60,1,0) only in normal behaviour 12 (SDL low=3478/high=5884,
+750 ms watchdog; existing 600 ms renewal with explicit stop/restart).
+Use the same shared continuous motor route, which cancels on exit,
+pause, focus, scene/device loss, or finite-impact priority. No remote
+shell or pre-ownership motor. Reuse the existing ground-shell exit gate
+with a separate Plane state selection: old verified owner HP, max HP,
+scene, device and time window; only immediate authenticated Rayman
+HP loss in behaviour 10 or fatal 21 requests feedback, no duplicate
+or ordinary loss-of-ownership pulse. Ground-shell gating unchanged.
+Test Astro_10 physically first, including death and retry, with the
+optional read-only FLIGHT_TRACE still available. Rhop reflex remains
+observation-only; no new boss motor output and no default change.

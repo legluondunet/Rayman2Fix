@@ -329,6 +329,51 @@ int main() {
             gate.update(false,18,3,111,true,false,5,2,30,817,true);
             return !gate.update(true,18,3,222,false,true,21,0,30,833,true).requested();
         }());
+        // Flying shell only in the explicitly selected Plane path.
+        static_assert([] {
+            DcShellExitGate gate{};
+            gate.update(true,53,3,111,true,false,12,12,30,100,true,true);
+            if(gate.update(true,53,3,111,true,false,19,12,30,117,true,true).requested())return false;
+            const auto hit=gate.update(true,53,3,222,false,true,10,9,30,133,true,true);
+            if(!hit.requested() || hit.before!=12 || hit.after!=9)return false;
+            if(gate.update(true,53,3,222,false,true,10,9,30,150,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,2,30,200,true,true);
+            const auto fatal=gate.update(true,53,3,222,false,true,21,0,30,217,true,true);
+            if(!fatal.death() || fatal.before!=2)return false;
+            gate.update(true,53,3,111,true,false,12,12,30,300,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,317,true).requested())return false;
+            gate.update(true,53,3,111,true,false,5,12,30,400,true,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,417,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,500,true,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,517,true,false).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,600,true,true);
+            if(gate.update(true,53,3,222,false,true,10,12,30,617,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,700,true,true);
+            if(gate.update(true,53,4,222,false,true,10,9,30,717,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,800,true,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,951,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,1000,true,true);
+            gate.update(false,53,3,111,true,false,12,12,30,1017,true,true);
+            return !gate.update(true,53,3,222,false,true,10,9,30,1033,true,true).requested();
+        }());
+        constexpr auto plane=select_dc_flying_shell(12,true,false);
+        static_assert(plane.behaviour==12 && plane.output.valid && plane.output.duration_ms==750);
+        static_assert(plane.output.low==3478 && plane.output.high==5884);
+        static_assert(!select_dc_flying_shell(12,false,false).output.valid &&
+                      !select_dc_flying_shell(12,true,true).output.valid &&
+                      !select_dc_flying_shell(5,true,false).output.valid &&
+                      !select_dc_flying_shell(19,true,false).output.valid &&
+                      !select_dc_shell_reference(12,true,false).output.valid);
+        static_assert([] {
+            DcHelicopterReference ref{};
+            const auto o=select_dc_flying_shell(12,true,false).output;
+            if(!ref.update(true,53,2,12,o,100,12).start)return false;
+            ref.attempted(o,100,true);
+            if(ref.update(true,53,2,12,o,699,12).start)return false;
+            if(!ref.update(true,53,2,12,o,700,12).start)return false;
+            ref.attempted(o,700,true);
+            return ref.update(false,53,2,19,{},733,12).stop;
+        }());
         constexpr auto boost=r2fix::select_dc_shell_reference(5,true,false,true);
         static_assert(boost.behaviour==5 && boost.output.low==20062 && boost.output.high==8024 && boost.output.duration_ms==750);
         static_assert(!r2fix::select_dc_shell_reference(5,false,false,true).output.valid);
