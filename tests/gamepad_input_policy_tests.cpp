@@ -13,6 +13,7 @@
 #include "rayman2fix/rumble_helicopter_probe.hpp"
 #include "rayman2fix/dc_rumble_policy.hpp"
 #include "rayman2fix/dc_rumble_private_script.hpp"
+#include "rayman2fix/flight_trace_policy.hpp"
 #include "rayman2fix/dc_rumble_delivery.hpp"
 #include "rayman2fix/targeted_pad_trace.hpp"
 #include "rayman2fix/gamepad_control_info.hpp"
@@ -226,47 +227,47 @@ int main() {
     {
         constexpr auto disabled=select_rumble_mode(false,false,L"");
         static_assert(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled() && !disabled.climbing_wall_enabled() && !disabled.remaining_support_enabled(), "disabled INI blocks normal vibration");
+                      !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled() && !disabled.climbing_wall_enabled() && !disabled.remaining_support_enabled() && !disabled.flying_shell_enabled() && !disabled.rhop_enabled(), "disabled INI blocks normal vibration");
         constexpr auto normal=select_rumble_mode(true,false,L"");
         static_assert(normal.mode==22u && !normal.explicit_probe &&
                       !normal.shell_scan() && normal.crush_enabled() &&
-                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled() && normal.plank_enabled() && normal.net_enabled() && normal.pontoon_enabled() && normal.climbing_wall_enabled() && normal.remaining_support_enabled(),
-                      "normal mode includes validated crush, rocket, checkpoint death, trampoline, planks, nets, pontoons, climbing walls, bastions and bridges, no research scan");
+                      normal.rocket_enabled() && normal.checkpoint_death_enabled() && normal.trampoline_enabled() && normal.plank_enabled() && normal.net_enabled() && normal.pontoon_enabled() && normal.climbing_wall_enabled() && normal.remaining_support_enabled() && normal.flying_shell_enabled() && normal.rhop_enabled(),
+                      "normal mode includes validated crush, rocket, checkpoint death, trampoline, planks, nets, pontoons, climbing walls, bastions, bridges, flying shell and Rhop, no research scan");
         for(unsigned mode=1;mode<=22;++mode) {
             const auto selected=select_rumble_mode(true,true,std::to_wstring(mode));
             check(selected.mode==mode && selected.explicit_probe, "explicit rumble modes retained");
             check(selected.shell_scan()==(mode>=16u), "shell trace remains explicit");
             check(selected.crush_enabled()==(mode>=14u) && selected.rocket_enabled()==(mode>=15u) &&
-                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled() && !selected.climbing_wall_enabled() && !selected.remaining_support_enabled(),
+                  !selected.checkpoint_death_enabled() && !selected.seat_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled() && !selected.climbing_wall_enabled() && !selected.remaining_support_enabled() && !selected.flying_shell_enabled() && !selected.rhop_enabled(),
                   "historical explicit reference mode behavior retained");
             const auto disabled=select_rumble_mode(false,true,std::to_wstring(mode));
             check(disabled.mode==0u && !disabled.shell_scan() && !disabled.crush_enabled() &&
-                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled() && !disabled.climbing_wall_enabled() && !disabled.remaining_support_enabled(), "INI opt-out blocks all explicit probes");
+                  !disabled.rocket_enabled() && !disabled.checkpoint_death_enabled() && !disabled.trampoline_enabled() && !disabled.plank_enabled() && !disabled.net_enabled() && !disabled.pontoon_enabled() && !disabled.climbing_wall_enabled() && !disabled.remaining_support_enabled() && !disabled.flying_shell_enabled() && !disabled.rhop_enabled(), "INI opt-out blocks all explicit probes");
         }
         constexpr auto trial=select_rumble_mode(true,true,L"23");
         static_assert(trial.mode==23u && trial.checkpoint_death_enabled() &&
                       trial.rocket_enabled() && !trial.crush_enabled() &&
-                      !trial.shell_scan() && !trial.trampoline_enabled() && !trial.plank_enabled() && !trial.net_enabled() && !trial.pontoon_enabled() && !trial.climbing_wall_enabled() && !trial.remaining_support_enabled() && normal.checkpoint_death_enabled(),
+                      !trial.shell_scan() && !trial.trampoline_enabled() && !trial.plank_enabled() && !trial.net_enabled() && !trial.pontoon_enabled() && !trial.climbing_wall_enabled() && !trial.remaining_support_enabled() && !trial.flying_shell_enabled() && !trial.rhop_enabled() && normal.checkpoint_death_enabled(),
                       "checkpoint death probe uses standard effects without crush");
         static_assert(!select_rumble_mode(false,true,L"23").checkpoint_death_enabled() &&
                       !select_rumble_mode(false,true,L"23").crush_enabled() &&
                       !select_rumble_mode(false,true,L"23").plank_enabled() &&
-                      !select_rumble_mode(false,true,L"23").net_enabled() && !select_rumble_mode(false,true,L"23").pontoon_enabled() && !select_rumble_mode(false,true,L"23").climbing_wall_enabled() && !select_rumble_mode(false,true,L"23").remaining_support_enabled(),
+                      !select_rumble_mode(false,true,L"23").net_enabled() && !select_rumble_mode(false,true,L"23").pontoon_enabled() && !select_rumble_mode(false,true,L"23").climbing_wall_enabled() && !select_rumble_mode(false,true,L"23").remaining_support_enabled() && !select_rumble_mode(false,true,L"23").flying_shell_enabled() && !select_rumble_mode(false,true,L"23").rhop_enabled(),
                       "INI opt-out blocks checkpoint-death probe");
         constexpr auto seat=select_rumble_mode(true,true,L"24");
         static_assert(seat.mode==24u && seat.seat_enabled() && seat.crush_enabled() &&
                       seat.rocket_enabled() && seat.checkpoint_death_enabled() &&
-                      !seat.shell_scan() && !seat.trampoline_enabled() && !seat.plank_enabled() && !seat.net_enabled() && !seat.pontoon_enabled() && !seat.climbing_wall_enabled() && !seat.remaining_support_enabled(),"chair trial preserves normal gameplay effects");
+                      !seat.shell_scan() && !seat.trampoline_enabled() && !seat.plank_enabled() && !seat.net_enabled() && !seat.pontoon_enabled() && !seat.climbing_wall_enabled() && !seat.remaining_support_enabled() && !seat.flying_shell_enabled() && !seat.rhop_enabled(),"chair trial preserves normal gameplay effects");
         static_assert(normal.seat_enabled() && !trial.seat_enabled() &&
                       !disabled.seat_enabled() && !select_rumble_mode(false,true,L"24").seat_enabled() &&
                       !select_rumble_mode(false,true,L"24").plank_enabled() &&
-                      !select_rumble_mode(false,true,L"24").net_enabled() && !select_rumble_mode(false,true,L"24").pontoon_enabled() && !select_rumble_mode(false,true,L"24").climbing_wall_enabled() && !select_rumble_mode(false,true,L"24").remaining_support_enabled(),
+                      !select_rumble_mode(false,true,L"24").net_enabled() && !select_rumble_mode(false,true,L"24").pontoon_enabled() && !select_rumble_mode(false,true,L"24").climbing_wall_enabled() && !select_rumble_mode(false,true,L"24").remaining_support_enabled() && !select_rumble_mode(false,true,L"24").flying_shell_enabled() && !select_rumble_mode(false,true,L"24").rhop_enabled(),
                       "validated chair is enabled normally and respects master INI");
         for(const auto invalid:{L"",L"0",L"00",L"25",L"99",L"222",L" 22",L"22x",L"abc"}) {
             const auto selected=select_rumble_mode(true,true,invalid);
             check(selected.mode==0u && selected.explicit_probe && !selected.rocket_enabled() &&
                   !selected.crush_enabled() && !selected.shell_scan() &&
-                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled() && !selected.climbing_wall_enabled() && !selected.remaining_support_enabled(), "invalid and disabled overrides fail closed");
+                  !selected.checkpoint_death_enabled() && !selected.trampoline_enabled() && !selected.plank_enabled() && !selected.net_enabled() && !selected.pontoon_enabled() && !selected.climbing_wall_enabled() && !selected.remaining_support_enabled() && !selected.flying_shell_enabled() && !selected.rhop_enabled(), "invalid and disabled overrides fail closed");
         }
     }
     {
@@ -327,6 +328,82 @@ int main() {
             gate.update(true,18,3,111,true,false,5,2,30,800,true);
             gate.update(false,18,3,111,true,false,5,2,30,817,true);
             return !gate.update(true,18,3,222,false,true,21,0,30,833,true).requested();
+        }());
+        // Flying shell only in the explicitly selected Plane path.
+        static_assert([] {
+            DcShellExitGate gate{};
+            gate.update(true,53,3,111,true,false,12,12,30,100,true,true);
+            if(gate.update(true,53,3,111,true,false,19,12,30,117,true,true).requested())return false;
+            const auto hit=gate.update(true,53,3,222,false,true,10,9,30,133,true,true);
+            if(!hit.requested() || hit.before!=12 || hit.after!=9)return false;
+            if(gate.update(true,53,3,222,false,true,10,9,30,150,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,2,30,200,true,true);
+            const auto fatal=gate.update(true,53,3,222,false,true,21,0,30,217,true,true);
+            if(!fatal.death() || fatal.before!=2)return false;
+            gate.update(true,53,3,111,true,false,12,12,30,300,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,317,true).requested())return false;
+            gate.update(true,53,3,111,true,false,5,12,30,400,true,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,417,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,500,true,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,517,true,false).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,600,true,true);
+            if(gate.update(true,53,3,222,false,true,10,12,30,617,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,700,true,true);
+            if(gate.update(true,53,4,222,false,true,10,9,30,717,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,800,true,true);
+            if(gate.update(true,53,3,222,false,true,10,9,30,951,true,true).requested())return false;
+            gate.update(true,53,3,111,true,false,12,12,30,1000,true,true);
+            gate.update(false,53,3,111,true,false,12,12,30,1017,true,true);
+            return !gate.update(true,53,3,222,false,true,10,9,30,1033,true,true).requested();
+        }());
+        constexpr auto plane=select_dc_flying_shell(12,true,false);
+        static_assert(plane.behaviour==12 && plane.output.valid && plane.output.duration_ms==750);
+        static_assert(plane.output.low==3478 && plane.output.high==5884);
+        static_assert(!select_dc_flying_shell(12,false,false).output.valid &&
+                      !select_dc_flying_shell(12,true,true).output.valid &&
+                      !select_dc_flying_shell(5,true,false).output.valid &&
+                      !select_dc_flying_shell(19,true,false).output.valid &&
+                      !select_dc_shell_reference(12,true,false).output.valid);
+        static_assert([] {
+            DcHelicopterReference ref{};
+            const auto o=select_dc_flying_shell(12,true,false).output;
+            if(!ref.update(true,53,2,12,o,100,12).start)return false;
+            ref.attempted(o,100,true);
+            if(ref.update(true,53,2,12,o,699,12).start)return false;
+            if(!ref.update(true,53,2,12,o,700,12).start)return false;
+            ref.attempted(o,700,true);
+            return ref.update(false,53,2,19,{},733,12).stop;
+        }());
+        // Rhop: three observed sub-600 ms shake episodes; no guessed
+        // fixed-duration pulse, and finite impacts retain precedence.
+        constexpr auto shake=select_dc_rhop_shake(2,true,false);
+        static_assert(shake.valid && shake.low==65535 && shake.high==0 && shake.duration_ms==750);
+        static_assert(!select_dc_rhop_shake(1,true,false).valid &&
+                      !select_dc_rhop_shake(3,true,false).valid &&
+                      !select_dc_rhop_shake(-1,true,false).valid &&
+                      !select_dc_rhop_shake(2,false,false).valid &&
+                      !select_dc_rhop_shake(2,true,true).valid);
+        static_assert([] {
+            DcHelicopterReference ref{};
+            RumbleImpactPriority priority{};
+            for(const auto duration:{534u,567u,566u}) {
+                const auto o=select_dc_rhop_shake(2,true,false);
+                if(!ref.update_active(true,54,2,true,o,100).start)return false;
+                ref.attempted(o,100,true);
+                if(ref.update_active(true,54,2,true,o,100+duration-1).start)return false;
+                const auto stop=ref.update_active(true,54,2,false,{},100+duration);
+                if(!stop.stop || stop.start)return false;
+            }
+            const auto o=select_dc_rhop_shake(2,true,false);
+            if(!ref.update_active(true,54,2,true,o,1000).start)return false;
+            ref.attempted(o,1000,true);
+            priority.begin(54,2,1100,500);
+            const auto suppressed=select_dc_rhop_shake(2,true,priority.blocks(true,54,2,1100));
+            if(!ref.update_active(true,54,2,suppressed.valid,suppressed,1100).stop)return false;
+            if(ref.update_active(true,54,2,false,{},1150).start)return false;
+            if(!ref.update_active(true,54,2,true,o,1700).start)return false;
+            ref.attempted(o,1700,true);
+            return ref.update_active(false,54,2,false,{},1733).stop;
         }());
         constexpr auto boost=r2fix::select_dc_shell_reference(5,true,false,true);
         static_assert(boost.behaviour==5 && boost.output.low==20062 && boost.output.high==8024 && boost.output.duration_ms==750);
@@ -401,6 +478,35 @@ int main() {
                       !trampoline_trace_near(-1.f,0.f));
         static_assert(!r2fix::authenticate_dc_shell_ride(r2fix::DcShellRideOriginal{}));
         static_assert(!r2fix::authenticate_dc_shell_destroy(r2fix::DcShellDestroyOriginal{}));
+        static_assert(!r2fix::authenticate_dc_shell_plane(r2fix::DcShellPlaneOriginal{}));
+        static_assert(r2fix::flight_rule_counts_match(r2fix::flight_shell_rule_counts,r2fix::flight_shell_rule_counts));
+        static_assert(!r2fix::flight_rule_counts_match(r2fix::rhop_reflex_rule_counts,std::array<unsigned,4>{3,1,2,1}));
+        constexpr auto astro=r2fix::pad_playable_scene_id("astro_10");
+        static_assert(r2fix::flight_trace_map(r2fix::pad_playable_scene_id("astro_00")) &&
+                      r2fix::flight_trace_map(astro) &&
+                      r2fix::flight_trace_map(r2fix::pad_playable_scene_id("rhop_10")) &&
+                      !r2fix::flight_trace_map(r2fix::pad_playable_scene_id("rodeo_10")) &&
+                      !r2fix::flight_trace_map(0u));
+        static_assert(r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(false,true,true,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,false,true,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,true,false,PadContext::gameplay,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,true,true,PadContext::pause_menu,astro,true,1) &&
+                      !r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,false,1) &&
+                      !r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,true,0));
+        constexpr auto rhop=r2fix::pad_playable_scene_id("rhop_10");
+        static_assert(rhop_motor_scope(true,true,PadContext::gameplay,rhop,true,1,true) &&
+                      !rhop_motor_scope(false,true,PadContext::gameplay,rhop,true,1,true) &&
+                      !rhop_motor_scope(true,false,PadContext::gameplay,rhop,true,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::pause_menu,rhop,true,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,astro,true,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,rhop,false,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,rhop,true,0,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,rhop,true,1,false));
+        static_assert(r2fix::FlightTraceState{12,-1,true}==r2fix::FlightTraceState{12,-1,true});
+        static_assert(!(r2fix::FlightTraceState{12,-1,false}==r2fix::FlightTraceState{12,-1,true}));
+        static_assert(!(r2fix::FlightTraceState{2,1,false}==r2fix::FlightTraceState{2,2,false}));
+
         constexpr std::array<r2fix::DcPcScriptNode,2> synthetic{{{11,0,1,4},{0,0,0,8}}};
         constexpr auto fingerprint=[] {
             r2fix::HelicopterRuleFingerprint fp{};

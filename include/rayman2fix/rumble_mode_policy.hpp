@@ -60,6 +60,15 @@ struct RumbleModeSelection {
     constexpr bool remaining_support_enabled() const noexcept {
         return !explicit_probe && mode==22u;
     }
+    // Owner logs 20261228-002153 / 122404: validated owned Plane
+    // feedback and shell handoff, preserving historical probe modes.
+    constexpr bool flying_shell_enabled() const noexcept {
+        return !explicit_probe && mode==22u;
+    }
+    // Owner log 20261228-135443, confirmed timing and intensity.
+    constexpr bool rhop_enabled() const noexcept {
+        return !explicit_probe && mode==22u;
+    }
     // The owner confirmed both checkpoint and zero-HP death in mode 23.
     // Enable that same policy by default; keep explicit modes 1–22 historical.
     constexpr bool checkpoint_death_enabled() const noexcept {

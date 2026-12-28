@@ -1152,3 +1152,128 @@ motor environment variable, retain optional read-only contact
 trace; preserve historical explicit probes and the shared motor
 priority. Other bastion phases remain unobserved, deliberately
 not enabled. No changes to amplitude or contact/renewal logic.
+
+## Flying shell and Rhop shake — remaining reference sites (27 December 2026)
+
+The pinned independent inventory (Torisutan/rayman2-pc-sdl,
+889950e35dd0d968e76615415a8aaaec2b8778ee,
+docs/PLAN.md and Rayman2.exe/include/GAM/Specif/RumbleSites.h) identifies
+two unimplemented reference sites: MIC_Obus_Complexe normal 12/0 (PC
+176 nodes, original DC request 60,1,0) and SUN_Rhop_MK1 reflex 2/0
+(PC 43 nodes, original DC request 15,7,0). The previously validated
+ground-shell route remains restricted to three Ride/Rodeo maps.
+Other unmeasured variants/macros are not declared complete.
+
+Owner-supplied PC Astro_00, Astro_10 and Rhop_10 SNA files plus the
+existing Rodeo_10 positive control independently yield the same
+21-behaviour shell model and normal rule count table. In all four:
+5/0 (179 nodes, 186381A7/7D015BEC), 11/0 (108 nodes,
+C0317072/E819FB56), and 12/0 (176 nodes, 9E337CFF/933ECED4).
+The earlier Plane rule did not match direct removal of the DC command;
+this is the actual PC fingerprint, not a reconstruction of DC nodes.
+Rhop_10 independently contains a unique candidate with a 43-node
+reflex 2/0 (EF33B30D/9682B948), normal count 25, reflex count 4,
+reflex rule counts 3/0/2/1. All six reflex fingerprints and an
+18-node normal-model anchor agree with the PC descriptor layout.
+Serialized instance labels and pointers alone are not authorization;
+live actual owner or boss reflex identity must be observed.
+
+Optional RAYMAN2FIX_FLIGHT_TRACE=1, Log=1. Read-only, normal launch
+policy unchanged including existing motor priority and master setting.
+Scope to Astro_00, Astro_10 and Rhop_10 in foreground gameplay with
+a connected controller. Sample at most every 20 ms. Separate bounded
+current-owner, shell actor, boss reflex and inventory traces; periodic
+bounded world walk with exact parent/sibling consistency. Authenticate
+all three shell rules and complete normal count table. For Rhop require
+normal/reflex tables, normal anchor, every nonempty reflex rule.
+Report normal and reflex changes, current native player-slot owner,
+and candidate shell ownership; no motor delivery added. A remote
+actor in behavior 12 is not evidence that the player is flying it.
+A reflex 2 observation is not proof of the original vibration cadence.
+No game files modified. Test direct Astro_10 first: mount/fly a shell,
+hold a flight for several seconds, if possible reach a landing or
+collision, then exit and send the log. Rhop_10 later with the same
+diagnostic: observe the boss encounter and identify actual shakes.
+
+### Astro_10 — live ownership verified; opt-in flight feedback
+
+Owner log 20261227-235059 (build #2326): direct Astro_10 arrival
+and acquired powers verified. The same 21-behaviour shell (family/model/
+personal 11/13/13 in this map) starts at normal 20, switches to 12,
+then takes the actual player slot. A 31 ms sample shows behaviour 12
+before ownership, so passive discovery alone would falsely vibrate.
+Observed owned-flight intervals include approximately 2.47 s, 11.81 s,
+11.56 s, and 18.34 s; additional intervals straddle scope resets.
+It leaves 12 for 19 on collision and returns the slot to normal Rayman
+behaviour 10 or fatal 21. Four verified collision HP losses
+(12->9, 9->7, 7->5, 5->2), then 2->0 fatal; no native damage/death
+pulse was emitted across the ownership change. Existing ground-shell
+HP handoff already covers the equivalent native riding transition.
+
+Pilot RAYMAN2FIX_FLYING_SHELL_RUMBLE=1, normal mode 22 only, respecting
+Features.GamepadVibration and preserving explicit probes. Require actual
+active actor and the already authenticated three original shell rules
+and rule-count table in Astro_00, Astro_10 or Rhop_10. Select the DC
+reference (60,1,0) only in normal behaviour 12 (SDL low=3478/high=5884,
+750 ms watchdog; existing 600 ms renewal with explicit stop/restart).
+Use the same shared continuous motor route, which cancels on exit,
+pause, focus, scene/device loss, or finite-impact priority. No remote
+shell or pre-ownership motor. Reuse the existing ground-shell exit gate
+with a separate Plane state selection: old verified owner HP, max HP,
+scene, device and time window; only immediate authenticated Rayman
+HP loss in behaviour 10 or fatal 21 requests feedback, no duplicate
+or ordinary loss-of-ownership pulse. Ground-shell gating unchanged.
+Test Astro_10 physically first, including death and retry, with the
+optional read-only FLIGHT_TRACE still available. Rhop reflex remains
+observation-only; no new boss motor output and no default change.
+
+### Rhop_10 — repeated live shake; opt-in feedback (28 December 2026)
+
+Owner validated sustained flight and its intensity on Windows (log
+20261228-002153, build #2327). Linux log 20261228-122404 with the
+same build: 49 accepted flight start/renewal requests, five stops,
+four accepted nonfatal shell impacts and one accepted fatal pulse.
+Physical death perception not separately confirmed. Keep the existing
+flight pilot unchanged during this final comparison.
+
+Owner Rhop_10 log 20261228-132543 (same build): unique authenticated
+boss, family/model/personal 16/19/19, not the player-slot owner.
+Three reflex 1->2->1 episodes (534/567/566 ms), starting in normal
+behaviour 4 and continuing until the transition to normal 16.
+Other combat behaviours keep reflex 1; the third episode overlaps a
+confirmed fatal Rayman event. Two earlier separate damage pulses were
+accepted. The observed reflex duration is not a measurement of the
+original DC motor waveform or command cadence.
+
+Pilot RAYMAN2FIX_RHOP_RUMBLE=1 in ordinary default mode 22 only,
+under Features.GamepadVibration. Unique full model authentication
+using the existing bounded world inventory; validate world roots,
+live identity, parent, current reflex and the active 43-node rule.
+Require living authenticated player, foreground gameplay and
+connected local controller; independent of logging and trace budgets.
+Apply reference (15,7,0), SDL low=65535/high=0. Use the existing
+750 ms watchdog and shared continuous motor, stop on leaving reflex 2.
+This short strong shake supersedes weaker continuous player/vehicle
+feedback; finite damage/death still take priority. No fixed 550 ms
+timer, no other Rhop behaviour, no other map or explicit probe.
+Physical confirmation and default promotion still pending.
+
+### Default promotion — flying shell and Rhop (28 December 2026)
+
+Owner Rhop_10 log 20261228-135443 (build #2328): all seven
+authenticated reflex 2 episodes requested and delivered an accepted
+motor start. Six episodes ended with explicit stops after 550, 566,
+550, 550, 550 and 550 ms; the seventh, after 317 ms, transitioned
+directly to the existing accepted continuous crush effect (five
+start/renewal requests, then stop). Damage and death requests were
+accepted independently. Owner confirmed both timing and intensity.
+Together with the previous physical flight validation and accepted
+Windows/Linux flight/collision delivery, promote the tested routes
+to standard mode 22 under Features.GamepadVibration (default on).
+Remove the two temporary motor environment overrides. Preserve the
+optional read-only FLIGHT_TRACE, historical probes, authenticated
+state and motor priority, amplitudes, watchdogs, and shell HP handoff.
+Restrict the Rhop HP observation to Rhop_10 even in the default mode.
+This covers the two remaining sites in the pinned reference inventory;
+it does not establish exact cross-hardware waveform equivalence or
+exhaustive validation of every map and branch of the console scripts.
