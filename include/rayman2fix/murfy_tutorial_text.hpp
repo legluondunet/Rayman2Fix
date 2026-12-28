@@ -310,24 +310,6 @@ struct MurfyTutorialVariant {
         return original.bytes.data();
     }
 };
-// The caller must first authenticate the current localization pointer against
-// this exact handle/locale. Never identify a native cache entry by text contents,
-// or retain an old native allocation address after the current pass.
-inline const char* murfy_live_replacement(const MurfyTutorialVariant& variant,
-                                         const char* verified_table,
-                                         const char* cached,unsigned device) noexcept {
-    const auto* desired=variant.select(device);
-    if(!desired || !verified_table || !cached || cached==desired)return nullptr;
-    return cached==verified_table || variant.owns(cached) ? desired : nullptr;
-}
-// Native JFFTXT display array layout verified on the owner-provided CD and
-// supported executable. Only the leading string pointer is eligible for CAS.
-inline constexpr std::uintptr_t kMurfyNativeImageBase=0x400000u;
-inline constexpr std::uintptr_t kMurfyNativeTextCacheRva=0xE1080u;
-inline constexpr std::size_t kMurfyNativeTextSlots=50;
-inline constexpr std::size_t kMurfyNativeTextStride=0x1Cu;
-inline constexpr std::size_t kMurfyNativeTextOpacity=0x10u;
-inline constexpr std::size_t kMurfyNativeTextBytes=kMurfyNativeTextSlots*kMurfyNativeTextStride;
 constexpr std::uint32_t murfy_native_code_hash(const std::uint8_t* bytes,std::size_t size) noexcept {
     std::uint32_t hash=2166136261u;
     for(std::size_t i=0;i<size;++i)hash=(hash^bytes[i])*16777619u;

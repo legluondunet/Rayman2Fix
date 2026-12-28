@@ -226,3 +226,26 @@ rejection of unrelated/uninitialized pointers. In-game verification still
 required: alternate all three devices while standing on one Murfy stone,
 without closing/reopening its message; confirm no flicker or restart.
 Log=1 emits RUNTIME-MURFY-LIVE-LAYOUT and RUNTIME-MURFY-LIVE-CACHE events.
+
+### Owner test 2331: 2D hypothesis rejected for the visible dialogue
+
+Log 20261228-151513 records keyboard selection and all 34 original table
+substitutions, including handle 514; verified JFFTXT layout but zero
+LIVE-CACHE replacements. The owner still sees controller prompts. Retain the
+next-flip table update, drop the unproven JFFTXT cache writes. No change to
+device selection, artwork, or input routes.
+
+The PC engine also has a distinct TextAffiche path: it generates text
+channels in a native Always object and returns early once its saved cursor
+reaches the string length. To distinguish retained 3D geometry from a copied
+2D string before attempting a native refresh, add explicit
+RAYMAN2FIX_MURFY_LIVE_TRACE=1 tracing (Log=1): validated resolver, five
+formatter callsites, and actual JFFTXT draw call. Native original functions
+and 30-slot registry authenticated against both supplied executable variants.
+Record handle, device, exact bounded string fingerprint, native slot,
+build/lookup counts, cursor, delay/event and completion; never publish
+actual game strings or raw pointers. The tracing hooks forward all original
+arguments unchanged. No writes to actor, glyph channel, dialogue timer,
+script state or 2D display entries. Default launch doesn't install these
+hooks. This build is diagnostic, not yet a keyboard refresh fix; repeat the
+same Murphy stone with Xbox -> keyboard -> DualShock -> keyboard.
