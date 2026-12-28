@@ -9507,15 +9507,19 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     // Grant only the dedicated finite landing route, while its fresh
     // authenticated sample and current native state still agree.
     const bool intro_motor=intro_landing_policy().motor;
-    const auto intro_base=intro_motor && g_intro_landing_route?intro_game_base():0u;
+    const auto intro_base=intro_motor && (g_intro_landing_route || pads.has_intro_rumble())?
+        intro_game_base():0u;
     std::uint8_t intro_pause=1;
-    const bool intro_scope=intro_motor &&
-        !rumble_selection.explicit_probe && rumble_probe==22u &&
-        foreground && r2fix::pad_intro_impact_context(context) && scene==1u &&
-        g_intro_landing_route && DWORD(poll_now-g_intro_landing_sample_tick)<=120u &&
-        intro_base && intro_native_engine_mode(intro_base)==int(kIntroEnginePlaying) &&
+    const bool intro_same_scene=intro_motor && !rumble_selection.explicit_probe &&
+        rumble_probe==22u && scene==1u && intro_base &&
+        intro_native_engine_mode(intro_base)==int(kIntroEnginePlaying) &&
         read_u8(intro_base+0xB9BC8u,intro_pause) && !intro_pause;
-    auto sample = pads.poll(foreground, context,intro_scope);
+    const bool intro_scope=foreground && r2fix::pad_intro_impact_context(context) &&
+        intro_same_scene && g_intro_landing_route &&
+        DWORD(poll_now-g_intro_landing_sample_tick)<=120u;
+    const bool intro_hold=pads.has_intro_rumble() &&
+        r2fix::pad_intro_impact_hold(foreground,context,intro_same_scene);
+    auto sample = pads.poll(foreground, context,intro_scope,intro_hold);
     sample.scene_id=scene;
     if(flight_trace_requested())observe_flight_trace(foreground,context,scene,sample);
     const bool trampoline_motor=rumble_selection.trampoline_enabled();
@@ -13102,6 +13106,16 @@ extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_MurfyPromptDevi
     return g_murfy_prompt_device.load(std::memory_order_acquire);
 #else
     return 0;
+#endif
+}
+// The live-text pilot must run only on the game's foreground camera/input
+// owner thread, never in the pause menu, loading or another cinematic.
+extern "C" unsigned int __cdecl Rayman2Fix_MurfyLiveGameplay() noexcept {
+#ifdef RAYMAN2FIX_BUNDLED_SDL3
+    return g_sdl_input_owner.load(std::memory_order_acquire)==GetCurrentThreadId() &&
+        game_window_is_foreground() && sdl_native_context()==r2fix::PadContext::gameplay;
+#else
+    return 0u;
 #endif
 }
 extern "C" __declspec(dllexport) unsigned int __cdecl Rayman2Fix_RuntimeApiVersion() {

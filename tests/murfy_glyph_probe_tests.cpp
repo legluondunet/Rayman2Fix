@@ -58,6 +58,35 @@ constexpr bool device_policy_test() {
 static_assert(device_policy_test());
 constexpr auto tutorial_demo=rewrite_murfy_key_spans(
     "/o400:Example /o200:Q/o400: /o200:Spazio/o400:/L:/o200:F1 /o400:end","ABD");
+static_assert(murfy_live_refresh_enabled(false,0,L'\0'));
+static_assert(murfy_live_refresh_enabled(true,1,L'1'));
+static_assert(!murfy_live_refresh_enabled(true,1,L'0'));
+static_assert(!murfy_live_refresh_enabled(true,0,L'\0'));
+static_assert(!murfy_live_refresh_enabled(true,2,L'1'));
+static_assert(!murfy_live_refresh_enabled(true,1,L'9'));
+static_assert(murfy_static_refresh_text(tutorial_demo.view()));
+static_assert(murfy_static_refresh_text("/o200:Q/o400: /L:/o800:B"));
+static_assert(!murfy_static_refresh_text("/E1:Event"));
+static_assert(!murfy_static_refresh_text("/p200:Pause"));
+static_assert(!murfy_static_refresh_text("/%i1:Dynamic"));
+static_assert(!murfy_static_refresh_text("/c:Centered"));
+static_assert(!murfy_static_refresh_text("/o999:Unknown"));
+static_assert(!murfy_static_refresh_text(""));
+static_assert(murfy_static_refresh_completed(0,0,0,131,131));
+static_assert(!murfy_static_refresh_completed(1,0,0,131,131));
+static_assert(!murfy_static_refresh_completed(0,3,0,131,131));
+static_assert(!murfy_static_refresh_completed(0,0,1,131,131));
+static_assert(!murfy_static_refresh_completed(0,0,0,130,131));
+static_assert(murfy_dormant_animation_cache(0,0,0,0x20000,131,0x30000));
+static_assert(murfy_dormant_animation_cache(0,0x40000,10,0x20000,131,0x30000));
+static_assert(!murfy_dormant_animation_cache(1,0x40000,10,0x20000,131,0x30000));
+static_assert(!murfy_dormant_animation_cache(0,0x40000,0,0x20000,131,0x30000));
+static_assert(!murfy_dormant_animation_cache(0,0,10,0x20000,131,0x30000));
+static_assert(!murfy_dormant_animation_cache(0,0x20001,10,0x20000,131,0x30000));
+static_assert(!murfy_dormant_animation_cache(0,0x30000,10,0x20000,131,0x30000));
+static_assert(!murfy_dormant_animation_cache(0,0xfffffffau,10,0x20000,131,0x30000));
+static_assert(!murfy_dormant_animation_cache(0,0x40000,256,0x20000,131,0x30000));
+
 static_assert(tutorial_demo.valid);
 static_assert(tutorial_demo.view()=="/o400:Example /o800:A/o400: /o800:B/o400:/L:/o800:D /o400:end");
 static_assert(!rewrite_murfy_key_spans("/o200:Ly/o400:","A").valid);
@@ -195,6 +224,8 @@ bool camera_family_storage_test() {
            std::string_view(xbox)==camera_adapted.view() && std::string_view(ps)==camera_ps.view() &&
            std::string_view(original)==camera_demo && text.select(3)==original;
 }
+constexpr std::uint8_t hash_demo[]{'h','e','l','l','o'};
+static_assert(murfy_native_code_hash(hash_demo,sizeof(hash_demo))==0x4f9f2cabu);
 int main() {
     if(!tutorial_storage_test() || !camera_family_storage_test())return 4;
     for(unsigned page=1;page<=6;++page) {

@@ -17,7 +17,8 @@ public:
     bool initialize(const std::filesystem::path& dll, SdlPadLogger logger) noexcept;
     // The optional route is granted only by the authenticated first-visit
     // intro observer. It permits ONLY the dedicated finite landing pulse.
-    PadSample poll(bool foreground, PadContext context, bool intro_impact=false) noexcept;
+    PadSample poll(bool foreground, PadContext context, bool intro_impact=false,
+                   bool intro_hold=false) noexcept;
     static constexpr std::uint16_t intro_impact_low=49152u, intro_impact_high=49152u;
     static constexpr std::uint32_t intro_impact_ms=250u;
     bool rumble_intro_impact() noexcept;
@@ -32,11 +33,14 @@ public:
     // an identical request's deadline without resending the motor values.
     // The opt-in shell refresh comparison explicitly resets before renewal.
     bool rumble_dc(std::uint16_t low,std::uint16_t high,bool force_refresh=false) noexcept;
-    void cancel_rumble() noexcept { stop_rumble(); }
+    // Only continuous gameplay observers call this. Never interrupt the
+    // independently authorized finite intro pulse; poll owns its boundaries.
+    void cancel_rumble() noexcept { if(!rumble_is_intro_)stop_rumble(); }
+    bool has_intro_rumble() const noexcept { return rumble_is_intro_; }
     void shutdown() noexcept;
     PadLabelFamily family() const noexcept { return family_; }
 private:
-    void stop_rumble() noexcept;
+    void stop_rumble(const char* reason="replacement") noexcept;
     struct Api;
     Api* api_ = nullptr;
     struct Slot { void* pad=nullptr; bool armed=false; };

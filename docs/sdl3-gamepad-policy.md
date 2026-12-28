@@ -768,3 +768,70 @@ to save native progress after a direct jump; use a test save for testing.
 No claim to emulate prior masks, Lums, cutscene or door progression.
 Gameplay validation still required: Nave_10 with no HANGON, early Fairy
 Glade no premature grappling, Canopy transition / charged attacks.
+
+### Intro landing pulse lifetime
+
+Owner log 20261228-153205 shows the authenticated Learn_10 landing and
+SDL accepting a 250 ms pulse on Xbox, followed by a stop, but the owner
+felt no vibration. The old stop line omitted elapsed time and reason.
+Separate the strict fall-trigger gate from continuation of an already
+authorized finite pulse: allow its existing deadline through the next
+director phase/normal handover in the same foreground playing unpaused
+scene. Cancel on scene/focus/pause/owner/disconnect boundaries; gameplay
+continuous-effect cancellation cannot interrupt a live intro pulse.
+Record stop reason, elapsed and requested milliseconds. The onset,
+amplitude, 250 ms duration and master INI policy are unchanged. Verify
+physically; the prior log did not prove premature cancellation.
+
+### Owner test 2333: direct intro-vs-gameplay motor comparison
+
+Log 20261228-165315 records an accepted Xbox device 2 pulse at the verified
+landing (49152/49152, 250 ms), stopped normally at 266 ms, yet no vibration
+was felt. Do not assume a premature stop or increase the intensity without
+evidence. With Log=1 and RAYMAN2FIX_INTRO_IMPACT_COMPARE=1, arm a one-session
+diagnostic only after the intro request was accepted. In the first minute
+after that request, the same controller can request two identical finite
+pulses via fresh gameplay jump edges, at least one second apart. No
+automatic extra pulse; cancel on focus, owner, context or scene loss.
+Leave standard rumble mode, master switch, onset and intensity unchanged.
+Report whether the cinematic and each of the two comparison pulses were
+felt before switching controllers. SDL acceptance alone is not evidence
+of physical motor output.
+
+### Owner test 2334: make the comparison usable before or after the intro
+
+The new log records the accepted 250 ms intro pulse, normal stop at
+266 ms, then pause 732 ms after gameplay handover. No comparison request
+was emitted: the previous one-shot arm was discarded by the pause and
+later scene change. The user had already made a jump during an earlier
+visit and made multiple jumps after reentering Learn_10. With the same
+explicit Log=1 comparison opt-in, allow two fresh manual jump edges
+(at least one second apart) in foreground Learn_10 gameplay whether the
+intro was viewed before or after them. The first request or accepted
+intro pins the controller; same owner only, no pulses in pause/menu,
+no delayed pulse on resume, no automatic replays, two per launch total.
+Record whether a comparison is associated with the landing owner.
+Standard rumble behavior/strength and the master switch are unchanged.
+
+### Owner test 2335: intro impact validated; controller mode compatibility
+
+Log 20261228-184925: EasySMX exposed as XInput Controller #2
+(VID 2345 PID e084), all three identical 49152/49152, 250 ms pulses
+accepted with normal expiry. Owner reports none felt in the controller's
+yellow mode. Log 20261228-185814: DualShock 4 (054c:09cc), the same
+verified landing pulse and a manual comparison pulse accepted, both
+stopped at 250 ms. Owner confirms physical feedback at the intro landing
+and during jump testing, and that his EasySMX vibrates in its white mode
+but not its yellow mode. The comparison log contains one explicit manual
+comparison request on the DualShock 4; other gameplay effects may also
+have been felt. SDL acceptance alone does not establish physical output
+on every controller mode. Do not blacklist a VID/PID, change the normal
+motor amplitude, infer a USB protocol from LED color, or force a mode;
+use the working white mode on the tested EasySMX. No broader model or
+platform compatibility claim.
+
+Retire RAYMAN2FIX_INTRO_IMPACT_COMPARE and its temporary jump pulses.
+Keep the validated standard landing route, finite lifetime and INI master
+GamepadVibration switch. Existing explicit rumble probe modes 4/5 remain
+available for future device-only diagnostics. Normal jumps no longer
+trigger comparison pulses.

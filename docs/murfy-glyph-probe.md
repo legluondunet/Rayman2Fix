@@ -196,3 +196,127 @@ direct result exit in #2278. Restore the earlier localized wording of
 handle 489: South retries, East opens the Pause menu to quit. Start also
 opens Pause, and the original keyboard text remains byte-identical.
 No new art or glyphs; all five locales retain exact source fingerprints.
+
+## Live device changes in already-visible tutorial text (28 December 2026)
+
+Owner confirmed that Xbox and PlayStation artwork changes immediately, but
+switching to keyboard leaves controller prompts on the visible dialogue
+until it is reopened. The localization table alone cannot refresh the
+native display list: JFFTXT stores a direct string pointer in each entry.
+The native initialization and add-text functions have identical fingerprints
+in both supplied executable variants (CD and approved runtime). The
+50-entry display array is at RVA 0xE1080, with 0x1C-byte records;
+only the first pointer in each record is eligible for substitution.
+
+On an input-family change, run the existing authenticated localization pass
+at the next flip, rather than waiting for its periodic refresh. After the
+table slot is verified and any required atomic update succeeds, compare and
+swap the retained display pointer only if it equals that exact authenticated
+native source or one of its immutable per-handle/per-locale Fix variants.
+Validate the executable identity, native function fingerprints and writable
+image data span before cache access. Never retain a raw native address across
+passes, search arbitrary memory or restart the dialogue; positions, opacity,
+animation fields and input mappings remain untouched. Unrecognized layouts
+leave the cache unchanged. All original and controller text buffers retain
+process lifetime, and the previous probe-disable option remains available.
+
+Host tests cover native keyboard -> Xbox -> PlayStation -> keyboard (and
+reverse), family-specific strings, generic mode, unchanged pointers and
+rejection of unrelated/uninitialized pointers. In-game verification still
+required: alternate all three devices while standing on one Murfy stone,
+without closing/reopening its message; confirm no flicker or restart.
+Log=1 emits RUNTIME-MURFY-LIVE-LAYOUT and RUNTIME-MURFY-LIVE-CACHE events.
+
+### Owner test 2331: 2D hypothesis rejected for the visible dialogue
+
+Log 20261228-151513 records keyboard selection and all 34 original table
+substitutions, including handle 514; verified JFFTXT layout but zero
+LIVE-CACHE replacements. The owner still sees controller prompts. Retain the
+next-flip table update, drop the unproven JFFTXT cache writes. No change to
+device selection, artwork, or input routes.
+
+The PC engine also has a distinct TextAffiche path: it generates text
+channels in a native Always object and returns early once its saved cursor
+reaches the string length. To distinguish retained 3D geometry from a copied
+2D string before attempting a native refresh, add explicit
+RAYMAN2FIX_MURFY_LIVE_TRACE=1 tracing (Log=1): validated resolver, five
+formatter callsites, and actual JFFTXT draw call. Native original functions
+and 30-slot registry authenticated against both supplied executable variants.
+Record handle, device, exact bounded string fingerprint, native slot,
+build/lookup counts, cursor, delay/event and completion; never publish
+actual game strings or raw pointers. The tracing hooks forward all original
+arguments unchanged. No writes to actor, glyph channel, dialogue timer,
+script state or 2D display entries. Default launch doesn't install these
+hooks. This build is diagnostic, not yet a keyboard refresh fix; repeat the
+same Murphy stone with Xbox -> keyboard -> DualShock -> keyboard.
+
+### Owner test 2332: native TextAffiche retention confirmed
+
+The 20261228-153205 log captures handle 514, slot 0, exactly one resolver
+and formatter call, complete cursor 131, delay/event zero. Xbox -> DS ->
+keyboard continues to render the originally built geometry; changing
+the localization pointer is insufficient.
+
+Opt-in RAYMAN2FIX_MURFY_LIVE_REFRESH=1 (implies the trace): after the
+verified localization table changes, compare its selected immutable
+variant with the captured static TextAffiche source. For complete,
+left-aligned, non-event/non-delayed strings using only known static
+formatter tags, guard the exact live actor, channel array, active
+glyph pool ownership, capacity and lack of other animation resources.
+Refuse ambiguous or unsupported actors. Use the original native
+deinitializer, full formatter and child matrix propagation; retain
+the same actor, root transform, script variable, slot, timer and delay.
+Synchronize its completed cursor to the replacement length only
+following successful formatting. No change to source files or artwork.
+Test repeated Xbox -> keyboard -> DS -> keyboard without leaving the
+first stone, then leave/reopen once. Inspect REFRESH rebuilt/refused
+and verify absence of duplicate or misplaced letters/crashes. Keep
+the refresh off by default until the owner validates it.
+
+### Owner test 2333: remove the general animation cleanup dependency
+
+Log 20261228-165315 shows both live transitions refused by animation-80.
+The native deinitializer resets more than text channels, including a
+16-bit animation index. Do not waive that guard while continuing to
+invoke the general deinitializer. Instead, authenticate the entire
+active glyph list and its exact parent, verify each writable link and
+pool reservation, detach only those children, use the fingerprinted
+native glyph-pool release and native channel-array free, then use the
+same verified formatter and matrix propagation. Preserve the animation
+index and other non-channel state. All remaining refusal checks apply;
+no general actor rebuild, no default enablement before physical testing.
+
+### Owner test 2334: account for the normal dormant lookup allocation
+
+Log 20261228-173006 confirms handle 514 switches its selected table source
+but the refresh was refused by animation-9c. The PC clone routine allocates
+this separate six-byte-record animation lookup table as part of normal
+object creation. The previous +80 dword guard also conflated the 16-bit
+active link count with the lookup capacity at +82. On both executable
+variants, authenticated end-state +8e bypasses animation updates, and
+inactive event flag +cb bypasses the associated event stream. Permit only
+a readable, independent, bounded cache with zero active link count;
+preserve it without writing or freeing it. Keep all existing verified
+child list, pool and other animation resource checks. Report exact
+preflight failure stage and number of verified glyphs rather than a
+generic chain refusal. Live refresh remains opt-in.
+
+### Owner test 2335: promote the guarded live refresh
+
+Romain confirms the live Murphy correction works. Log 20261228-184925
+records handle 514, slot 0, device 0, result=rebuilt, bytes=125,
+old-glyphs=83, builds=2, cache-capacity=1. The next observation confirms
+the replacement cursor=125, unchanged timer=28410 and still one lookup;
+the same native dialogue remained open.
+
+Enable the validated static TextAffiche path by default, independent of
+Log. Keep the existing actor identity, static-format, completion, native
+code, cache and glyph ownership preflight unchanged. Only the six
+resolver/formatter callsites are necessary in production. The unrelated
+JFF draw observer is now explicitly diagnostic-only with
+RAYMAN2FIX_MURFY_LIVE_TRACE=1; do not read the native dialogue registry
+when no tracked tutorial is alive. Emergency opt-out
+RAYMAN2FIX_MURFY_LIVE_REFRESH=0 retains the original table substitutions
+without refreshing displayed text; explicit 1 is still supported.
+Owner test the default launch without research environment variables
+before merging.

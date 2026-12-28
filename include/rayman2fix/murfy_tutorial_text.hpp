@@ -310,4 +310,50 @@ struct MurfyTutorialVariant {
         return original.bytes.data();
     }
 };
+// Production live refresh is on, independent of the runtime logger.
+// Explicit 0 is an emergency rollback to the previous table-only behavior;
+// invalid overrides fail closed rather than silently opting in.
+constexpr bool murfy_live_refresh_enabled(bool override_present,unsigned length,wchar_t value) noexcept {
+    return !override_present || (length==1u && value==L'1');
+}
+// The live refresh deliberately excludes delayed/event text, dynamic substitutions,
+// alignment/scale changes and other native formatter instructions. Only the
+// static colour/object-bank and line-break syntax already used by the tutorials.
+constexpr bool murfy_static_refresh_text(std::string_view text) noexcept {
+    if(text.empty() || text.size()>=kMurfyTutorialOutputSize)return false;
+    for(std::size_t n=0;n<text.size();++n) {
+        const auto ch=static_cast<unsigned char>(text[n]);
+        if(ch<32u)return false;
+        if(ch!='/')continue;
+        if(text.substr(n,3)=="/L:") {n+=2;continue;}
+        if(text.substr(n,6)=="/o200:" || text.substr(n,6)=="/o400:" ||
+           text.substr(n,6)=="/o800:") {n+=5;continue;}
+        return false;
+    }
+    return true;
+}
+constexpr bool murfy_static_refresh_completed(unsigned first,unsigned delay,unsigned event,
+                                               int cursor,unsigned encoded_bytes) noexcept {
+    return first==0 && delay==0 && event==0 && encoded_bytes>0 &&
+           encoded_bytes<kMurfyTutorialOutputSize && cursor==int(encoded_bytes);
+}
+// TextAffiche clones may retain the native animation lookup allocation
+// even while animation is stopped. The allocation has six-byte records;
+// the active cross-channel link count is a separate 16-bit field.
+constexpr bool murfy_dormant_animation_cache(
+    unsigned links,std::uint32_t cache,unsigned capacity,
+    std::uint32_t channels,unsigned channel_capacity,std::uint32_t pool) noexcept {
+    if(links || capacity>255u || bool(cache)!=bool(capacity))return false;
+    if(!cache)return true;
+    const auto begin=std::uint64_t(cache),end=begin+6u*capacity;
+    const auto ch=std::uint64_t(channels),ch_end=ch+20u*channel_capacity;
+    const auto p=std::uint64_t(pool),p_end=p+512u*72u;
+    return begin>=0x10000u && end<=0x100000000ull &&
+           (end<=ch || begin>=ch_end) && (end<=p || begin>=p_end);
+}
+constexpr std::uint32_t murfy_native_code_hash(const std::uint8_t* bytes,std::size_t size) noexcept {
+    std::uint32_t hash=2166136261u;
+    for(std::size_t i=0;i<size;++i)hash=(hash^bytes[i])*16777619u;
+    return hash;
+}
 } // namespace r2fix

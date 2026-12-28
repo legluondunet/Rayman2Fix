@@ -22,6 +22,7 @@
 #include "rayman2fix/murfy_glyph_probe.hpp"
 #include "rayman2fix/murfy_tutorial_text.hpp"
 extern "C" unsigned int __cdecl Rayman2Fix_MurfyPromptDevice() noexcept;
+extern "C" unsigned int __cdecl Rayman2Fix_MurfyLiveGameplay() noexcept;
 #include "rayman2fix/graphics_menu_controller_trace.hpp"
 #include "rayman2fix/graphics_menu_controller_model.hpp"
 #include "rayman2fix/graphics_menu_controller_vars.hpp"
@@ -1164,17 +1165,591 @@ namespace {
 // the immutable family-specific strings per locale survive native table replacement.
 // Re-read the live slot on each pass; never write into an old table or restore
 // an original pointer that may refer to a freed native allocation.
+// TextAffiche is a different native path: it materializes character
+// geometry in an Always text actor, and can return a cached cursor without
+// regenerating it. Opt-in tracing of its exact resolver and five formatter
+// callsites; the separate live refresh pilot rebuilds only authenticated
+// completed static tutorial actors through the original engine routines.
+using MurfyVariants=std::array<std::array<MurfyTutorialVariant,5>,kMurfyTutorialPlanCount>;
+MurfyVariants& murfy_variants() noexcept {
+    static MurfyVariants variants{};
+    return variants;
+}
+constexpr unsigned kMurfyAfficheCount=30u;
+constexpr unsigned kMurfyAfficheActors=0xFF8C0u;
+constexpr unsigned kMurfyAfficheFree=0xFFD40u;
+constexpr unsigned kMurfyAfficheState=0xFFDC0u;
+constexpr unsigned kMurfyAfficheStride=20u;
+using MurfyResolveText=const char* (__cdecl*)(const void*);
+using MurfyAfficheFormat=unsigned long (__cdecl*)(void*,void*,char*,long,long,
+                                                  unsigned char*,short*,unsigned long*);
+struct MurfyAfficheTrace {
+    std::uint32_t actor=0;
+    unsigned handle=0;
+    std::uint64_t source_hash=0;
+    unsigned source_bytes=0;
+    unsigned source_device=0;
+    unsigned builds=0;
+    unsigned reported_device=~0u;
+    int reported_cursor=-2;
+    unsigned reported_builds=0;
+    std::uint32_t data=0,channels=0;
+    std::uint8_t alignment=0;
+    std::uint64_t attempted_hash=0;
+};
+std::array<MurfyAfficheTrace,kMurfyAfficheCount> g_murfy_affiche_trace{};
+std::array<unsigned,kMurfyTutorialPlanCount> g_murfy_affiche_lookups{};
+std::array<unsigned,kMurfyTutorialPlanCount> g_murfy_affiche_lookup_device{};
+thread_local unsigned g_murfy_affiche_pending=0;
+thread_local std::uint64_t g_murfy_affiche_pending_hash=0;
+thread_local unsigned g_murfy_affiche_pending_bytes=0;
+
+unsigned g_murfy_affiche_reports=0;
+bool murfy_affiche_refresh_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[4]{};
+        SetLastError(ERROR_SUCCESS);
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_LIVE_REFRESH",value,4);
+        const bool present=n!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        return murfy_live_refresh_enabled(present,n,value[0]);
+    }();
+    return enabled;
+}
+bool murfy_affiche_diagnostics_requested() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_LIVE_TRACE",value,4)==1 &&
+            value[0]==L'1';
+    }();
+    return enabled;
+}
+std::size_t murfy_affiche_plan(unsigned handle) noexcept {
+    for(std::size_t i=0;i<kMurfyTutorialPlanCount;++i)
+        if(kMurfyTutorialPlans[i].handle==handle)return i;
+    return kMurfyTutorialPlanCount;
+}
+bool murfy_affiche_fingerprint(const char* ptr,unsigned& bytes,std::uint64_t& hash) noexcept {
+    if(!ptr)return false;
+    char data[kMurfyTutorialOutputSize]{};
+    const auto address=reinterpret_cast<std::uintptr_t>(ptr);
+    std::size_t n=0;
+    if(read_bytes(address,data,sizeof(data))) {
+        const auto* end=static_cast<const char*>(std::memchr(data,0,sizeof(data)));
+        if(!end)return false;
+        n=std::size_t(end-data);
+    } else {
+        for(;n<sizeof(data);++n) {
+            std::uint8_t ch=0;
+            if(!read8(address+n,ch))return false;
+            data[n]=static_cast<char>(ch);
+            if(!ch)break;
+        }
+        if(n==sizeof(data))return false;
+    }
+    bytes=unsigned(n);
+    hash=murfy_tutorial_hash({data,n});
+    return n!=0;
+}
+unsigned murfy_trace_identify(unsigned bytes,std::uint64_t hash) noexcept {
+    const auto& variants=murfy_variants();
+    for(std::size_t i=0;i<kMurfyTutorialPlanCount;++i) {
+        const auto& plan=kMurfyTutorialPlans[i];
+        for(const auto& id:plan.identities)
+            if(id.length==bytes && id.hash==hash)return plan.handle;
+        for(const auto& v:variants[i]) {
+            if(!v.original.valid)continue;
+            for(const auto* t:{&v.gamepad,&v.playstation})
+                if(t->valid && t->size==bytes && murfy_tutorial_hash(t->view())==hash)
+                    return plan.handle;
+        }
+    }
+    return 0;
+}
+const char* __cdecl murfy_observe_affiche_resolve(const void* param) noexcept {
+    const auto native=reinterpret_cast<MurfyResolveText>(exe_base()+0x829D0u);
+    const auto* source=native(param);
+    g_murfy_affiche_pending=0;
+    g_murfy_affiche_pending_hash=0;
+    g_murfy_affiche_pending_bytes=0;
+    std::array<std::uint32_t,4> value{};
+    if(!read_bytes(reinterpret_cast<std::uintptr_t>(param),value.data(),sizeof(value)) ||
+       (value[3]!=0x24u && value[3]!=9u) ||
+       !murfy_affiche_fingerprint(source,g_murfy_affiche_pending_bytes,
+                                  g_murfy_affiche_pending_hash))return source;
+    const unsigned handle=value[3]==0x24u?value[0]:
+        murfy_trace_identify(g_murfy_affiche_pending_bytes,g_murfy_affiche_pending_hash);
+    const auto i=murfy_affiche_plan(handle);
+    if(i==kMurfyTutorialPlanCount)return source;
+    g_murfy_affiche_pending=handle;
+    const unsigned device=Rayman2Fix_MurfyPromptDevice();
+    const auto calls=++g_murfy_affiche_lookups[i];
+    if((calls==1u || g_murfy_affiche_lookup_device[i]!=device) &&
+       g_logger && g_murfy_affiche_reports++<240u) {
+        char line[200]{};
+        std::snprintf(line,sizeof(line),
+           "RUNTIME-MURFY-AFFICHE-LOOKUP: handle=%u device=%u bytes=%u hash=%016llx calls=%u",
+           handle,device,g_murfy_affiche_pending_bytes,
+           static_cast<unsigned long long>(g_murfy_affiche_pending_hash),calls);
+        g_logger(line);
+    }
+    g_murfy_affiche_lookup_device[i]=device;
+    return source;
+}
+bool murfy_actor_data(std::uintptr_t actor,std::uint32_t& perso,std::uint32_t& data,
+                     std::uint32_t& channels) noexcept {
+    std::uint32_t type=0;
+    return actor && read32(actor,type) && type==2u &&
+        read32(actor+4u,perso) && perso && read32(perso,data) && data &&
+        read32(std::uintptr_t(data)+0x90u,channels) && channels;
+}
+template<bool NewObject>
+unsigned long __cdecl murfy_observe_affiche_format(void* status,void* actor,char* source,
+        long start,long end,unsigned char* first,short* cursor,unsigned long* delay) noexcept {
+    const auto native=reinterpret_cast<MurfyAfficheFormat>(exe_base()+0x9720u);
+    const auto result=native(status,actor,source,start,end,first,cursor,delay);
+    std::array<std::uint32_t,kMurfyAfficheCount> owners{};
+    if(!actor || !read_bytes(exe_base()+kMurfyAfficheActors,owners.data(),sizeof(owners)))
+        return result;
+    for(std::size_t slot=0;slot<owners.size();++slot) {
+        if(owners[slot]!=reinterpret_cast<std::uintptr_t>(actor))continue;
+        auto& trace=g_murfy_affiche_trace[slot];
+        if(NewObject || trace.actor!=owners[slot])trace={};
+        unsigned bytes=0;
+        std::uint64_t hash=0;
+        if(!g_murfy_affiche_pending ||
+           !murfy_affiche_fingerprint(source,bytes,hash) ||
+           bytes!=g_murfy_affiche_pending_bytes || hash!=g_murfy_affiche_pending_hash) {
+            trace={};break;
+        }
+        if(trace.handle!=g_murfy_affiche_pending)trace={};
+        trace.actor=owners[slot];
+        trace.handle=g_murfy_affiche_pending;
+        trace.source_hash=hash;
+        trace.source_bytes=bytes;
+        trace.source_device=Rayman2Fix_MurfyPromptDevice();
+        ++trace.builds;
+        std::uint32_t perso=0;
+        if(!murfy_actor_data(trace.actor,perso,trace.data,trace.channels) ||
+           !read8(reinterpret_cast<std::uintptr_t>(status)+0x2Cu,trace.alignment)) {
+            trace.data=trace.channels=0;
+        }
+        if(g_logger && g_murfy_affiche_reports<240u &&
+           (NewObject || trace.builds==1u || trace.reported_device!=trace.source_device)) {
+            ++g_murfy_affiche_reports;
+            char line[208]{};
+            std::snprintf(line,sizeof(line),
+               "RUNTIME-MURFY-AFFICHE-FORMAT: handle=%u device=%u slot=%u new=%u bytes=%u hash=%016llx builds=%u",
+               trace.handle,trace.source_device,unsigned(slot),unsigned(NewObject),bytes,
+               static_cast<unsigned long long>(hash),trace.builds);
+            g_logger(line);
+        }
+        break;
+    }
+    return result;
+}
+// Independently identify the original 2D JFFTXT draw path at the actual
+// render call (not a flip snapshot). This distinguishes a copied string
+// from the 3D TextAffiche geometry without writing either native object.
+void __cdecl murfy_observe_jff_draw(void* viewport,void* record) noexcept {
+    const auto base=exe_base();
+    const auto address=reinterpret_cast<std::uintptr_t>(record);
+    const auto first=base+0xE1080u;
+    if(address>=first && address-first<50u*28u && (address-first)%28u==0u) {
+        const auto slot=(address-first)/28u;
+        std::uint32_t ptr=0;
+        unsigned bytes=0;
+        std::uint64_t hash=0;
+        if(read32(address,ptr) && murfy_affiche_fingerprint(
+                reinterpret_cast<const char*>(std::uintptr_t(ptr)),bytes,hash)) {
+            const unsigned handle=murfy_trace_identify(bytes,hash);
+            const unsigned device=Rayman2Fix_MurfyPromptDevice();
+            struct Seen {unsigned handle=0,device=~0u;std::uint64_t hash=0;};
+            static std::array<Seen,50> seen{};
+            auto& prev=seen[slot];
+            if(handle && (handle!=prev.handle || device!=prev.device || hash!=prev.hash) &&
+               g_logger && g_murfy_affiche_reports++<240u) {
+                char line[180]{};
+                std::snprintf(line,sizeof(line),
+                    "RUNTIME-MURFY-JFF-DRAW: handle=%u slot=%u device=%u bytes=%u hash=%016llx",
+                    handle,unsigned(slot),device,bytes,static_cast<unsigned long long>(hash));
+                g_logger(line);
+            }
+            prev={handle,device,hash};
+        }
+    }
+    reinterpret_cast<void (__cdecl*)(void*,void*)>(base+0x660B0u)(viewport,record);
+}
+bool murfy_affiche_trace_code(std::uintptr_t base,bool jff) noexcept {
+    std::array<std::uint8_t,488> formatter{};
+    std::array<std::uint8_t,75> init{};
+    std::array<std::uint8_t,34> resolver{};
+    std::array<std::uint8_t,289> jff_display{};
+    std::array<std::uint8_t,32> jff_draw{};
+    return base==0x400000u &&
+        read_bytes(base+0x9720u,formatter.data(),formatter.size()) &&
+        murfy_native_code_hash(formatter.data(),formatter.size())==0x8278CF7Fu &&
+        read_bytes(base+0x99D0u,init.data(),init.size()) &&
+        murfy_native_code_hash(init.data(),init.size())==0xF42C2D65u &&
+        read_bytes(base+0x829D0u,resolver.data(),resolver.size()) &&
+        murfy_native_code_hash(resolver.data(),resolver.size())==0x0803C31Bu &&
+        (!jff || (read_bytes(base+0x65C10u,jff_display.data(),jff_display.size()) &&
+        murfy_native_code_hash(jff_display.data(),jff_display.size())==0x7DCFED2Cu &&
+        read_bytes(base+0x660B0u,jff_draw.data(),jff_draw.size()) &&
+        murfy_native_code_hash(jff_draw.data(),jff_draw.size())==0x6978B8F2u));
+}
+bool install_murfy_affiche_trace(bool jff) noexcept {
+    if(!approved() || !murfy_affiche_trace_code(exe_base(),jff))return false;
+    const auto base=exe_base();
+    struct Site {unsigned rva,callee;std::uintptr_t replacement;};
+    const Site sites[]={
+        {0x75764u,0x829D0u,reinterpret_cast<std::uintptr_t>(&murfy_observe_affiche_resolve)},
+        {0x75B2Bu,0x9720u,reinterpret_cast<std::uintptr_t>(&murfy_observe_affiche_format<true>)},
+        {0x75B72u,0x9720u,reinterpret_cast<std::uintptr_t>(&murfy_observe_affiche_format<true>)},
+        {0x75D9Bu,0x9720u,reinterpret_cast<std::uintptr_t>(&murfy_observe_affiche_format<false>)},
+        {0x75E2Cu,0x9720u,reinterpret_cast<std::uintptr_t>(&murfy_observe_affiche_format<false>)},
+        {0x75F03u,0x9720u,reinterpret_cast<std::uintptr_t>(&murfy_observe_affiche_format<false>)},
+        {0x65D0Bu,0x660B0u,reinterpret_cast<std::uintptr_t>(&murfy_observe_jff_draw)},
+    };
+    // Normal mode needs only the resolver and native TextAffiche formatter.
+    // The unrelated 2D JFF draw observer remains explicit diagnostics only.
+    const std::size_t count=jff?7u:6u;
+    for(std::size_t i=0;i<count;++i) {
+        const auto& site=sites[i];
+        std::array<std::uint8_t,5> instruction{};
+        std::uint32_t rel=0;
+        if(!read_bytes(base+site.rva,instruction.data(),instruction.size()) ||
+           instruction[0]!=0xE8u)return false;
+        std::memcpy(&rel,instruction.data()+1,sizeof(rel));
+        if(rel!=std::uint32_t(site.callee-(site.rva+5u)))return false;
+    }
+    // Preflight all requested pages before writing any call. Install
+    // together on the native flip thread without changing the native ABI.
+    auto* page=reinterpret_cast<void*>(base+0x75000u);
+    auto* jff_page=reinterpret_cast<void*>(base+0x65000u);
+    DWORD previous=0,jff_previous=0,unused=0;
+    if(!VirtualProtect(page,0x1000u,PAGE_EXECUTE_READWRITE,&previous))return false;
+    if(jff && !VirtualProtect(jff_page,0x1000u,PAGE_EXECUTE_READWRITE,&jff_previous)) {
+        VirtualProtect(page,0x1000u,previous,&unused);
+        return false;
+    }
+    for(std::size_t i=0;i<count;++i) {
+        const auto& site=sites[i];
+        const auto rel=std::uint32_t(site.replacement-(base+site.rva+5u));
+        std::memcpy(reinterpret_cast<void*>(base+site.rva+1u),&rel,sizeof(rel));
+    }
+    FlushInstructionCache(GetCurrentProcess(),page,0x1000u);
+    if(jff)FlushInstructionCache(GetCurrentProcess(),jff_page,0x1000u);
+    VirtualProtect(page,0x1000u,previous,&unused);
+    if(jff)VirtualProtect(jff_page,0x1000u,jff_previous,&unused);
+    return true;
+}
+// Fingerprints from BOTH supported native executables. The original
+// allocator retains sole ownership of its pool and heap bookkeeping.
+bool murfy_affiche_refresh_code(std::uintptr_t base) noexcept {
+    const struct {unsigned rva,size,hash;} required[]={
+        {0xF840u,482u,0xD3CC5E40u}, // deinit native channel children
+        {0xFA30u,43u,0x4B850DE5u},  // refresh children global matrices
+        {0xF140u,215u,0x8FC1EC8Eu}, // native glyph pool allocation
+        {0xF220u,58u,0x3119FFF7u},  // native glyph pool release
+        {0x194D0u,59u,0xE0B8DE1Fu},// channel-array allocation
+        {0x19510u,28u,0xF8D30B61u},// channel-array release
+        {0x9500u,541u,0x62A39CEFu}, // native letter geometry
+        {0xC008u,63u,0xD5D1CFE7u}, // normal clone cache allocation
+        {0x18A20u,79u,0x0FCB7A22u},// six-byte animation lookup records
+        {0xA676u,49u,0xD50D3B56u}, // stopped-animation update gate
+        {0xE893u,14u,0xFFD06933u}, // inactive event gate
+        {0x18A70u,53u,0x89C97152u},// lookup allocation lifetime
+    };
+    std::array<std::uint8_t,541> code{};
+    for(const auto& part:required)
+        if(!read_bytes(base+part.rva,code.data(),part.size) ||
+           murfy_native_code_hash(code.data(),part.size)!=part.hash)return false;
+    return true;
+}
+struct MurfyGlyphOwnership {
+    std::uint32_t perso=0,data=0,channels=0;
+    unsigned glyphs=0, verified=0, capacity=0, pool_used=0, cache_capacity=0;
+    std::array<std::uint32_t,kMurfyTutorialOutputSize> children{};
+};
+// Authenticate the exact allocation produced by the formatter. All dynamic
+// children must be the contiguous active glyph channels, with no mirrors,
+// nested objects, or live animation resources. The glyph pool is bounded
+// to 512 entries; the native allocator has an overflow sentinel, not a
+// normal recoverable allocation. Refuse refresh rather than reaching it.
+const char* murfy_verify_glyph_ownership(const MurfyAfficheTrace& trace,
+                                         unsigned desired_bytes,
+                                         MurfyGlyphOwnership& out) noexcept {
+    const auto actor=std::uintptr_t(trace.actor);
+    if(!murfy_actor_data(actor,out.perso,out.data,out.channels) ||
+       out.data!=trace.data || out.channels!=trace.channels ||
+       trace.alignment!='l' || trace.source_bytes>=kMurfyTutorialOutputSize)
+        return "identity-or-alignment";
+    const auto data=std::uintptr_t(out.data);
+    std::uint32_t n=0,active=0,first=0,last=0,child_count=0,used=0,pool=0;
+    std::uint8_t end_state=0,animation_flag=0;
+    std::uint16_t active_links=0,cache_capacity=0;
+    std::uint32_t cache=0;
+    if(!read32(data+0x94u,n) || n!=trace.source_bytes)return "channel-capacity";
+    out.capacity=n;
+    if(!read32(data+0x98u,active) || active!=out.channels)return "active-channel-head";
+    if(!read8(data+0x8Eu,end_state) || end_state!=1u)return "end-state";
+    if(!read8(data+0xCBu,animation_flag) || animation_flag)return "animation-flag";
+    if(!read32(actor+8u,first) || !read32(actor+12u,last) ||
+       !read32(actor+16u,child_count) || !child_count || child_count>n)
+        return "child-count";
+    out.glyphs=child_count;
+    // The prior dword guard at +0x80 conflated two uint16 fields: the
+    // active cross-channel link count and the independent cache capacity.
+    // The clone path allocates the six-byte cache even for stopped text.
+    // Preserve that allocation; never free it or touch its contents.
+    if(!writable_slot(actor+8u) || !writable_slot(actor+12u) ||
+       !writable_slot(actor+16u) || !writable_slot(data+0x90u) ||
+       !writable_slot(data+0x98u))return "glyph-list-readonly";
+    const struct {unsigned offset;const char* reason;} fields[]={
+        {0x7Cu,"animation-7c"},{0xA0u,"animation-a0"},{0xB0u,"animation-b0"}
+    };
+    for(const auto& field:fields) {
+        std::uint32_t value=0;
+        if(!read32(data+field.offset,value) || value)return field.reason;
+    }
+    const auto base=exe_base();
+    if(!read32(base+0xA6C18u,used) || !read32(base+0xA6C44u,pool) ||
+       !pool || used>=512u || used<child_count ||
+       used-child_count+desired_bytes>=512u)return "glyph-pool-capacity";
+    out.pool_used=used;
+    if(!read_bytes(data+0x80u,&active_links,2u) ||
+       !read_bytes(data+0x82u,&cache_capacity,2u) || !read32(data+0x9Cu,cache))
+        return "animation-cache-read";
+    out.cache_capacity=cache_capacity;
+    if(!murfy_dormant_animation_cache(active_links,cache,cache_capacity,
+                                     out.channels,n,pool))
+        return "animation-cache-layout";
+    // It is independent of the glyph array and pool, and animation/event
+    // updates are stopped by the verified +8e/+cb flags. Check readability
+    // but do not reset this legitimate native allocation.
+    std::array<std::uint8_t,255u*6u> cache_probe{};
+    if(cache && !read_bytes(cache,cache_probe.data(),cache_capacity*6u))
+        return "animation-cache-unreadable";
+    // All channel records are 20 bytes (child, mirror, next-active, flags).
+    // Only read initialized active records, not unused capacity.
+    std::uint32_t prev=0,child=first;
+    for(unsigned i=0;i<child_count;++i) {
+        const auto channel=std::uintptr_t(out.channels)+i*20u;
+        std::array<std::uint32_t,3> c{};
+        std::array<std::uint32_t,8> node{};
+        std::uint8_t controlled=0;
+        std::uint16_t allocated=0;
+        if(!child || child<pool || child-pool>=512u*72u || (child-pool)%72u ||
+           !read_bytes(base+0xA6C58u+((child-pool)/72u)*2u,&allocated,2u) || allocated!=1u)
+            return "glyph-pool-member";
+        if(!read_bytes(channel,c.data(),sizeof(c)) || !read8(channel+16u,controlled))
+            return "glyph-channel-read";
+        if(c[0]!=child || c[1] || c[2]!=(i+1u<child_count?channel+20u:0u) || controlled!=1u)
+            return "glyph-channel-links";
+        if(!read_bytes(child,node.data(),sizeof(node)))return "glyph-node-read";
+        if((node[0]!=1u && node[0]!=8u) || node[2] || node[3] || node[4])
+            return "glyph-node-type-or-children";
+        if(node[6]!=prev || node[7]!=actor)return "glyph-node-parent";
+        if(!writable_slot(child+0x14u) || !writable_slot(child+0x18u) ||
+           !writable_slot(child+0x1Cu))return "glyph-child-readonly";
+        out.children[i]=child;
+        ++out.verified;
+        prev=child;child=node[5];
+    }
+    if(child || prev!=last)return "glyph-tail";
+    out.glyphs=child_count;
+    return nullptr;
+}
+void murfy_affiche_try_refresh(MurfyAfficheTrace& trace,unsigned slot,unsigned device,
+                              const std::uint8_t* record,std::uintptr_t table) noexcept {
+    if(!murfy_affiche_refresh_requested() || !Rayman2Fix_MurfyLiveGameplay())return;
+    static const bool code=murfy_affiche_refresh_code(exe_base());
+    if(!code)return;
+    const auto i=murfy_affiche_plan(trace.handle);
+    if(i==kMurfyTutorialPlanCount || !trace.data)return;
+    const auto& variants=murfy_variants();
+    std::uint32_t ptr=0;
+    if(!read32(table+trace.handle*4u,ptr) || !ptr)return;
+    const auto* desired=reinterpret_cast<const char*>(std::uintptr_t(ptr));
+    const MurfyTutorialText* old=nullptr;
+    const MurfyTutorialText* target=nullptr;
+    for(const auto& variant:variants[i]) {
+        if(!variant.original.valid || variant.select(device)!=desired)continue;
+        for(const auto* entry:{&variant.original,&variant.gamepad,&variant.playstation}) {
+            if(entry->valid && entry->size==trace.source_bytes &&
+               murfy_tutorial_hash(entry->view())==trace.source_hash)old=entry;
+            if(entry->valid && entry->bytes.data()==desired)target=entry;
+        }
+        if(old && target)break;
+        old=target=nullptr;
+    }
+    if(!old || !target)return;
+    const auto hash=murfy_tutorial_hash(target->view());
+    if(hash==trace.source_hash) {
+        // Family-specific artwork may change with identical text geometry.
+        trace.attempted_hash=0;
+        return;
+    }
+    if(trace.attempted_hash==hash)return;
+    trace.attempted_hash=hash;
+    std::uint32_t delay=0,event=0;
+    std::int16_t cursor=0;
+    std::memcpy(&delay,record+4,sizeof(delay));
+    std::memcpy(&event,record+12,sizeof(event));
+    std::memcpy(&cursor,record+16,sizeof(cursor));
+    const auto native_cursor=exe_base()+kMurfyAfficheState+slot*kMurfyAfficheStride+16u;
+    MurfyGlyphOwnership glyph{};
+    const char* refused=nullptr;
+    if(!murfy_static_refresh_completed(record[0],delay,event,cursor,trace.source_bytes) ||
+       !murfy_static_refresh_text(old->view()) || !murfy_static_refresh_text(target->view()) ||
+       !writable_slot(native_cursor))
+        refused="non-static-or-incomplete";
+    else refused=murfy_verify_glyph_ownership(trace,unsigned(target->size),glyph);
+    if(refused) {
+        if(g_logger) {
+            char line[300]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=refused reason=%s channels=%u glyphs=%u verified=%u pool-used=%u cache-capacity=%u",
+                trace.handle,slot,device,refused,glyph.capacity,glyph.glyphs,glyph.verified,
+                glyph.pool_used,glyph.cache_capacity);
+            g_logger(line);
+        }
+        return;
+    }
+    const auto base=exe_base();
+    // The original actor, script variable, registry slot, transformation,
+    // lifetime, delay and timer all remain intact. Native channel cleanup
+    // returns old glyphs to the native pool; native full formatting builds
+    // the replacement, then native matrix propagation updates its children.
+    auto source=target->bytes;
+    alignas(4) std::array<std::uint8_t,64> status{};
+    unsigned char first=1;
+    short build_cursor=-1;
+    unsigned long build_delay=0;
+    // Ownership preflight proved that this list contains ONLY the old
+    // formatter's glyphs. Detach just those children; do not invoke the
+    // generic animation deinitializer (it clears non-channel state).
+    const auto actor=std::uintptr_t(trace.actor);
+    const auto data=std::uintptr_t(glyph.data);
+    const auto clear_word=[](std::uintptr_t address) noexcept {
+        *reinterpret_cast<std::uint32_t*>(address)=0;
+    };
+    clear_word(actor+8u);
+    clear_word(actor+12u);
+    clear_word(actor+16u);
+    for(unsigned j=0;j<glyph.glyphs;++j) {
+        const auto child=std::uintptr_t(glyph.children[j]);
+        clear_word(child+0x14u);
+        clear_word(child+0x18u);
+        clear_word(child+0x1Cu);
+        reinterpret_cast<void (__cdecl*)(void*)>(base+0xF220u)(
+            reinterpret_cast<void*>(child));
+    }
+    auto old_channels=glyph.channels;
+    clear_word(data+0x90u);
+    clear_word(data+0x98u);
+    reinterpret_cast<void (__cdecl*)(std::uint32_t*)>(base+0x19510u)(&old_channels);
+    const auto result=reinterpret_cast<MurfyAfficheFormat>(base+0x9720u)(
+        status.data(),reinterpret_cast<void*>(std::uintptr_t(trace.actor)),
+        source.data(),0,-1,&first,&build_cursor,&build_delay);
+    reinterpret_cast<void (__cdecl*)(void*)>(base+0xFA30u)(
+        reinterpret_cast<void*>(std::uintptr_t(trace.actor)));
+    const std::int16_t completed=static_cast<std::int16_t>(target->size);
+    trace.source_hash=hash;
+    trace.source_bytes=unsigned(target->size);
+    trace.source_device=device;
+    trace.alignment=status[0x2Cu];
+    ++trace.builds;
+    std::uint32_t perso=0;
+    const bool rebuilt=!result && !first && !build_delay && build_cursor>0 &&
+        murfy_actor_data(trace.actor,perso,trace.data,trace.channels) &&
+        trace.data==glyph.data && perso==glyph.perso;
+    if(rebuilt)std::memcpy(reinterpret_cast<void*>(native_cursor),&completed,sizeof(completed));
+    if(g_logger) {
+        char line[220]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=%s bytes=%u old-glyphs=%u builds=%u cleanup=channels-only cache-capacity=%u",
+            trace.handle,slot,device,rebuilt?"rebuilt":"unexpected-format",trace.source_bytes,glyph.glyphs,trace.builds,glyph.cache_capacity);
+        g_logger(line);
+    }
+    if(!rebuilt)trace={};
+}
+void murfy_affiche_trace_at_flip(unsigned device,std::uintptr_t table) noexcept {
+    if(!murfy_affiche_refresh_requested() && !murfy_affiche_diagnostics_requested())return;
+    static const bool installed=[] {
+        const bool diagnostic=murfy_affiche_diagnostics_requested();
+        const bool refresh=murfy_affiche_refresh_requested() && murfy_affiche_refresh_code(exe_base());
+        const bool result=(refresh || diagnostic) && install_murfy_affiche_trace(diagnostic);
+        if(g_logger) {
+            char line[180]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-MURFY-AFFICHE-TRACE: installed=%u callsites=%u live-refresh=%u jff-draw=%u",
+                unsigned(result),result?(diagnostic?7u:6u):0u,unsigned(result && refresh),
+                unsigned(result && diagnostic));
+            g_logger(line);
+        }
+        return result;
+    }();
+    if(!installed)return;
+    // Most frames have no tracked tutorial dialogue; avoid registry reads.
+    if(std::none_of(g_murfy_affiche_trace.begin(),g_murfy_affiche_trace.end(),
+                    [](const auto& trace){return trace.handle!=0;}))return;
+    const auto base=exe_base();
+    std::array<std::uint32_t,kMurfyAfficheCount> owners{},free{};
+    std::array<std::uint8_t,kMurfyAfficheCount*kMurfyAfficheStride> states{};
+    if(!read_bytes(base+kMurfyAfficheActors,owners.data(),sizeof(owners)) ||
+       !read_bytes(base+kMurfyAfficheFree,free.data(),sizeof(free)) ||
+       !read_bytes(base+kMurfyAfficheState,states.data(),states.size()))return;
+    for(std::size_t slot=0;slot<owners.size();++slot) {
+        auto& trace=g_murfy_affiche_trace[slot];
+        if(!trace.handle)continue;
+        if(free[slot] || owners[slot]!=trace.actor) {trace={};continue;}
+        const auto* record=states.data()+slot*kMurfyAfficheStride;
+        std::uint32_t delay=0,event=0,timer=0;
+        std::int16_t cursor=0;
+        std::memcpy(&delay,record+4,sizeof(delay));
+        std::memcpy(&timer,record+8,sizeof(timer));
+        std::memcpy(&event,record+12,sizeof(event));
+        std::memcpy(&cursor,record+16,sizeof(cursor));
+        // Report transitions and completion, not the contents of the text.
+        const bool complete=cursor>=int(trace.source_bytes);
+        if(trace.reported_device==device && trace.reported_builds==trace.builds &&
+           !(complete && trace.reported_cursor<int(trace.source_bytes))) {
+            murfy_affiche_try_refresh(trace,unsigned(slot),device,record,table);
+            continue;
+        }
+        trace.reported_device=device;
+        trace.reported_builds=trace.builds;
+        trace.reported_cursor=cursor;
+        const auto i=murfy_affiche_plan(trace.handle);
+        if(g_logger && g_murfy_affiche_reports++<240u && i<kMurfyTutorialPlanCount) {
+            char line[300]{};
+            std::snprintf(line,sizeof(line),
+                "RUNTIME-MURFY-AFFICHE-LIVE: handle=%u slot=%u device=%u built-device=%u bytes=%u hash=%016llx first=%u cursor=%d delay=%lu event=%lu timer=%lu builds=%u lookups=%u complete=%u",
+                trace.handle,unsigned(slot),device,trace.source_device,trace.source_bytes,
+                static_cast<unsigned long long>(trace.source_hash),unsigned(record[0]),int(cursor),
+                static_cast<unsigned long>(delay),static_cast<unsigned long>(event),
+                static_cast<unsigned long>(timer),trace.builds,g_murfy_affiche_lookups[i],unsigned(complete));
+            g_logger(line);
+        }
+        murfy_affiche_try_refresh(trace,unsigned(slot),device,record,table);
+    }
+}
 void murfy_tutorial_at_flip(bool diagnostic) noexcept {
     static DWORD last=0;
+    static unsigned last_device=~0u;
     const DWORD now=GetTickCount();
-    if(last && DWORD(now-last)<100u)return;
-    last=now;
+    const unsigned device=Rayman2Fix_MurfyPromptDevice();
+    // Refresh on the next flip after device changes; keep the normal bounded
+    // periodic pass for new/reloaded text tables.
+    if(last && device==last_device && DWORD(now-last)<100u)return;
     if(!approved())return;
     const auto table=text_slot_table();
     if(!table || !menu_safe_ptr(table,murfy_tutorial_slot_count()*4u))return;
-    const unsigned device=Rayman2Fix_MurfyPromptDevice();
+    last=now;
+    last_device=device;
     const bool pad=device==1u || device==2u;
-    static std::array<std::array<MurfyTutorialVariant,5>,kMurfyTutorialPlanCount> variants{};
+    auto& variants=murfy_variants();
     static unsigned reports=0;
     static std::array<std::uint64_t,2> shell_reported{};
     for(std::size_t i=0;i<kMurfyTutorialPlanCount;++i) {
@@ -1233,15 +1808,17 @@ void murfy_tutorial_at_flip(bool diagnostic) noexcept {
             variant=&candidate;
         }
         const auto* desired=variant->select(device);
-        if(!desired || desired==ptr)continue;
-        if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<400u) {
+        if(!desired)continue;
+        if(desired==ptr)continue;
+        if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<400u && g_logger) {
             char line[176]{};
             std::snprintf(line,sizeof(line),
                 "RUNTIME-MURFY-TUTORIAL: handle=%u locale-profile=%d device=%u mode=%s glyphs=%s diagnostic-only=%u",
                 plan.handle,locale,device,pad?"gamepad":"original",plan.glyphs.data(),unsigned(diagnostic));
-            if(g_logger)g_logger(line);
+            g_logger(line);
         }
     }
+    murfy_affiche_trace_at_flip(device,table);
 }
 void murfy_glyph_probe_at_flip() noexcept {
     static const unsigned page=[] {
