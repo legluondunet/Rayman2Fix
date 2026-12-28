@@ -374,6 +374,37 @@ int main() {
             ref.attempted(o,700,true);
             return ref.update(false,53,2,19,{},733,12).stop;
         }());
+        // Rhop: three observed sub-600 ms shake episodes; no guessed
+        // fixed-duration pulse, and finite impacts retain precedence.
+        constexpr auto shake=select_dc_rhop_shake(2,true,false);
+        static_assert(shake.valid && shake.low==65535 && shake.high==0 && shake.duration_ms==750);
+        static_assert(!select_dc_rhop_shake(1,true,false).valid &&
+                      !select_dc_rhop_shake(3,true,false).valid &&
+                      !select_dc_rhop_shake(-1,true,false).valid &&
+                      !select_dc_rhop_shake(2,false,false).valid &&
+                      !select_dc_rhop_shake(2,true,true).valid);
+        static_assert([] {
+            DcHelicopterReference ref{};
+            RumbleImpactPriority priority{};
+            for(const auto duration:{534u,567u,566u}) {
+                const auto o=select_dc_rhop_shake(2,true,false);
+                if(!ref.update_active(true,54,2,true,o,100).start)return false;
+                ref.attempted(o,100,true);
+                if(ref.update_active(true,54,2,true,o,100+duration-1).start)return false;
+                const auto stop=ref.update_active(true,54,2,false,{},100+duration);
+                if(!stop.stop || stop.start)return false;
+            }
+            const auto o=select_dc_rhop_shake(2,true,false);
+            if(!ref.update_active(true,54,2,true,o,1000).start)return false;
+            ref.attempted(o,1000,true);
+            priority.begin(54,2,1100,500);
+            const auto suppressed=select_dc_rhop_shake(2,true,priority.blocks(true,54,2,1100));
+            if(!ref.update_active(true,54,2,suppressed.valid,suppressed,1100).stop)return false;
+            if(ref.update_active(true,54,2,false,{},1150).start)return false;
+            if(!ref.update_active(true,54,2,true,o,1700).start)return false;
+            ref.attempted(o,1700,true);
+            return ref.update_active(false,54,2,false,{},1733).stop;
+        }());
         constexpr auto boost=r2fix::select_dc_shell_reference(5,true,false,true);
         static_assert(boost.behaviour==5 && boost.output.low==20062 && boost.output.high==8024 && boost.output.duration_ms==750);
         static_assert(!r2fix::select_dc_shell_reference(5,false,false,true).output.valid);
@@ -463,6 +494,15 @@ int main() {
                       !r2fix::flight_trace_scope(true,true,true,PadContext::pause_menu,astro,true,1) &&
                       !r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,false,1) &&
                       !r2fix::flight_trace_scope(true,true,true,PadContext::gameplay,astro,true,0));
+        constexpr auto rhop=r2fix::pad_playable_scene_id("rhop_10");
+        static_assert(rhop_motor_scope(true,true,PadContext::gameplay,rhop,true,1,true) &&
+                      !rhop_motor_scope(false,true,PadContext::gameplay,rhop,true,1,true) &&
+                      !rhop_motor_scope(true,false,PadContext::gameplay,rhop,true,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::pause_menu,rhop,true,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,astro,true,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,rhop,false,1,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,rhop,true,0,true) &&
+                      !rhop_motor_scope(true,true,PadContext::gameplay,rhop,true,1,false));
         static_assert(r2fix::FlightTraceState{12,-1,true}==r2fix::FlightTraceState{12,-1,true});
         static_assert(!(r2fix::FlightTraceState{12,-1,false}==r2fix::FlightTraceState{12,-1,true}));
         static_assert(!(r2fix::FlightTraceState{2,1,false}==r2fix::FlightTraceState{2,2,false}));

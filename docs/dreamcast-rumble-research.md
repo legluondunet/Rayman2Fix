@@ -1226,3 +1226,34 @@ or ordinary loss-of-ownership pulse. Ground-shell gating unchanged.
 Test Astro_10 physically first, including death and retry, with the
 optional read-only FLIGHT_TRACE still available. Rhop reflex remains
 observation-only; no new boss motor output and no default change.
+
+### Rhop_10 — repeated live shake; opt-in feedback (28 December 2026)
+
+Owner validated sustained flight and its intensity on Windows (log
+20261228-002153, build #2327). Linux log 20261228-122404 with the
+same build: 49 accepted flight start/renewal requests, five stops,
+four accepted nonfatal shell impacts and one accepted fatal pulse.
+Physical death perception not separately confirmed. Keep the existing
+flight pilot unchanged during this final comparison.
+
+Owner Rhop_10 log 20261228-132543 (same build): unique authenticated
+boss, family/model/personal 16/19/19, not the player-slot owner.
+Three reflex 1->2->1 episodes (534/567/566 ms), starting in normal
+behaviour 4 and continuing until the transition to normal 16.
+Other combat behaviours keep reflex 1; the third episode overlaps a
+confirmed fatal Rayman event. Two earlier separate damage pulses were
+accepted. The observed reflex duration is not a measurement of the
+original DC motor waveform or command cadence.
+
+Pilot RAYMAN2FIX_RHOP_RUMBLE=1 in ordinary default mode 22 only,
+under Features.GamepadVibration. Unique full model authentication
+using the existing bounded world inventory; validate world roots,
+live identity, parent, current reflex and the active 43-node rule.
+Require living authenticated player, foreground gameplay and
+connected local controller; independent of logging and trace budgets.
+Apply reference (15,7,0), SDL low=65535/high=0. Use the existing
+750 ms watchdog and shared continuous motor, stop on leaving reflex 2.
+This short strong shake supersedes weaker continuous player/vehicle
+feedback; finite damage/death still take priority. No fixed 550 ms
+timer, no other Rhop behaviour, no other map or explicit probe.
+Physical confirmation and default promotion still pending.

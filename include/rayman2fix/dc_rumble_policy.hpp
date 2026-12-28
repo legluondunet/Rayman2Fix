@@ -80,4 +80,10 @@ constexpr DcReferenceSelection select_dc_flying_shell(int behaviour,bool verifie
     return verified && !suppressed && behaviour==12?
         DcReferenceSelection{12,translate_dc_rumble({60,1,0})}:DcReferenceSelection{};
 }
+// Rhop's short shake reflex (observed ~0.55 s). Use the DC reference
+// amplitude, with duration governed by the real reflex state.
+constexpr DcRumbleOutput select_dc_rhop_shake(int reflex,bool verified,bool suppressed) noexcept {
+    return reflex==2 && verified && !suppressed?
+        translate_dc_rumble({15,7,0}):DcRumbleOutput{};
+}
 } // namespace r2fix

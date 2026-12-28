@@ -33,9 +33,23 @@ constexpr bool flight_trace_scope(bool requested,bool logged,bool foreground,Pad
     return requested && logged && foreground && context==PadContext::gameplay &&
            flight_trace_map(scene) && connected && device!=0u;
 }
+// Only the authenticated live boss in the final encounter, with a
+// living local player and a usable foreground gameplay controller.
+constexpr bool rhop_motor_scope(bool enabled,bool foreground,PadContext context,
+                                 std::uint32_t scene,bool connected,std::uint32_t device,
+                                 bool player_alive) noexcept {
+    return enabled && foreground && context==PadContext::gameplay &&
+           scene==pad_playable_scene_id("rhop_10") && connected && device!=0u && player_alive;
+}
+struct RhopMotorObservation {
+    bool verified=false;
+    int reflex=-1;
+    unsigned personal=0;
+};
 // The pinned independent DC inventory reports a call at entry to
 // shell normal behaviour 12 and Rhop reflex behaviour 2. Observable
-// state alone is not yet a motor trigger; this header grants no delivery.
+// state alone is not proof of original command cadence; the separate
+// motor policy additionally requires authenticated live identity.
 struct FlightTraceState {
     int normal=-1,reflex=-1;
     bool owned=false;
