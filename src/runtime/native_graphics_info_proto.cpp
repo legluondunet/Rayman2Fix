@@ -1164,16 +1164,61 @@ namespace {
 // the immutable family-specific strings per locale survive native table replacement.
 // Re-read the live slot on each pass; never write into an old table or restore
 // an original pointer that may refer to a freed native allocation.
+// The native display list retains pString directly rather than resolving the
+// localization handle again. Authenticate the two functions that initialize
+// and populate the 50 fixed-size records before accessing that array.
+bool murfy_native_cache_code_verified(std::uintptr_t base) noexcept {
+    if(base!=kMurfyNativeImageBase)return false;
+    std::array<std::uint8_t,35> init{};
+    std::array<std::uint8_t,76> add{};
+    return read_bytes(base+0x65A20u,init.data(),init.size()) &&
+        murfy_native_code_hash(init.data(),init.size())==0xEF028B11u &&
+        read_bytes(base+0x65A50u,add.data(),add.size()) &&
+        murfy_native_code_hash(add.data(),add.size())==0x2F5751F8u;
+}
+bool murfy_native_cache_snapshot(std::uintptr_t base,
+                                std::array<std::uint8_t,kMurfyNativeTextBytes>& cache) noexcept {
+    const auto address=base+kMurfyNativeTextCacheRva;
+    MEMORY_BASIC_INFORMATION m{};
+    if(VirtualQuery(reinterpret_cast<const void*>(address),&m,sizeof(m))!=sizeof(m) ||
+       m.State!=MEM_COMMIT || m.Type!=MEM_IMAGE ||
+       reinterpret_cast<std::uintptr_t>(m.AllocationBase)!=base ||
+       (m.Protect&(PAGE_GUARD|PAGE_NOACCESS)))return false;
+    const DWORD flags=m.Protect&0xffu;
+    if(flags!=PAGE_READWRITE && flags!=PAGE_WRITECOPY)return false;
+    const auto begin=reinterpret_cast<std::uintptr_t>(m.BaseAddress);
+    return address>=begin && m.RegionSize>=cache.size() &&
+        address-begin<=m.RegionSize-cache.size() &&
+        read_bytes(address,cache.data(),cache.size());
+}
 void murfy_tutorial_at_flip(bool diagnostic) noexcept {
     static DWORD last=0;
+    static unsigned last_device=~0u;
     const DWORD now=GetTickCount();
-    if(last && DWORD(now-last)<100u)return;
-    last=now;
+    const unsigned device=Rayman2Fix_MurfyPromptDevice();
+    // Refresh on the next flip after device changes; keep the normal bounded
+    // periodic pass for new/reloaded text tables.
+    if(last && device==last_device && DWORD(now-last)<100u)return;
     if(!approved())return;
     const auto table=text_slot_table();
     if(!table || !menu_safe_ptr(table,murfy_tutorial_slot_count()*4u))return;
-    const unsigned device=Rayman2Fix_MurfyPromptDevice();
+    last=now;
+    last_device=device;
     const bool pad=device==1u || device==2u;
+    const auto base=exe_base();
+    static const bool code_verified=murfy_native_cache_code_verified(base);
+    std::array<std::uint8_t,kMurfyNativeTextBytes> cache{};
+    const bool cache_valid=code_verified && murfy_native_cache_snapshot(base,cache);
+    static int reported_layout=-1;
+    if(g_logger && reported_layout!=int(cache_valid)) {
+        reported_layout=int(cache_valid);
+        char line[160]{};
+        std::snprintf(line,sizeof(line),
+            "RUNTIME-MURFY-LIVE-LAYOUT: code-verified=%u cache-verified=%u slots=%u",
+            unsigned(code_verified),unsigned(cache_valid),unsigned(kMurfyNativeTextSlots));
+        g_logger(line);
+    }
+    static unsigned cache_reports=0;
     static std::array<std::array<MurfyTutorialVariant,5>,kMurfyTutorialPlanCount> variants{};
     static unsigned reports=0;
     static std::array<std::uint64_t,2> shell_reported{};
@@ -1233,13 +1278,42 @@ void murfy_tutorial_at_flip(bool diagnostic) noexcept {
             variant=&candidate;
         }
         const auto* desired=variant->select(device);
-        if(!desired || desired==ptr)continue;
-        if(swap_slot(slot,current,const_cast<char*>(desired)) && reports++<400u) {
-            char line[176]{};
-            std::snprintf(line,sizeof(line),
-                "RUNTIME-MURFY-TUTORIAL: handle=%u locale-profile=%d device=%u mode=%s glyphs=%s diagnostic-only=%u",
-                plan.handle,locale,device,pad?"gamepad":"original",plan.glyphs.data(),unsigned(diagnostic));
-            if(g_logger)g_logger(line);
+        if(!desired)continue;
+        // Update the table first. A failed CAS must not authorize any display
+        // cache writes. The same authenticated source can occur in multiple
+        // native records (e.g. fading text), so update each exact match.
+        if(desired!=ptr) {
+            if(!swap_slot(slot,current,const_cast<char*>(desired)))continue;
+            if(reports++<400u && g_logger) {
+                char line[176]{};
+                std::snprintf(line,sizeof(line),
+                    "RUNTIME-MURFY-TUTORIAL: handle=%u locale-profile=%d device=%u mode=%s glyphs=%s diagnostic-only=%u",
+                    plan.handle,locale,device,pad?"gamepad":"original",plan.glyphs.data(),unsigned(diagnostic));
+                g_logger(line);
+            }
+        }
+        if(!cache_valid)continue;
+        for(std::size_t j=0;j<kMurfyNativeTextSlots;++j) {
+            const auto offset=j*kMurfyNativeTextStride;
+            std::uint32_t cached=0;
+            std::memcpy(&cached,cache.data()+offset,sizeof(cached));
+            const auto* cached_ptr=reinterpret_cast<const char*>(std::uintptr_t(cached));
+            const auto* replacement=murfy_live_replacement(*variant,ptr,cached_ptr,device);
+            if(!replacement)continue;
+            if(!swap_slot(base+kMurfyNativeTextCacheRva+offset,cached,
+                          const_cast<char*>(replacement)))continue;
+            // Keep the snapshot coherent for the remaining handles; do not
+            // mutate the native record's position, opacity, flags or effects.
+            const auto updated=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(replacement));
+            std::memcpy(cache.data()+offset,&updated,sizeof(updated));
+            if(cache_reports++<400u && g_logger) {
+                char line[192]{};
+                std::snprintf(line,sizeof(line),
+                    "RUNTIME-MURFY-LIVE-CACHE: handle=%u locale-profile=%d device=%u slot=%u visible=%u",
+                    plan.handle,locale,device,unsigned(j),
+                    unsigned(cache[offset+kMurfyNativeTextOpacity]!=0));
+                g_logger(line);
+            }
         }
     }
 }

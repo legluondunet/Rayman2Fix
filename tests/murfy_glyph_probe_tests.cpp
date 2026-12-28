@@ -195,8 +195,47 @@ bool camera_family_storage_test() {
            std::string_view(xbox)==camera_adapted.view() && std::string_view(ps)==camera_ps.view() &&
            std::string_view(original)==camera_demo && text.select(3)==original;
 }
+bool live_cache_transition_test() {
+    // A native keyboard string may already be on screen before the table
+    // substitution. All subsequent cached pointers are immutable Fix storage.
+    constexpr std::string_view source="/o400:Example /o200:Q/o400:";
+    const MurfyTutorialPlan plan{1,"A",{{{unsigned(source.size()),murfy_tutorial_hash(source)},{0,0},{0,0},{0,0},{0,0}}}};
+    char native[64]{};
+    for(std::size_t i=0;i<source.size();++i)native[i]=source[i];
+    MurfyTutorialVariant text,other,empty;
+    if(!text.prepare(plan,source)||!other.prepare(plan,source))return false;
+    const char* table=native;
+    const char* cache=native;
+    for(unsigned device: {1u,2u,0u,2u,0u,1u,0u,3u}) {
+        const auto* replacement=murfy_live_replacement(text,table,cache,device);
+        table=text.select(device);
+        if(replacement)cache=replacement;
+        if(cache!=table)return false;
+    }
+    if(murfy_live_replacement(text,table,other.select(1),1) ||
+       murfy_live_replacement(text,table,nullptr,1) ||
+       murfy_live_replacement(text,nullptr,cache,1) ||
+       murfy_live_replacement(empty,table,cache,1))return false;
+    // Family-specific shoulder wording: Xbox -> PlayStation -> keyboard.
+    const MurfyTutorialPlan camera{528,"K",{{{0,0},{0,0},{0,0},{0,0},{unsigned(camera_demo.size()),murfy_tutorial_hash(camera_demo)}}}};
+    MurfyTutorialVariant family;
+    if(!family.prepare(camera,camera_demo))return false;
+    const auto* xbox=family.select(1);
+    const auto* ps=family.select(2);
+    const auto* keyboard=family.select(0);
+    return murfy_live_replacement(family,xbox,xbox,2)==ps &&
+           murfy_live_replacement(family,ps,xbox,0)==keyboard &&
+           murfy_live_replacement(family,keyboard,keyboard,1)==xbox &&
+           !murfy_live_replacement(family,keyboard,keyboard,0) &&
+           !murfy_live_replacement(family,xbox,other.select(1),2);
+}
+static_assert(kMurfyNativeTextBytes==1400);
+static_assert(kMurfyNativeTextStride%4==0);
+constexpr std::uint8_t hash_demo[]{'h','e','l','l','o'};
+static_assert(murfy_native_code_hash(hash_demo,sizeof(hash_demo))==0x4f9f2cabu);
 int main() {
     if(!tutorial_storage_test() || !camera_family_storage_test())return 4;
+    if(!live_cache_transition_test())return 5;
     for(unsigned page=1;page<=6;++page) {
         const std::string_view probe(murfy_probe_text(page));
         if(probe.size()>=kMurfyProbeBufferSize ||

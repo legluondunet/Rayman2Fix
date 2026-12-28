@@ -196,3 +196,33 @@ direct result exit in #2278. Restore the earlier localized wording of
 handle 489: South retries, East opens the Pause menu to quit. Start also
 opens Pause, and the original keyboard text remains byte-identical.
 No new art or glyphs; all five locales retain exact source fingerprints.
+
+## Live device changes in already-visible tutorial text (28 December 2026)
+
+Owner confirmed that Xbox and PlayStation artwork changes immediately, but
+switching to keyboard leaves controller prompts on the visible dialogue
+until it is reopened. The localization table alone cannot refresh the
+native display list: JFFTXT stores a direct string pointer in each entry.
+The native initialization and add-text functions have identical fingerprints
+in both supplied executable variants (CD and approved runtime). The
+50-entry display array is at RVA 0xE1080, with 0x1C-byte records;
+only the first pointer in each record is eligible for substitution.
+
+On an input-family change, run the existing authenticated localization pass
+at the next flip, rather than waiting for its periodic refresh. After the
+table slot is verified and any required atomic update succeeds, compare and
+swap the retained display pointer only if it equals that exact authenticated
+native source or one of its immutable per-handle/per-locale Fix variants.
+Validate the executable identity, native function fingerprints and writable
+image data span before cache access. Never retain a raw native address across
+passes, search arbitrary memory or restart the dialogue; positions, opacity,
+animation fields and input mappings remain untouched. Unrecognized layouts
+leave the cache unchanged. All original and controller text buffers retain
+process lifetime, and the previous probe-disable option remains available.
+
+Host tests cover native keyboard -> Xbox -> PlayStation -> keyboard (and
+reverse), family-specific strings, generic mode, unchanged pointers and
+rejection of unrelated/uninitialized pointers. In-game verification still
+required: alternate all three devices while standing on one Murfy stone,
+without closing/reopening its message; confirm no flicker or restart.
+Log=1 emits RUNTIME-MURFY-LIVE-LAYOUT and RUNTIME-MURFY-LIVE-CACHE events.
