@@ -249,3 +249,26 @@ arguments unchanged. No writes to actor, glyph channel, dialogue timer,
 script state or 2D display entries. Default launch doesn't install these
 hooks. This build is diagnostic, not yet a keyboard refresh fix; repeat the
 same Murphy stone with Xbox -> keyboard -> DualShock -> keyboard.
+
+### Owner test 2332: native TextAffiche retention confirmed
+
+The 20261228-153205 log captures handle 514, slot 0, exactly one resolver
+and formatter call, complete cursor 131, delay/event zero. Xbox -> DS ->
+keyboard continues to render the originally built geometry; changing
+the localization pointer is insufficient.
+
+Opt-in RAYMAN2FIX_MURFY_LIVE_REFRESH=1 (implies the trace): after the
+verified localization table changes, compare its selected immutable
+variant with the captured static TextAffiche source. For complete,
+left-aligned, non-event/non-delayed strings using only known static
+formatter tags, guard the exact live actor, channel array, active
+glyph pool ownership, capacity and lack of other animation resources.
+Refuse ambiguous or unsupported actors. Use the original native
+deinitializer, full formatter and child matrix propagation; retain
+the same actor, root transform, script variable, slot, timer and delay.
+Synchronize its completed cursor to the replacement length only
+following successful formatting. No change to source files or artwork.
+Test repeated Xbox -> keyboard -> DS -> keyboard without leaving the
+first stone, then leave/reopen once. Inspect REFRESH rebuilt/refused
+and verify absence of duplicate or misplaced letters/crashes. Keep
+the refresh off by default until the owner validates it.

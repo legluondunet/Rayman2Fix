@@ -40,6 +40,14 @@ PadSample active(PadContext context = PadContext::gameplay) {
 }
 int main() {
     {
+        static_assert(pad_intro_impact_hold(true,PadContext::learn_cinematic,true));
+        static_assert(pad_intro_impact_hold(true,PadContext::inactive,true));
+        static_assert(pad_intro_impact_hold(true,PadContext::gameplay,true));
+        static_assert(!pad_intro_impact_hold(false,PadContext::learn_cinematic,true));
+        static_assert(!pad_intro_impact_hold(true,PadContext::learn_cinematic,false));
+        static_assert(!pad_intro_impact_hold(true,PadContext::pause_menu,true));
+        static_assert(!pad_intro_impact_hold(true,PadContext::menu,true));
+        static_assert(!pad_intro_impact_hold(true,PadContext::cinematic,true));
         static_assert(pad_intro_impact_context(PadContext::inactive));
         static_assert(pad_intro_impact_context(PadContext::learn_cinematic));
         static_assert(!pad_intro_impact_context(PadContext::gameplay));

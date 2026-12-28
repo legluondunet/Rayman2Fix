@@ -768,3 +768,17 @@ to save native progress after a direct jump; use a test save for testing.
 No claim to emulate prior masks, Lums, cutscene or door progression.
 Gameplay validation still required: Nave_10 with no HANGON, early Fairy
 Glade no premature grappling, Canopy transition / charged attacks.
+
+### Intro landing pulse lifetime
+
+Owner log 20261228-153205 shows the authenticated Learn_10 landing and
+SDL accepting a 250 ms pulse on Xbox, followed by a stop, but the owner
+felt no vibration. The old stop line omitted elapsed time and reason.
+Separate the strict fall-trigger gate from continuation of an already
+authorized finite pulse: allow its existing deadline through the next
+director phase/normal handover in the same foreground playing unpaused
+scene. Cancel on scene/focus/pause/owner/disconnect boundaries; gameplay
+continuous-effect cancellation cannot interrupt a live intro pulse.
+Record stop reason, elapsed and requested milliseconds. The onset,
+amplitude, 250 ms duration and master INI policy are unchanged. Verify
+physically; the prior log did not prove premature cancellation.

@@ -16,6 +16,15 @@ constexpr bool pad_intro_impact_context(PadContext context) noexcept {
     return context==PadContext::inactive || context==PadContext::learn_cinematic;
 }
 
+// Starting an intro pulse still requires the authenticated fall. Once started,
+// the finite pulse may finish through the next director phase/handover, but
+// never across a scene, focus, pause or engine-mode boundary.
+constexpr bool pad_intro_impact_hold(bool foreground,PadContext context,
+                                     bool same_scene_playing_unpaused) noexcept {
+    return foreground && same_scene_playing_unpaused &&
+           (pad_intro_impact_context(context) || context==PadContext::gameplay);
+}
+
 enum class PadAction : unsigned {
     left, right, up, down, jump, fire, pause, camera_left, camera_right,
     target, statistics, world_knowledge, murphy, confirm, cancel, skip, bonus_start

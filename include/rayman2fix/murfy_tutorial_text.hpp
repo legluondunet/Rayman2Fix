@@ -310,6 +310,27 @@ struct MurfyTutorialVariant {
         return original.bytes.data();
     }
 };
+// The live pilot deliberately excludes delayed/event text, dynamic substitutions,
+// alignment/scale changes and other native formatter instructions. Only the
+// static colour/object-bank and line-break syntax already used by the tutorials.
+constexpr bool murfy_static_refresh_text(std::string_view text) noexcept {
+    if(text.empty() || text.size()>=kMurfyTutorialOutputSize)return false;
+    for(std::size_t n=0;n<text.size();++n) {
+        const auto ch=static_cast<unsigned char>(text[n]);
+        if(ch<32u)return false;
+        if(ch!='/')continue;
+        if(text.substr(n,3)=="/L:") {n+=2;continue;}
+        if(text.substr(n,6)=="/o200:" || text.substr(n,6)=="/o400:" ||
+           text.substr(n,6)=="/o800:") {n+=5;continue;}
+        return false;
+    }
+    return true;
+}
+constexpr bool murfy_static_refresh_completed(unsigned first,unsigned delay,unsigned event,
+                                               int cursor,unsigned encoded_bytes) noexcept {
+    return first==0 && delay==0 && event==0 && encoded_bytes>0 &&
+           encoded_bytes<kMurfyTutorialOutputSize && cursor==int(encoded_bytes);
+}
 constexpr std::uint32_t murfy_native_code_hash(const std::uint8_t* bytes,std::size_t size) noexcept {
     std::uint32_t hash=2166136261u;
     for(std::size_t i=0;i<size;++i)hash=(hash^bytes[i])*16777619u;

@@ -58,6 +58,19 @@ constexpr bool device_policy_test() {
 static_assert(device_policy_test());
 constexpr auto tutorial_demo=rewrite_murfy_key_spans(
     "/o400:Example /o200:Q/o400: /o200:Spazio/o400:/L:/o200:F1 /o400:end","ABD");
+static_assert(murfy_static_refresh_text(tutorial_demo.view()));
+static_assert(murfy_static_refresh_text("/o200:Q/o400: /L:/o800:B"));
+static_assert(!murfy_static_refresh_text("/E1:Event"));
+static_assert(!murfy_static_refresh_text("/p200:Pause"));
+static_assert(!murfy_static_refresh_text("/%i1:Dynamic"));
+static_assert(!murfy_static_refresh_text("/c:Centered"));
+static_assert(!murfy_static_refresh_text("/o999:Unknown"));
+static_assert(!murfy_static_refresh_text(""));
+static_assert(murfy_static_refresh_completed(0,0,0,131,131));
+static_assert(!murfy_static_refresh_completed(1,0,0,131,131));
+static_assert(!murfy_static_refresh_completed(0,3,0,131,131));
+static_assert(!murfy_static_refresh_completed(0,0,1,131,131));
+static_assert(!murfy_static_refresh_completed(0,0,0,130,131));
 static_assert(tutorial_demo.valid);
 static_assert(tutorial_demo.view()=="/o400:Example /o800:A/o400: /o800:B/o400:/L:/o800:D /o400:end");
 static_assert(!rewrite_murfy_key_spans("/o200:Ly/o400:","A").valid);
