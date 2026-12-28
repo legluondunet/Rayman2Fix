@@ -272,3 +272,16 @@ Test repeated Xbox -> keyboard -> DS -> keyboard without leaving the
 first stone, then leave/reopen once. Inspect REFRESH rebuilt/refused
 and verify absence of duplicate or misplaced letters/crashes. Keep
 the refresh off by default until the owner validates it.
+
+### Owner test 2333: remove the general animation cleanup dependency
+
+Log 20261228-165315 shows both live transitions refused by animation-80.
+The native deinitializer resets more than text channels, including a
+16-bit animation index. Do not waive that guard while continuing to
+invoke the general deinitializer. Instead, authenticate the entire
+active glyph list and its exact parent, verify each writable link and
+pool reservation, detach only those children, use the fingerprinted
+native glyph-pool release and native channel-array free, then use the
+same verified formatter and matrix propagation. Preserve the animation
+index and other non-channel state. All remaining refusal checks apply;
+no general actor rebuild, no default enablement before physical testing.

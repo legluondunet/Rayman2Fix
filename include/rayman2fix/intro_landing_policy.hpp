@@ -63,4 +63,23 @@ public:
         return impact;
     }
 };
+// Opt-in comparison of the same finite motor request after the cinematic.
+// Never switch owners, repeat automatically, or survive a scene/focus loss.
+class IntroLandingComparison {
+    std::uint32_t device_=0, scene_=0, armed_at_=0, last_=0;
+    unsigned count_=0;
+public:
+    void arm(std::uint32_t device,std::uint32_t scene,std::uint32_t tick) noexcept {
+        device_=device;scene_=scene;armed_at_=last_=tick;count_=0;
+    }
+    unsigned update(bool same_scope,std::uint32_t device,std::uint32_t scene,
+                    std::uint32_t tick,bool fresh_gameplay_jump) noexcept {
+        if(!device_)return 0;
+        if(!same_scope || device!=device_ || scene!=scene_ ||
+           std::uint32_t(tick-armed_at_)>60000u) {device_=0;return 0;}
+        if(count_>=2u || !fresh_gameplay_jump || std::uint32_t(tick-last_)<1000u)return 0;
+        last_=tick;
+        return ++count_;
+    }
+};
 } // namespace r2fix

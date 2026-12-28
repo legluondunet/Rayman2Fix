@@ -135,6 +135,30 @@ int main() {
     }
 
     {
+        IntroLandingComparison compare{};
+        check(!compare.update(true,2,1,1000,true),"unarmed intro comparison silent");
+        compare.arm(2,1,1000);
+        check(!compare.update(true,2,1,1999,true),"intro comparison waits a second");
+        check(!compare.update(true,2,1,2000,false),"intro comparison requires fresh gameplay jump");
+        check(compare.update(true,2,1,2000,true)==1,"intro first comparison");
+        check(!compare.update(true,2,1,2999,true),"intro comparison spacing");
+        check(compare.update(true,2,1,3000,true)==2,"intro second comparison");
+        check(!compare.update(true,2,1,4000,true),"intro comparison bounded");
+        compare.arm(2,1,1000);
+        check(!compare.update(true,3,1,2000,true) &&
+              !compare.update(true,2,1,3000,true),"intro comparison owner change disarms");
+        compare.arm(2,1,1000);
+        check(!compare.update(false,2,1,2000,true) &&
+              !compare.update(true,2,1,3000,true),"intro comparison scope loss disarms");
+        compare.arm(2,1,1000);
+        check(!compare.update(true,2,2,2000,true) &&
+              !compare.update(true,2,1,3000,true),"intro comparison scene loss disarms");
+        compare.arm(2,1,1000);
+        check(!compare.update(true,2,1,61001,true),"intro comparison expiry");
+        compare.arm(2,1,0xfffffff0u);
+        check(compare.update(true,2,1,984u,true)==1,"intro comparison clock wrap");
+    }
+    {
         constexpr auto bonus=pad_playable_scene_id("bonux");
         static_assert(bonus==55u && pad_bonus_race_scene(bonus));
         static_assert(pad_bonus_keyboard_scope(PadContext::gameplay,bonus,true));

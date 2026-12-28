@@ -1436,8 +1436,8 @@ bool install_murfy_affiche_trace() noexcept {
     VirtualProtect(jff_page,0x1000u,jff_previous,&unused);
     return true;
 }
-// Fingerprints from BOTH supported native executables. No direct writes
-// to the superobject list or allocator bookkeeping: the engine owns these.
+// Fingerprints from BOTH supported native executables. The original
+// allocator retains sole ownership of its pool and heap bookkeeping.
 bool murfy_affiche_refresh_code(std::uintptr_t base) noexcept {
     const struct {unsigned rva,size,hash;} required[]={
         {0xF840u,482u,0xD3CC5E40u}, // deinit native channel children
@@ -1457,7 +1457,7 @@ bool murfy_affiche_refresh_code(std::uintptr_t base) noexcept {
 struct MurfyGlyphOwnership {
     std::uint32_t perso=0,data=0,channels=0;
     unsigned glyphs=0;
-    std::uint8_t matrix_flag=0;
+    std::array<std::uint32_t,kMurfyTutorialOutputSize> children{};
 };
 // Authenticate the exact allocation produced by the formatter. All dynamic
 // children must be the contiguous active glyph channels, with no mirrors,
@@ -1479,15 +1479,16 @@ const char* murfy_verify_glyph_ownership(const MurfyAfficheTrace& trace,
     if(!read32(data+0x98u,active) || active!=out.channels)return "active-channel-head";
     if(!read8(data+0x8Eu,end_state) || end_state!=1u)return "end-state";
     if(!read8(data+0xCBu,animation_flag) || animation_flag)return "animation-flag";
-    if(!read8(data+0xE1u,out.matrix_flag) || !writable_slot(data+0xE0u))
-        return "matrix-flag";
     if(!read32(actor+8u,first) || !read32(actor+12u,last) ||
        !read32(actor+16u,child_count) || !child_count || child_count>n)
         return "child-count";
-    // The full deinitializer also clears these animation-only resources;
-    // prohibit that on anything except a static text actor.
+    // Refuse general animation resources. The native animation index at
+    // +0x80 is allowed, since the channel-only path never resets it.
+    if(!writable_slot(actor+8u) || !writable_slot(actor+12u) ||
+       !writable_slot(actor+16u) || !writable_slot(data+0x90u) ||
+       !writable_slot(data+0x98u))return "glyph-list-readonly";
     const struct {unsigned offset;const char* reason;} fields[]={
-        {0x7Cu,"animation-7c"},{0x80u,"animation-80"},
+        {0x7Cu,"animation-7c"},
         {0x9Cu,"animation-9c"},{0xA0u,"animation-a0"},{0xB0u,"animation-b0"}
     };
     for(const auto& field:fields) {
@@ -1517,6 +1518,9 @@ const char* murfy_verify_glyph_ownership(const MurfyAfficheTrace& trace,
            (node[0]!=1u && node[0]!=8u) || node[2] || node[3] || node[4] ||
            node[6]!=prev || node[7]!=actor)
             return "glyph-chain";
+        if(!writable_slot(child+0x14u) || !writable_slot(child+0x18u) ||
+           !writable_slot(child+0x1Cu))return "glyph-child-readonly";
+        out.children[i]=child;
         prev=child;child=node[5];
     }
     if(child || prev!=last)return "glyph-tail";
@@ -1588,13 +1592,32 @@ void murfy_affiche_try_refresh(MurfyAfficheTrace& trace,unsigned slot,unsigned d
     unsigned char first=1;
     short build_cursor=-1;
     unsigned long build_delay=0;
-    reinterpret_cast<void (__cdecl*)(void*,void*)>(base+0xF840u)(
-        reinterpret_cast<void*>(std::uintptr_t(glyph.perso)),nullptr);
+    // Ownership preflight proved that this list contains ONLY the old
+    // formatter's glyphs. Detach just those children; do not invoke the
+    // generic animation deinitializer (it clears non-channel state).
+    const auto actor=std::uintptr_t(trace.actor);
+    const auto data=std::uintptr_t(glyph.data);
+    const auto clear_word=[](std::uintptr_t address) noexcept {
+        *reinterpret_cast<std::uint32_t*>(address)=0;
+    };
+    clear_word(actor+8u);
+    clear_word(actor+12u);
+    clear_word(actor+16u);
+    for(unsigned j=0;j<glyph.glyphs;++j) {
+        const auto child=std::uintptr_t(glyph.children[j]);
+        clear_word(child+0x14u);
+        clear_word(child+0x18u);
+        clear_word(child+0x1Cu);
+        reinterpret_cast<void (__cdecl*)(void*)>(base+0xF220u)(
+            reinterpret_cast<void*>(child));
+    }
+    auto old_channels=glyph.channels;
+    clear_word(data+0x90u);
+    clear_word(data+0x98u);
+    reinterpret_cast<void (__cdecl*)(std::uint32_t*)>(base+0x19510u)(&old_channels);
     const auto result=reinterpret_cast<MurfyAfficheFormat>(base+0x9720u)(
         status.data(),reinterpret_cast<void*>(std::uintptr_t(trace.actor)),
         source.data(),0,-1,&first,&build_cursor,&build_delay);
-    // Preserve the original matrix flag altered by general channel cleanup.
-    *reinterpret_cast<std::uint8_t*>(std::uintptr_t(glyph.data)+0xE1u)=glyph.matrix_flag;
     reinterpret_cast<void (__cdecl*)(void*)>(base+0xFA30u)(
         reinterpret_cast<void*>(std::uintptr_t(trace.actor)));
     const std::int16_t completed=static_cast<std::int16_t>(target->size);
@@ -1611,7 +1634,7 @@ void murfy_affiche_try_refresh(MurfyAfficheTrace& trace,unsigned slot,unsigned d
     if(g_logger) {
         char line[220]{};
         std::snprintf(line,sizeof(line),
-            "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=%s bytes=%u old-glyphs=%u builds=%u",
+            "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=%s bytes=%u old-glyphs=%u builds=%u cleanup=channels-only",
             trace.handle,slot,device,rebuilt?"rebuilt":"unexpected-format",trace.source_bytes,glyph.glyphs,trace.builds);
         g_logger(line);
     }

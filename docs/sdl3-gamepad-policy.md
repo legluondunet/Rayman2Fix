@@ -782,3 +782,18 @@ continuous-effect cancellation cannot interrupt a live intro pulse.
 Record stop reason, elapsed and requested milliseconds. The onset,
 amplitude, 250 ms duration and master INI policy are unchanged. Verify
 physically; the prior log did not prove premature cancellation.
+
+### Owner test 2333: direct intro-vs-gameplay motor comparison
+
+Log 20261228-165315 records an accepted Xbox device 2 pulse at the verified
+landing (49152/49152, 250 ms), stopped normally at 266 ms, yet no vibration
+was felt. Do not assume a premature stop or increase the intensity without
+evidence. With Log=1 and RAYMAN2FIX_INTRO_IMPACT_COMPARE=1, arm a one-session
+diagnostic only after the intro request was accepted. In the first minute
+after that request, the same controller can request two identical finite
+pulses via fresh gameplay jump edges, at least one second apart. No
+automatic extra pulse; cancel on focus, owner, context or scene loss.
+Leave standard rumble mode, master switch, onset and intensity unchanged.
+Report whether the cinematic and each of the two comparison pulses were
+felt before switching controllers. SDL acceptance alone is not evidence
+of physical motor output.
