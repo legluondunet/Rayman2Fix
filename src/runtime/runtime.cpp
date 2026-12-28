@@ -5561,13 +5561,13 @@ const r2fix::RumbleModeSelection& gamepad_rumble_selection() {
         const auto selected=r2fix::select_rumble_mode(g_gamepad_vibration,present,
             length<4u?std::wstring_view(value,length):std::wstring_view{});
         if(g_log) {
-            char msg[256]{};
+            char msg[320]{};
             std::snprintf(msg,sizeof(msg),
-                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u net=%u pontoon=%u climbing_wall=%u remaining_support=%u",
+                "RUNTIME-SDL3-RUMBLE-CONFIG: mode=%u source=%s GamepadVibration=%u shell_scan=%u crush=%u rocket=%u checkpoint_death=%u seat=%u trampoline=%u plank=%u net=%u pontoon=%u climbing_wall=%u remaining_support=%u flying_shell=%u rhop=%u",
                 selected.mode,!g_gamepad_vibration?"ini-disabled":selected.explicit_probe?"override":"default",
                 unsigned(g_gamepad_vibration),
                 unsigned(selected.shell_scan()),unsigned(selected.crush_enabled()),unsigned(selected.rocket_enabled()),
-                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()),unsigned(selected.net_enabled()),unsigned(selected.pontoon_enabled()),unsigned(selected.climbing_wall_enabled()),unsigned(selected.remaining_support_enabled()));
+                unsigned(selected.checkpoint_death_enabled()),unsigned(selected.seat_enabled()),unsigned(selected.trampoline_enabled()),unsigned(selected.plank_enabled()),unsigned(selected.net_enabled()),unsigned(selected.pontoon_enabled()),unsigned(selected.climbing_wall_enabled()),unsigned(selected.remaining_support_enabled()),unsigned(selected.flying_shell_enabled()),unsigned(selected.rhop_enabled()));
             log_line(msg);
         }
         return selected;
@@ -7623,25 +7623,6 @@ bool flight_trace_requested() noexcept {
     }();
     return enabled;
 }
-// Trial only in standard mode; do not broaden historical probes.
-bool flying_shell_motor_requested() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[2]{};
-        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_FLYING_SHELL_RUMBLE",value,2)==1u && value[0]==L'1';
-        if(requested && g_log)log_line("RUNTIME-FLYING-SHELL-CONFIG: requested=1 standard-mode-only=1");
-        return requested;
-    }();
-    return enabled;
-}
-bool rhop_motor_requested() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[2]{};
-        const bool requested=GetEnvironmentVariableW(L"RAYMAN2FIX_RHOP_RUMBLE",value,2)==1u && value[0]==L'1';
-        if(requested && g_log)log_line("RUNTIME-RHOP-CONFIG: requested=1 standard-mode-only=1");
-        return requested;
-    }();
-    return enabled;
-}
 template<std::size_t N>
 bool flight_rule_counts(const Jail20TraceActor& a,const std::array<unsigned,N>& expected) noexcept {
     if(a.count!=N || a.table>0xffffffffu-12u*N)return false;
@@ -8960,7 +8941,8 @@ void observe_helicopter_reference(bool foreground,r2fix::PadContext context,
     // The boss shake is perceptually stronger than any weak continuous
     // player/vehicle feedback, but never overrides finite damage/death.
     std::uint8_t rhop_hp=0;
-    const bool rhop_player_alive=rhop_enabled && (live || (shell_live && shell_matched)) &&
+    const bool rhop_player_alive=rhop_enabled && scene==r2fix::pad_playable_scene_id("rhop_10") &&
+        (live || (shell_live && shell_matched)) &&
         actor.standard<=0xffffffffu-0x21u &&
         read_u8(std::uintptr_t(actor.standard)+0x21u,rhop_hp) && rhop_hp>0u;
     const auto rhop=observe_rhop_shake(r2fix::rhop_motor_scope(rhop_enabled,foreground,context,
@@ -9595,8 +9577,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
         observe_helicopter_reference(foreground,context,scene,sample,pads,true,
             blocked || impact.requested || trampoline_bounce.requested || plank_effect.rupture,rumble_probe>=13u,rumble_selection.crush_enabled(),rumble_selection.rocket_enabled(),rumble_probe>=17u,rumble_probe>=18u,
             rumble_probe>=19u?&shell_exit:nullptr,rumble_probe>=20u,rumble_probe>=21u,rumble_probe>=22u,rumble_selection.seat_enabled()?rumble_probe:0u,plank_effect,net_effect,pontoon_effect,wall_effect,support_effect,
-            !rumble_selection.explicit_probe && rumble_probe==22u && flying_shell_motor_requested(),
-            !rumble_selection.explicit_probe && rumble_probe==22u && rhop_motor_requested());
+            rumble_selection.flying_shell_enabled(),rumble_selection.rhop_enabled());
         if(rumble_selection.shell_scan())observe_shell_reference(foreground,context,scene,sample);
         // A confirmed fatal shell exit supersedes a nonfatal impact;
         // reuse the existing death pulse, including its delivery policy.

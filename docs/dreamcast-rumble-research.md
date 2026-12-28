@@ -1257,3 +1257,23 @@ This short strong shake supersedes weaker continuous player/vehicle
 feedback; finite damage/death still take priority. No fixed 550 ms
 timer, no other Rhop behaviour, no other map or explicit probe.
 Physical confirmation and default promotion still pending.
+
+### Default promotion — flying shell and Rhop (28 December 2026)
+
+Owner Rhop_10 log 20261228-135443 (build #2328): all seven
+authenticated reflex 2 episodes requested and delivered an accepted
+motor start. Six episodes ended with explicit stops after 550, 566,
+550, 550, 550 and 550 ms; the seventh, after 317 ms, transitioned
+directly to the existing accepted continuous crush effect (five
+start/renewal requests, then stop). Damage and death requests were
+accepted independently. Owner confirmed both timing and intensity.
+Together with the previous physical flight validation and accepted
+Windows/Linux flight/collision delivery, promote the tested routes
+to standard mode 22 under Features.GamepadVibration (default on).
+Remove the two temporary motor environment overrides. Preserve the
+optional read-only FLIGHT_TRACE, historical probes, authenticated
+state and motor priority, amplitudes, watchdogs, and shell HP handoff.
+Restrict the Rhop HP observation to Rhop_10 even in the default mode.
+This covers the two remaining sites in the pinned reference inventory;
+it does not establish exact cross-hardware waveform equivalence or
+exhaustive validation of every map and branch of the console scripts.
