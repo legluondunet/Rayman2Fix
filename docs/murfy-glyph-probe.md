@@ -285,3 +285,18 @@ native glyph-pool release and native channel-array free, then use the
 same verified formatter and matrix propagation. Preserve the animation
 index and other non-channel state. All remaining refusal checks apply;
 no general actor rebuild, no default enablement before physical testing.
+
+### Owner test 2334: account for the normal dormant lookup allocation
+
+Log 20261228-173006 confirms handle 514 switches its selected table source
+but the refresh was refused by animation-9c. The PC clone routine allocates
+this separate six-byte-record animation lookup table as part of normal
+object creation. The previous +80 dword guard also conflated the 16-bit
+active link count with the lookup capacity at +82. On both executable
+variants, authenticated end-state +8e bypasses animation updates, and
+inactive event flag +cb bypasses the associated event stream. Permit only
+a readable, independent, bounded cache with zero active link count;
+preserve it without writing or freeing it. Keep all existing verified
+child list, pool and other animation resource checks. Report exact
+preflight failure stage and number of verified glyphs rather than a
+generic chain refusal. Live refresh remains opt-in.

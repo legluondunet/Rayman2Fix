@@ -1447,6 +1447,11 @@ bool murfy_affiche_refresh_code(std::uintptr_t base) noexcept {
         {0x194D0u,59u,0xE0B8DE1Fu},// channel-array allocation
         {0x19510u,28u,0xF8D30B61u},// channel-array release
         {0x9500u,541u,0x62A39CEFu}, // native letter geometry
+        {0xC008u,63u,0xD5D1CFE7u}, // normal clone cache allocation
+        {0x18A20u,79u,0x0FCB7A22u},// six-byte animation lookup records
+        {0xA676u,49u,0xD50D3B56u}, // stopped-animation update gate
+        {0xE893u,14u,0xFFD06933u}, // inactive event gate
+        {0x18A70u,53u,0x89C97152u},// lookup allocation lifetime
     };
     std::array<std::uint8_t,541> code{};
     for(const auto& part:required)
@@ -1456,12 +1461,12 @@ bool murfy_affiche_refresh_code(std::uintptr_t base) noexcept {
 }
 struct MurfyGlyphOwnership {
     std::uint32_t perso=0,data=0,channels=0;
-    unsigned glyphs=0;
+    unsigned glyphs=0, verified=0, capacity=0, pool_used=0, cache_capacity=0;
     std::array<std::uint32_t,kMurfyTutorialOutputSize> children{};
 };
 // Authenticate the exact allocation produced by the formatter. All dynamic
 // children must be the contiguous active glyph channels, with no mirrors,
-// nested objects, or general animation resources. The glyph pool is bounded
+// nested objects, or live animation resources. The glyph pool is bounded
 // to 512 entries; the native allocator has an overflow sentinel, not a
 // normal recoverable allocation. Refuse refresh rather than reaching it.
 const char* murfy_verify_glyph_ownership(const MurfyAfficheTrace& trace,
@@ -1475,21 +1480,26 @@ const char* murfy_verify_glyph_ownership(const MurfyAfficheTrace& trace,
     const auto data=std::uintptr_t(out.data);
     std::uint32_t n=0,active=0,first=0,last=0,child_count=0,used=0,pool=0;
     std::uint8_t end_state=0,animation_flag=0;
+    std::uint16_t active_links=0,cache_capacity=0;
+    std::uint32_t cache=0;
     if(!read32(data+0x94u,n) || n!=trace.source_bytes)return "channel-capacity";
+    out.capacity=n;
     if(!read32(data+0x98u,active) || active!=out.channels)return "active-channel-head";
     if(!read8(data+0x8Eu,end_state) || end_state!=1u)return "end-state";
     if(!read8(data+0xCBu,animation_flag) || animation_flag)return "animation-flag";
     if(!read32(actor+8u,first) || !read32(actor+12u,last) ||
        !read32(actor+16u,child_count) || !child_count || child_count>n)
         return "child-count";
-    // Refuse general animation resources. The native animation index at
-    // +0x80 is allowed, since the channel-only path never resets it.
+    out.glyphs=child_count;
+    // The prior dword guard at +0x80 conflated two uint16 fields: the
+    // active cross-channel link count and the independent cache capacity.
+    // The clone path allocates the six-byte cache even for stopped text.
+    // Preserve that allocation; never free it or touch its contents.
     if(!writable_slot(actor+8u) || !writable_slot(actor+12u) ||
        !writable_slot(actor+16u) || !writable_slot(data+0x90u) ||
        !writable_slot(data+0x98u))return "glyph-list-readonly";
     const struct {unsigned offset;const char* reason;} fields[]={
-        {0x7Cu,"animation-7c"},
-        {0x9Cu,"animation-9c"},{0xA0u,"animation-a0"},{0xB0u,"animation-b0"}
+        {0x7Cu,"animation-7c"},{0xA0u,"animation-a0"},{0xB0u,"animation-b0"}
     };
     for(const auto& field:fields) {
         std::uint32_t value=0;
@@ -1499,6 +1509,20 @@ const char* murfy_verify_glyph_ownership(const MurfyAfficheTrace& trace,
     if(!read32(base+0xA6C18u,used) || !read32(base+0xA6C44u,pool) ||
        !pool || used>=512u || used<child_count ||
        used-child_count+desired_bytes>=512u)return "glyph-pool-capacity";
+    out.pool_used=used;
+    if(!read_bytes(data+0x80u,&active_links,2u) ||
+       !read_bytes(data+0x82u,&cache_capacity,2u) || !read32(data+0x9Cu,cache))
+        return "animation-cache-read";
+    out.cache_capacity=cache_capacity;
+    if(!murfy_dormant_animation_cache(active_links,cache,cache_capacity,
+                                     out.channels,n,pool))
+        return "animation-cache-layout";
+    // It is independent of the glyph array and pool, and animation/event
+    // updates are stopped by the verified +8e/+cb flags. Check readability
+    // but do not reset this legitimate native allocation.
+    std::array<std::uint8_t,255u*6u> cache_probe{};
+    if(cache && !read_bytes(cache,cache_probe.data(),cache_capacity*6u))
+        return "animation-cache-unreadable";
     // All channel records are 20 bytes (child, mirror, next-active, flags).
     // Only read initialized active records, not unused capacity.
     std::uint32_t prev=0,child=first;
@@ -1509,18 +1533,20 @@ const char* murfy_verify_glyph_ownership(const MurfyAfficheTrace& trace,
         std::uint8_t controlled=0;
         std::uint16_t allocated=0;
         if(!child || child<pool || child-pool>=512u*72u || (child-pool)%72u ||
-           !read_bytes(base+0xA6C58u+((child-pool)/72u)*2u,&allocated,2u) || allocated!=1u ||
-           !read_bytes(channel,c.data(),sizeof(c)) ||
-           c[0]!=child || c[1] ||
-           c[2]!=(i+1u<child_count?channel+20u:0u) ||
-           !read8(channel+16u,controlled) || controlled!=1u ||
-           !read_bytes(child,node.data(),sizeof(node)) ||
-           (node[0]!=1u && node[0]!=8u) || node[2] || node[3] || node[4] ||
-           node[6]!=prev || node[7]!=actor)
-            return "glyph-chain";
+           !read_bytes(base+0xA6C58u+((child-pool)/72u)*2u,&allocated,2u) || allocated!=1u)
+            return "glyph-pool-member";
+        if(!read_bytes(channel,c.data(),sizeof(c)) || !read8(channel+16u,controlled))
+            return "glyph-channel-read";
+        if(c[0]!=child || c[1] || c[2]!=(i+1u<child_count?channel+20u:0u) || controlled!=1u)
+            return "glyph-channel-links";
+        if(!read_bytes(child,node.data(),sizeof(node)))return "glyph-node-read";
+        if((node[0]!=1u && node[0]!=8u) || node[2] || node[3] || node[4])
+            return "glyph-node-type-or-children";
+        if(node[6]!=prev || node[7]!=actor)return "glyph-node-parent";
         if(!writable_slot(child+0x14u) || !writable_slot(child+0x18u) ||
            !writable_slot(child+0x1Cu))return "glyph-child-readonly";
         out.children[i]=child;
+        ++out.verified;
         prev=child;child=node[5];
     }
     if(child || prev!=last)return "glyph-tail";
@@ -1574,10 +1600,11 @@ void murfy_affiche_try_refresh(MurfyAfficheTrace& trace,unsigned slot,unsigned d
     else refused=murfy_verify_glyph_ownership(trace,unsigned(target->size),glyph);
     if(refused) {
         if(g_logger) {
-            char line[200]{};
+            char line[300]{};
             std::snprintf(line,sizeof(line),
-                "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=refused reason=%s",
-                trace.handle,slot,device,refused);
+                "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=refused reason=%s channels=%u glyphs=%u verified=%u pool-used=%u cache-capacity=%u",
+                trace.handle,slot,device,refused,glyph.capacity,glyph.glyphs,glyph.verified,
+                glyph.pool_used,glyph.cache_capacity);
             g_logger(line);
         }
         return;
@@ -1634,8 +1661,8 @@ void murfy_affiche_try_refresh(MurfyAfficheTrace& trace,unsigned slot,unsigned d
     if(g_logger) {
         char line[220]{};
         std::snprintf(line,sizeof(line),
-            "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=%s bytes=%u old-glyphs=%u builds=%u cleanup=channels-only",
-            trace.handle,slot,device,rebuilt?"rebuilt":"unexpected-format",trace.source_bytes,glyph.glyphs,trace.builds);
+            "RUNTIME-MURFY-AFFICHE-REFRESH: handle=%u slot=%u device=%u result=%s bytes=%u old-glyphs=%u builds=%u cleanup=channels-only cache-capacity=%u",
+            trace.handle,slot,device,rebuilt?"rebuilt":"unexpected-format",trace.source_bytes,glyph.glyphs,trace.builds,glyph.cache_capacity);
         g_logger(line);
     }
     if(!rebuilt)trace={};

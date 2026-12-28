@@ -136,27 +136,27 @@ int main() {
 
     {
         IntroLandingComparison compare{};
-        check(!compare.update(true,2,1,1000,true),"unarmed intro comparison silent");
-        compare.arm(2,1,1000);
-        check(!compare.update(true,2,1,1999,true),"intro comparison waits a second");
-        check(!compare.update(true,2,1,2000,false),"intro comparison requires fresh gameplay jump");
-        check(compare.update(true,2,1,2000,true)==1,"intro first comparison");
-        check(!compare.update(true,2,1,2999,true),"intro comparison spacing");
-        check(compare.update(true,2,1,3000,true)==2,"intro second comparison");
-        check(!compare.update(true,2,1,4000,true),"intro comparison bounded");
-        compare.arm(2,1,1000);
-        check(!compare.update(true,3,1,2000,true) &&
-              !compare.update(true,2,1,3000,true),"intro comparison owner change disarms");
-        compare.arm(2,1,1000);
-        check(!compare.update(false,2,1,2000,true) &&
-              !compare.update(true,2,1,3000,true),"intro comparison scope loss disarms");
-        compare.arm(2,1,1000);
-        check(!compare.update(true,2,2,2000,true) &&
-              !compare.update(true,2,1,3000,true),"intro comparison scene loss disarms");
-        compare.arm(2,1,1000);
-        check(!compare.update(true,2,1,61001,true),"intro comparison expiry");
-        compare.arm(2,1,0xfffffff0u);
-        check(compare.update(true,2,1,984u,true)==1,"intro comparison clock wrap");
+        check(!compare.update(false,2,1000,true),"comparison cannot emit outside gameplay");
+        check(!compare.update(true,2,1000,false),"comparison requires fresh jump");
+        check(compare.update(true,2,1000,true)==1,"comparison can test before cutscene");
+        check(!compare.update(true,2,1999,true),"comparison spacing");
+        check(!compare.update(true,3,2000,true),"comparison ignores different owner");
+        check(!compare.update(false,2,2000,true),"comparison pause silent");
+        check(compare.update(true,2,3000,true)==2,"comparison resumes after pause");
+        check(compare.arm_from_landing(2,4000) && compare.landing_seen(),"same landing owner recognized");
+        check(!compare.update(true,2,5000,true),"comparison bounded across reentry");
+        check(!compare.arm_from_landing(3,6000),"comparison refuses different landing owner");
+        IntroLandingComparison paired{};
+        check(paired.arm_from_landing(2,1000),"comparison arms from landing");
+        check(!paired.update(true,2,1999,true),"comparison waits a second after landing");
+        check(!paired.update(false,2,2000,true),"comparison silent during pause");
+        check(!paired.update(true,2,2100,false),"comparison no delayed pulse on resume");
+        check(paired.update(true,2,2200,true)==1,"comparison fresh jump after paused intro");
+        check(!paired.update(true,3,4000,true),"comparison never sends to different device");
+        check(paired.update(true,2,4000,true)==2,"comparison same owner after reentry");
+        IntroLandingComparison wrap{};
+        check(wrap.arm_from_landing(2,0xfffffff0u),"comparison arm wrap");
+        check(wrap.update(true,2,984u,true)==1,"comparison clock wrap");
     }
     {
         constexpr auto bonus=pad_playable_scene_id("bonux");

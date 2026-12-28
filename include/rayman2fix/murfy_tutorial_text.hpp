@@ -331,6 +331,20 @@ constexpr bool murfy_static_refresh_completed(unsigned first,unsigned delay,unsi
     return first==0 && delay==0 && event==0 && encoded_bytes>0 &&
            encoded_bytes<kMurfyTutorialOutputSize && cursor==int(encoded_bytes);
 }
+// TextAffiche clones may retain the native animation lookup allocation
+// even while animation is stopped. The allocation has six-byte records;
+// the active cross-channel link count is a separate 16-bit field.
+constexpr bool murfy_dormant_animation_cache(
+    unsigned links,std::uint32_t cache,unsigned capacity,
+    std::uint32_t channels,unsigned channel_capacity,std::uint32_t pool) noexcept {
+    if(links || capacity>255u || bool(cache)!=bool(capacity))return false;
+    if(!cache)return true;
+    const auto begin=std::uint64_t(cache),end=begin+6u*capacity;
+    const auto ch=std::uint64_t(channels),ch_end=ch+20u*channel_capacity;
+    const auto p=std::uint64_t(pool),p_end=p+512u*72u;
+    return begin>=0x10000u && end<=0x100000000ull &&
+           (end<=ch || begin>=ch_end) && (end<=p || begin>=p_end);
+}
 constexpr std::uint32_t murfy_native_code_hash(const std::uint8_t* bytes,std::size_t size) noexcept {
     std::uint32_t hash=2166136261u;
     for(std::size_t i=0;i<size;++i)hash=(hash^bytes[i])*16777619u;

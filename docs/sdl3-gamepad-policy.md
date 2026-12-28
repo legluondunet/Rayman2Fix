@@ -797,3 +797,18 @@ Leave standard rumble mode, master switch, onset and intensity unchanged.
 Report whether the cinematic and each of the two comparison pulses were
 felt before switching controllers. SDL acceptance alone is not evidence
 of physical motor output.
+
+### Owner test 2334: make the comparison usable before or after the intro
+
+The new log records the accepted 250 ms intro pulse, normal stop at
+266 ms, then pause 732 ms after gameplay handover. No comparison request
+was emitted: the previous one-shot arm was discarded by the pause and
+later scene change. The user had already made a jump during an earlier
+visit and made multiple jumps after reentering Learn_10. With the same
+explicit Log=1 comparison opt-in, allow two fresh manual jump edges
+(at least one second apart) in foreground Learn_10 gameplay whether the
+intro was viewed before or after them. The first request or accepted
+intro pins the controller; same owner only, no pulses in pause/menu,
+no delayed pulse on resume, no automatic replays, two per launch total.
+Record whether a comparison is associated with the landing owner.
+Standard rumble behavior/strength and the master switch are unchanged.

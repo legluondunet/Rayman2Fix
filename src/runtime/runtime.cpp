@@ -9646,8 +9646,10 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     }
     static const bool intro_compare_enabled=[] {
         wchar_t value[2]{};
-        return g_log && GetEnvironmentVariableW(L"RAYMAN2FIX_INTRO_IMPACT_COMPARE",value,2)==1u &&
+        const bool enabled=g_log && GetEnvironmentVariableW(L"RAYMAN2FIX_INTRO_IMPACT_COMPARE",value,2)==1u &&
                value[0]==L'1';
+        if(enabled)log_line("RUNTIME-SDL3-RUMBLE-INTRO-COMPARE: enabled=1 max=2 scope=learn_10 trigger=fresh-jump");
+        return enabled;
     }();
     static r2fix::IntroLandingComparison intro_compare;
     if(g_intro_landing_pending) {
@@ -9656,7 +9658,16 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
             DWORD(poll_now-g_intro_landing_pending_tick)<=100u &&
             sample.connected && !sample.fresh_owner_activity;
         const bool ok=current && pads.rumble_intro_impact();
-        if(ok && intro_compare_enabled)intro_compare.arm(sample.device_id,scene,poll_now);
+        if(ok && intro_compare_enabled) {
+            const bool paired=intro_compare.arm_from_landing(sample.device_id,poll_now);
+            if(g_log) {
+                char line[160]{};
+                std::snprintf(line,sizeof(line),
+                    "RUNTIME-SDL3-RUMBLE-INTRO-COMPARE: landing-owner=%u same-comparison-owner=%u",
+                    unsigned(sample.device_id),unsigned(paired));
+                log_line(line);
+            }
+        }
         if(g_log) {
             char line[250]{};
             std::snprintf(line,sizeof(line),
@@ -9669,20 +9680,18 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     }
     if(intro_compare_enabled) {
         const bool scope=intro_motor && foreground && sample.connected && scene==1u &&
-            !sample.fresh_owner_activity &&
-            (r2fix::pad_intro_impact_context(context) || context==r2fix::PadContext::gameplay);
-        const auto n=intro_compare.update(scope,sample.device_id,scene,poll_now,
             context==r2fix::PadContext::gameplay && transitions.eligible &&
-            !pads.has_intro_rumble() &&
-            (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump)));
+            !sample.fresh_owner_activity && !pads.has_intro_rumble();
+        const auto n=intro_compare.update(scope,sample.device_id,poll_now,
+            (transitions.pressed & r2fix::pad_action_bit(r2fix::PadAction::jump))!=0);
         if(n) {
             const bool ok=pads.rumble(r2fix::SdlGamepads::intro_impact_low,
                  r2fix::SdlGamepads::intro_impact_high,r2fix::SdlGamepads::intro_impact_ms);
             char line[260]{};
             std::snprintf(line,sizeof(line),
-                "RUNTIME-SDL3-RUMBLE-INTRO-COMPARE: result=%s device=%u scene=%u n=%u low=%u high=%u duration_ms=%u diagnostic-only=1",
+                "RUNTIME-SDL3-RUMBLE-INTRO-COMPARE: result=%s device=%u scene=%u n=%u landing-owner=%u low=%u high=%u duration_ms=%u diagnostic-only=1",
                 ok?"accepted":"unavailable",unsigned(sample.device_id),unsigned(scene),n,
-                unsigned(r2fix::SdlGamepads::intro_impact_low),
+                unsigned(intro_compare.landing_seen()),unsigned(r2fix::SdlGamepads::intro_impact_low),
                 unsigned(r2fix::SdlGamepads::intro_impact_high),
                 unsigned(r2fix::SdlGamepads::intro_impact_ms));
             log_line(line);
