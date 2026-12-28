@@ -63,33 +63,4 @@ public:
         return impact;
     }
 };
-// Explicit manual diagnostic, independent of whether the introduction was
-// already viewed. Each request is a fresh jump edge in Learn_10. No pulse
-// during pause/menus, no automatic replay and at most two per launch.
-// Remember the original device across menu/scene reentry so comparisons can
-// be made in either order; never route them to a different owner.
-class IntroLandingComparison {
-    std::uint32_t device_=0, last_=0;
-    unsigned count_=0;
-    bool landing_=false;
-public:
-    bool arm_from_landing(std::uint32_t device,std::uint32_t tick) noexcept {
-        if(!device || (device_ && device!=device_))return false;
-        device_=device;
-        landing_=true;
-        // Never repeat the actual landing or replace it with a jump.
-        if(!count_)last_=tick;
-        return true;
-    }
-    bool landing_seen() const noexcept {return landing_;}
-    unsigned update(bool gameplay_scope,std::uint32_t device,
-                    std::uint32_t tick,bool fresh_gameplay_jump) noexcept {
-        if(!gameplay_scope || !device || !fresh_gameplay_jump ||
-           count_>=2u || (device_ && device!=device_))return 0;
-        if((count_ || landing_) && std::uint32_t(tick-last_)<1000u)return 0;
-        device_=device;
-        last_=tick;
-        return ++count_;
-    }
-};
 } // namespace r2fix

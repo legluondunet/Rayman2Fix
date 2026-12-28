@@ -812,3 +812,26 @@ intro pins the controller; same owner only, no pulses in pause/menu,
 no delayed pulse on resume, no automatic replays, two per launch total.
 Record whether a comparison is associated with the landing owner.
 Standard rumble behavior/strength and the master switch are unchanged.
+
+### Owner test 2335: intro impact validated; controller mode compatibility
+
+Log 20261228-184925: EasySMX exposed as XInput Controller #2
+(VID 2345 PID e084), all three identical 49152/49152, 250 ms pulses
+accepted with normal expiry. Owner reports none felt in the controller's
+yellow mode. Log 20261228-185814: DualShock 4 (054c:09cc), the same
+verified landing pulse and a manual comparison pulse accepted, both
+stopped at 250 ms. Owner confirms physical feedback at the intro landing
+and during jump testing, and that his EasySMX vibrates in its white mode
+but not its yellow mode. The comparison log contains one explicit manual
+comparison request on the DualShock 4; other gameplay effects may also
+have been felt. SDL acceptance alone does not establish physical output
+on every controller mode. Do not blacklist a VID/PID, change the normal
+motor amplitude, infer a USB protocol from LED color, or force a mode;
+use the working white mode on the tested EasySMX. No broader model or
+platform compatibility claim.
+
+Retire RAYMAN2FIX_INTRO_IMPACT_COMPARE and its temporary jump pulses.
+Keep the validated standard landing route, finite lifetime and INI master
+GamepadVibration switch. Existing explicit rumble probe modes 4/5 remain
+available for future device-only diagnostics. Normal jumps no longer
+trigger comparison pulses.

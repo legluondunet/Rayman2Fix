@@ -1208,18 +1208,20 @@ unsigned g_murfy_affiche_reports=0;
 bool murfy_affiche_refresh_requested() noexcept {
     static const bool enabled=[] {
         wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_LIVE_REFRESH",value,4)==1 &&
-            value[0]==L'1';
+        SetLastError(ERROR_SUCCESS);
+        const auto n=GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_LIVE_REFRESH",value,4);
+        const bool present=n!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        return murfy_live_refresh_enabled(present,n,value[0]);
     }();
     return enabled;
 }
-bool murfy_affiche_trace_requested() noexcept {
+bool murfy_affiche_diagnostics_requested() noexcept {
     static const bool enabled=[] {
         wchar_t value[4]{};
         return GetEnvironmentVariableW(L"RAYMAN2FIX_MURFY_LIVE_TRACE",value,4)==1 &&
             value[0]==L'1';
     }();
-    return enabled || murfy_affiche_refresh_requested();
+    return enabled;
 }
 std::size_t murfy_affiche_plan(unsigned handle) noexcept {
     for(std::size_t i=0;i<kMurfyTutorialPlanCount;++i)
@@ -1377,7 +1379,7 @@ void __cdecl murfy_observe_jff_draw(void* viewport,void* record) noexcept {
     }
     reinterpret_cast<void (__cdecl*)(void*,void*)>(base+0x660B0u)(viewport,record);
 }
-bool murfy_affiche_trace_code(std::uintptr_t base) noexcept {
+bool murfy_affiche_trace_code(std::uintptr_t base,bool jff) noexcept {
     std::array<std::uint8_t,488> formatter{};
     std::array<std::uint8_t,75> init{};
     std::array<std::uint8_t,34> resolver{};
@@ -1390,13 +1392,13 @@ bool murfy_affiche_trace_code(std::uintptr_t base) noexcept {
         murfy_native_code_hash(init.data(),init.size())==0xF42C2D65u &&
         read_bytes(base+0x829D0u,resolver.data(),resolver.size()) &&
         murfy_native_code_hash(resolver.data(),resolver.size())==0x0803C31Bu &&
-        read_bytes(base+0x65C10u,jff_display.data(),jff_display.size()) &&
+        (!jff || (read_bytes(base+0x65C10u,jff_display.data(),jff_display.size()) &&
         murfy_native_code_hash(jff_display.data(),jff_display.size())==0x7DCFED2Cu &&
         read_bytes(base+0x660B0u,jff_draw.data(),jff_draw.size()) &&
-        murfy_native_code_hash(jff_draw.data(),jff_draw.size())==0x6978B8F2u;
+        murfy_native_code_hash(jff_draw.data(),jff_draw.size())==0x6978B8F2u));
 }
-bool install_murfy_affiche_trace() noexcept {
-    if(!approved() || !murfy_affiche_trace_code(exe_base()))return false;
+bool install_murfy_affiche_trace(bool jff) noexcept {
+    if(!approved() || !murfy_affiche_trace_code(exe_base(),jff))return false;
     const auto base=exe_base();
     struct Site {unsigned rva,callee;std::uintptr_t replacement;};
     const Site sites[]={
@@ -1408,7 +1410,11 @@ bool install_murfy_affiche_trace() noexcept {
         {0x75F03u,0x9720u,reinterpret_cast<std::uintptr_t>(&murfy_observe_affiche_format<false>)},
         {0x65D0Bu,0x660B0u,reinterpret_cast<std::uintptr_t>(&murfy_observe_jff_draw)},
     };
-    for(const auto& site:sites) {
+    // Normal mode needs only the resolver and native TextAffiche formatter.
+    // The unrelated 2D JFF draw observer remains explicit diagnostics only.
+    const std::size_t count=jff?7u:6u;
+    for(std::size_t i=0;i<count;++i) {
+        const auto& site=sites[i];
         std::array<std::uint8_t,5> instruction{};
         std::uint32_t rel=0;
         if(!read_bytes(base+site.rva,instruction.data(),instruction.size()) ||
@@ -1416,24 +1422,25 @@ bool install_murfy_affiche_trace() noexcept {
         std::memcpy(&rel,instruction.data()+1,sizeof(rel));
         if(rel!=std::uint32_t(site.callee-(site.rva+5u)))return false;
     }
-    // Preflight both pages before writing any call. Install together on
-    // the native flip thread, preserving their ABI and all other code.
+    // Preflight all requested pages before writing any call. Install
+    // together on the native flip thread without changing the native ABI.
     auto* page=reinterpret_cast<void*>(base+0x75000u);
     auto* jff_page=reinterpret_cast<void*>(base+0x65000u);
     DWORD previous=0,jff_previous=0,unused=0;
     if(!VirtualProtect(page,0x1000u,PAGE_EXECUTE_READWRITE,&previous))return false;
-    if(!VirtualProtect(jff_page,0x1000u,PAGE_EXECUTE_READWRITE,&jff_previous)) {
+    if(jff && !VirtualProtect(jff_page,0x1000u,PAGE_EXECUTE_READWRITE,&jff_previous)) {
         VirtualProtect(page,0x1000u,previous,&unused);
         return false;
     }
-    for(const auto& site:sites) {
+    for(std::size_t i=0;i<count;++i) {
+        const auto& site=sites[i];
         const auto rel=std::uint32_t(site.replacement-(base+site.rva+5u));
         std::memcpy(reinterpret_cast<void*>(base+site.rva+1u),&rel,sizeof(rel));
     }
     FlushInstructionCache(GetCurrentProcess(),page,0x1000u);
-    FlushInstructionCache(GetCurrentProcess(),jff_page,0x1000u);
+    if(jff)FlushInstructionCache(GetCurrentProcess(),jff_page,0x1000u);
     VirtualProtect(page,0x1000u,previous,&unused);
-    VirtualProtect(jff_page,0x1000u,jff_previous,&unused);
+    if(jff)VirtualProtect(jff_page,0x1000u,jff_previous,&unused);
     return true;
 }
 // Fingerprints from BOTH supported native executables. The original
@@ -1668,20 +1675,25 @@ void murfy_affiche_try_refresh(MurfyAfficheTrace& trace,unsigned slot,unsigned d
     if(!rebuilt)trace={};
 }
 void murfy_affiche_trace_at_flip(unsigned device,std::uintptr_t table) noexcept {
-    if(!murfy_affiche_trace_requested())return;
+    if(!murfy_affiche_refresh_requested() && !murfy_affiche_diagnostics_requested())return;
     static const bool installed=[] {
-        const bool result=install_murfy_affiche_trace();
+        const bool diagnostic=murfy_affiche_diagnostics_requested();
+        const bool refresh=murfy_affiche_refresh_requested() && murfy_affiche_refresh_code(exe_base());
+        const bool result=(refresh || diagnostic) && install_murfy_affiche_trace(diagnostic);
         if(g_logger) {
-            char line[160]{};
+            char line[180]{};
             std::snprintf(line,sizeof(line),
-                "RUNTIME-MURFY-AFFICHE-TRACE: installed=%u callsites=%u live-refresh=%u",
-                unsigned(result),result?7u:0u,unsigned(murfy_affiche_refresh_requested() &&
-                      result && murfy_affiche_refresh_code(exe_base())));
+                "RUNTIME-MURFY-AFFICHE-TRACE: installed=%u callsites=%u live-refresh=%u jff-draw=%u",
+                unsigned(result),result?(diagnostic?7u:6u):0u,unsigned(result && refresh),
+                unsigned(result && diagnostic));
             g_logger(line);
         }
         return result;
     }();
     if(!installed)return;
+    // Most frames have no tracked tutorial dialogue; avoid registry reads.
+    if(std::none_of(g_murfy_affiche_trace.begin(),g_murfy_affiche_trace.end(),
+                    [](const auto& trace){return trace.handle!=0;}))return;
     const auto base=exe_base();
     std::array<std::uint32_t,kMurfyAfficheCount> owners{},free{};
     std::array<std::uint8_t,kMurfyAfficheCount*kMurfyAfficheStride> states{};

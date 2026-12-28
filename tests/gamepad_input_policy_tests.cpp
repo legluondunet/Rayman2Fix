@@ -135,30 +135,6 @@ int main() {
     }
 
     {
-        IntroLandingComparison compare{};
-        check(!compare.update(false,2,1000,true),"comparison cannot emit outside gameplay");
-        check(!compare.update(true,2,1000,false),"comparison requires fresh jump");
-        check(compare.update(true,2,1000,true)==1,"comparison can test before cutscene");
-        check(!compare.update(true,2,1999,true),"comparison spacing");
-        check(!compare.update(true,3,2000,true),"comparison ignores different owner");
-        check(!compare.update(false,2,2000,true),"comparison pause silent");
-        check(compare.update(true,2,3000,true)==2,"comparison resumes after pause");
-        check(compare.arm_from_landing(2,4000) && compare.landing_seen(),"same landing owner recognized");
-        check(!compare.update(true,2,5000,true),"comparison bounded across reentry");
-        check(!compare.arm_from_landing(3,6000),"comparison refuses different landing owner");
-        IntroLandingComparison paired{};
-        check(paired.arm_from_landing(2,1000),"comparison arms from landing");
-        check(!paired.update(true,2,1999,true),"comparison waits a second after landing");
-        check(!paired.update(false,2,2000,true),"comparison silent during pause");
-        check(!paired.update(true,2,2100,false),"comparison no delayed pulse on resume");
-        check(paired.update(true,2,2200,true)==1,"comparison fresh jump after paused intro");
-        check(!paired.update(true,3,4000,true),"comparison never sends to different device");
-        check(paired.update(true,2,4000,true)==2,"comparison same owner after reentry");
-        IntroLandingComparison wrap{};
-        check(wrap.arm_from_landing(2,0xfffffff0u),"comparison arm wrap");
-        check(wrap.update(true,2,984u,true)==1,"comparison clock wrap");
-    }
-    {
         constexpr auto bonus=pad_playable_scene_id("bonux");
         static_assert(bonus==55u && pad_bonus_race_scene(bonus));
         static_assert(pad_bonus_keyboard_scope(PadContext::gameplay,bonus,true));

@@ -300,3 +300,23 @@ preserve it without writing or freeing it. Keep all existing verified
 child list, pool and other animation resource checks. Report exact
 preflight failure stage and number of verified glyphs rather than a
 generic chain refusal. Live refresh remains opt-in.
+
+### Owner test 2335: promote the guarded live refresh
+
+Romain confirms the live Murphy correction works. Log 20261228-184925
+records handle 514, slot 0, device 0, result=rebuilt, bytes=125,
+old-glyphs=83, builds=2, cache-capacity=1. The next observation confirms
+the replacement cursor=125, unchanged timer=28410 and still one lookup;
+the same native dialogue remained open.
+
+Enable the validated static TextAffiche path by default, independent of
+Log. Keep the existing actor identity, static-format, completion, native
+code, cache and glyph ownership preflight unchanged. Only the six
+resolver/formatter callsites are necessary in production. The unrelated
+JFF draw observer is now explicitly diagnostic-only with
+RAYMAN2FIX_MURFY_LIVE_TRACE=1; do not read the native dialogue registry
+when no tracked tutorial is alive. Emergency opt-out
+RAYMAN2FIX_MURFY_LIVE_REFRESH=0 retains the original table substitutions
+without refreshing displayed text; explicit 1 is still supported.
+Owner test the default launch without research environment variables
+before merging.

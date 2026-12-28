@@ -58,6 +58,12 @@ constexpr bool device_policy_test() {
 static_assert(device_policy_test());
 constexpr auto tutorial_demo=rewrite_murfy_key_spans(
     "/o400:Example /o200:Q/o400: /o200:Spazio/o400:/L:/o200:F1 /o400:end","ABD");
+static_assert(murfy_live_refresh_enabled(false,0,L'\0'));
+static_assert(murfy_live_refresh_enabled(true,1,L'1'));
+static_assert(!murfy_live_refresh_enabled(true,1,L'0'));
+static_assert(!murfy_live_refresh_enabled(true,0,L'\0'));
+static_assert(!murfy_live_refresh_enabled(true,2,L'1'));
+static_assert(!murfy_live_refresh_enabled(true,1,L'9'));
 static_assert(murfy_static_refresh_text(tutorial_demo.view()));
 static_assert(murfy_static_refresh_text("/o200:Q/o400: /L:/o800:B"));
 static_assert(!murfy_static_refresh_text("/E1:Event"));

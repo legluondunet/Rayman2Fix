@@ -310,7 +310,13 @@ struct MurfyTutorialVariant {
         return original.bytes.data();
     }
 };
-// The live pilot deliberately excludes delayed/event text, dynamic substitutions,
+// Production live refresh is on, independent of the runtime logger.
+// Explicit 0 is an emergency rollback to the previous table-only behavior;
+// invalid overrides fail closed rather than silently opting in.
+constexpr bool murfy_live_refresh_enabled(bool override_present,unsigned length,wchar_t value) noexcept {
+    return !override_present || (length==1u && value==L'1');
+}
+// The live refresh deliberately excludes delayed/event text, dynamic substitutions,
 // alignment/scale changes and other native formatter instructions. Only the
 // static colour/object-bank and line-break syntax already used by the tutorials.
 constexpr bool murfy_static_refresh_text(std::string_view text) noexcept {
