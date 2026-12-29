@@ -456,15 +456,21 @@ int verify_installation(Startup& startup) {
     return 0;
 }
 
-int run_automatic(Startup& startup, bool install_only) {
+int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure) {
+    const auto set_phase = [&](AutomaticFailure phase) {
+        if (failure) *failure = phase;
+    };
+    set_phase(AutomaticFailure::installation);
     try {
         const fs::path root = startup.game_dir();
         if (has_game_executable(root)) {
+            set_phase(AutomaticFailure::verification);
             startup.log("AUTO: existing game found; verify before possible launch");
             if (verify_installation(startup) != 0) return 2;
             synchronize_rayman2_ubi_ini(root, startup);
             if (!gog::has_receipt(root)) patch_executable_if_supported(root, startup);
             if (verify_installation(startup) != 0) return 2;
+            set_phase(AutomaticFailure::none);
             if (install_only) {
                 startup.log("INSTALL-ONLY: existing installation checked, game not launched");
                 std::cout << "Installation verified. Game not launched (--install-only).\n";
@@ -481,9 +487,11 @@ int run_automatic(Startup& startup, bool install_only) {
         if (gog::OfflineWorkspace::available()) {
             const auto adjacent = gog::candidates(startup.root(),
                 Startup::executable_path(startup.root() / "Rayman2Fix.exe"));
-            startup.log("GOG-DISCOVERY: adjacent_exe_candidates=" + std::to_string(adjacent.size()) +
-                        " disc_candidates=" + std::to_string(candidates.size()));
+            startup.log("GOG-DISCOVERY: adjacent_exe_candidates=" + std::to_string(adjacent.size()));
+            if (!candidates.empty())
+                startup.log("DISC-DISCOVERY: adjacent_candidates=" + std::to_string(candidates.size()));
             if (!adjacent.empty()) {
+                set_phase(AutomaticFailure::unreadable_source);
                 auto workspace = std::make_unique<gog::OfflineWorkspace>(startup.root());
                 const auto selected = gog::select(candidates, adjacent,
                     [&](const auto& path) {
@@ -491,11 +499,14 @@ int run_automatic(Startup& startup, bool install_only) {
                     });
                 if (selected.source == gog::Source::ambiguous ||
                     selected.source == gog::Source::unreadable) {
+                    set_phase(selected.source == gog::Source::ambiguous
+                        ? AutomaticFailure::ambiguous_source : AutomaticFailure::unreadable_source);
                     startup.log("GOG: ambiguous media or failed installer probe");
                     std::cerr << "Cannot select a unique supported installation source.\n";
                     return 2;
                 }
                 if (selected.source == gog::Source::gog) {
+                    set_phase(AutomaticFailure::gog_installation);
                     startup.log("GOG: recognized product 1207658940");
                     const auto staging = startup.root() / "game.installing";
                     const auto pending_state = startup.root() / "state.installing";
@@ -525,19 +536,21 @@ int run_automatic(Startup& startup, bool install_only) {
                         throw;
                     }
                     workspace.reset(); // Remove extracted payload and tool before gameplay.
+                    set_phase(AutomaticFailure::verification);
                     if (verify_installation(startup) != 0) return 2;
                     startup.log("AUTO-INSTALL: GOG assets and SHA256 receipt published");
                     std::cout << "GOG installation verified. Original setup files preserved.\n";
+                    set_phase(AutomaticFailure::none);
                     if (install_only) return 0;
                     return launch_verified_game(startup);
                 }
             }
         }
         if (candidates.empty()) {
+            set_phase(AutomaticFailure::missing_source);
             if (gog::OfflineWorkspace::available()) {
-                startup.log("AUTO: no installed game, recognized GOG setup or ISO/CUE media");
-                std::cerr << "No supported installation source. Place one original CD image "
-                             "or one GOG offline setup with its companion BIN files beside Rayman2Fix.exe.\n";
+                startup.log("AUTO: no installed game or recognized GOG offline setup");
+                std::cerr << automatic_failure_message(AutomaticFailure::missing_source) << '\n';
                 return 2;
             }
             startup.log("AUTO: no installed game and no adjacent ISO/CUE media");
@@ -546,11 +559,13 @@ int run_automatic(Startup& startup, bool install_only) {
             return 2;
         }
         if (candidates.size() != 1) {
+            set_phase(AutomaticFailure::ambiguous_source);
             startup.log("AUTO: ambiguous CD images count=" + std::to_string(candidates.size()));
             std::cerr << "Multiple .iso/.cue images beside launcher. Keep exactly one.\n";
             return 2;
         }
 
+        set_phase(AutomaticFailure::installation);
         startup.log("AUTO: found single adjacent disc image=" +
                     candidates.front().filename().u8string());
         ExtractionConsole console(std::cout);
@@ -621,6 +636,7 @@ int run_automatic(Startup& startup, bool install_only) {
         }
         startup.log("AUTO-INSTALL: CD files staged and committed to game/ "
                     "with snd_cpa.ini and state/ SHA256 receipt");
+        set_phase(AutomaticFailure::verification);
         console.step(8, 8, "Verifying installed files and executable hashes...");
         if (verify_installation(startup) != 0) return 2;
         console.summary(info, extraction, root);
@@ -636,6 +652,7 @@ int run_automatic(Startup& startup, bool install_only) {
                   << (install_only
                       ? "\n  Game startup: skipped (--install-only)\n"
                       : "\n  Game startup: attempting supported EXE (first real-world test)\n");
+        set_phase(AutomaticFailure::none);
         if (install_only) {
             startup.log("INSTALL-ONLY: new CD installation verified; game not launched");
             return 0;

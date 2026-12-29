@@ -42,7 +42,7 @@ if(NOT WIN32)
   set_target_properties(Rayman2Fix PROPERTIES OUTPUT_NAME rayman2fix_cli)
 endif()
 if(WIN32)
-  target_link_libraries(Rayman2Fix PRIVATE dxguid shell32)
+  target_link_libraries(Rayman2Fix PRIVATE dxguid shell32 user32)
 endif()
 find_package(Git QUIET)
 set(RAYMAN2FIX_BUILD_COMMIT "unknown")
@@ -417,6 +417,11 @@ if(BUILD_TESTING)
   target_include_directories(wine_host_audio_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME wine-host-audio-reexec-policy COMMAND wine_host_audio_tests)
+
+  add_executable(launcher_console_policy_tests tests/launcher_console_policy_tests.cpp)
+  target_include_directories(launcher_console_policy_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME launcher-console-visibility-policy COMMAND launcher_console_policy_tests)
 
   # Non-invasive data model for the future read-only native Resolution menu.
   # No SDL3, menu hook, video mode change, or external on-screen overlay.

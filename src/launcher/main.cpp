@@ -1,4 +1,5 @@
 #include "rayman2fix/auto_flow.hpp"
+#include "rayman2fix/launcher_console_policy.hpp"
 #include "rayman2fix/disc.hpp"
 #include "rayman2fix/display.hpp"
 #include "rayman2fix/game_launch.hpp"
@@ -13,6 +14,12 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -36,7 +43,8 @@ static void usage() {
         << "  Rayman2Fix.exe --version             show installer version\n"
         << "  Rayman2Fix.exe --help                show this help (-h also accepted)\n"
         << "  Rayman2Fix.exe --verbose             verbose console diagnostics\n\n"
-        << "--verbose may be combined with a command, in either order.\n"
+        << "--verbose may be combined with a command, in either order, and keeps the console visible.\n"
+        << "Set RAYMAN2FIX_NO_DIALOG=1 for unattended automatic runs.\n"
         << "Automatic install searches for one CD image (.iso/.cue) or GOG offline setup with its BIN files.\n"
         << "CD only: approved decrypted Rayman2.exe beside launcher replaces the protected EXE.\n"
         << "Installation directory: <launcher>/game/ (game assets and fix.dll)\n"
@@ -95,7 +103,54 @@ static int inspect_cd(const fs::path& executable, const std::vector<fs::path>& m
     return result;
 }
 
+#ifdef _WIN32
+static bool unattended_automatic_launch() {
+    wchar_t suppress[2]{};
+    return GetEnvironmentVariableW(L"RAYMAN2FIX_NO_DIALOG", suppress, 2) == 1 &&
+           suppress[0] == L'1';
+}
+
+static bool is_console_handle(DWORD identifier) {
+    const HANDLE handle = GetStdHandle(identifier);
+    DWORD mode = 0;
+    return handle && handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode);
+}
+#endif
+
+static void hide_private_launcher_console(bool automatic, bool verbose) {
+#ifdef _WIN32
+    if (!automatic || verbose || unattended_automatic_launch()) return;
+    const HWND console = GetConsoleWindow();
+    if (!console) return;
+    DWORD pids[2]{};
+    const DWORD count = GetConsoleProcessList(pids, 2);
+    const bool own_console = count == 1 && pids[0] == GetCurrentProcessId();
+    const bool console_stdio = is_console_handle(STD_INPUT_HANDLE) &&
+                              is_console_handle(STD_OUTPUT_HANDLE) &&
+                              is_console_handle(STD_ERROR_HANDLE);
+    if (r2fix::should_hide_launcher_console(automatic, verbose, false, true,
+                                            count, own_console, console_stdio))
+        ShowWindow(console, SW_HIDE);
+#else
+    (void)automatic;
+    (void)verbose;
+#endif
+}
+
+static void show_automatic_failure(r2fix::AutomaticFailure failure) {
+#ifdef _WIN32
+    const auto* message = r2fix::automatic_failure_message(failure);
+    if (!message || unattended_automatic_launch()) return;
+    MessageBoxA(nullptr, message, "Rayman2Fix",
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL);
+#else
+    (void)failure;
+#endif
+}
+
 static int cli(int argc, const fs::path* args) {
+    bool automatic_dialog = false;
+    auto failure = r2fix::AutomaticFailure::none;
     try {
         std::string command, direct_level;
         bool verbose = false;
@@ -165,6 +220,11 @@ static int cli(int argc, const fs::path* args) {
             std::cout << "Rayman2Fix " RAYMAN2FIX_VERSION "\n";return 0;
         }
 
+        // Hide only the launcher's private console before the Wine audio
+        // parent prints/spawns, so it cannot remain visible behind the child
+        // dialog. The guarded child independently checks its own console.
+        hide_private_launcher_console(command.empty(), verbose);
+
         // Only the ordinary no-argument flow needs Wine audio.
         // Reexec BEFORE Startup.initialize so no installer logs, receipts
         // or any of the game's files are touched by the parent instance.
@@ -175,6 +235,9 @@ static int cli(int argc, const fs::path* args) {
             return *child_exit;
         }
 
+        // The Wine parent returns the child's exit code without another dialog.
+        automatic_dialog = command.empty();
+        failure = r2fix::AutomaticFailure::startup;
         r2fix::configure_launcher_dpi_awareness();
         r2fix::Startup startup(r2fix::Startup::executable_path(args[0]));
         startup.set_verbose(verbose);
@@ -187,9 +250,12 @@ static int cli(int argc, const fs::path* args) {
         if (unchecked) return r2fix::launch_verified_game(startup, false);
         if (command == "--verify") return r2fix::verify_installation(startup);
         if (command == "--install-only") return r2fix::run_automatic(startup, true);
-        return r2fix::run_automatic(startup);
+        const int result = r2fix::run_automatic(startup, false, &failure);
+        if (automatic_dialog && result != 0) show_automatic_failure(failure);
+        return result;
     } catch (const std::exception& e) {
         std::cerr << "Rayman2Fix: ERROR: " << e.what() << '\n';
+        if (automatic_dialog) show_automatic_failure(failure);
         return 1;
     }
 }

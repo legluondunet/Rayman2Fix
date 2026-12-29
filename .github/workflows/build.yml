@@ -27,6 +27,8 @@ concurrency:
 jobs:
   windows-x86:
     runs-on: windows-latest
+    env:
+      RAYMAN2FIX_NO_DIALOG: '1' # Keep bare-launch smoke tests unattended.
     steps:
       - uses: actions/checkout@v4
       - name: Check out pinned Apache 2.0 GameFrame
