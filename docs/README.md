@@ -1,29 +1,26 @@
 # Rayman2Fix — Guide de l'installation
 
-Rayman2Fix modernise les éditions PC CD-ROM et GOG prises en charge de **Rayman 2: The Great Escape**.
-Cet exécutable ne contient ni les fichiers commerciaux du jeu, ni son exécutable déchiffré.
+Rayman2Fix modernise l'édition PC GOG de **Rayman 2: The Great Escape**.
+La version 1.0.0 prend en charge la version GOG hors ligne uniquement.
+Cet exécutable ne contient pas les fichiers commerciaux du jeu.
 
 ## Installation neuve uniquement
 
 1. Créer un **nouveau dossier vide** pour Rayman2Fix. Ne pas placer le nouveau
    lanceur dans une installation utilisant l'ancienne arborescence `rayman2/`
    ou `Rayman2Fix/` : aucune migration automatique n'est prise en charge.
-2. Copier `Rayman2Fix.exe` et **une seule source** dans ce dossier :
-   - CD : une image `.iso` ou `.cue` avec ses pistes référencées, ainsi que
-     l'exécutable déchiffré `Rayman2.exe` approuvé si aucun delta approuvé
-     n'est intégré au lanceur.
-   - GOG : l'installateur hors ligne `.exe` et tous ses fichiers `.bin`
-     associés. Aucun exécutable de jeu supplémentaire ni GOG Galaxy requis.
-     Le lanceur utilise innoextract intégré sans exécuter le setup d'origine.
+2. Copier `Rayman2Fix.exe` et **un seul installateur GOG hors ligne** (`.exe`)
+   avec tous ses fichiers `.bin` associés dans ce dossier. Aucun exécutable de
+   jeu supplémentaire ni GOG Galaxy requis. Le lanceur utilise innoextract
+   intégré sans exécuter le setup d'origine.
 3. Exécuter simplement **`Rayman2Fix.exe`** : le lanceur installe,
    vérifie et démarre le jeu automatiquement.
    L'option `--install-only` est facultative : elle sert uniquement à
    installer ou vérifier **sans lancer le jeu**.
 
-Le lanceur refuse les versions inconnues de l'exécutable ou un support CD
-non reconnu ou un installateur GOG incompatible. Il conserve l'original protégé dans `game/rayman2.exe.bak`
-lorsqu'un remplacement CD approuvé a lieu. L'exécutable GOG original
-est conservé, sans remplacement. Aucune copie d'un ancien jeu ou de
+Le lanceur refuse les versions inconnues de l'exécutable ou un installateur
+GOG incompatible. L'exécutable original et les fichiers d'installation
+GOG sont conservés sans modification. Aucune copie d'un ancien jeu ou de
 ses sauvegardes n'est effectuée automatiquement.
 
 ## Arborescence
@@ -33,10 +30,8 @@ Rayman2Fix.exe
 Rayman2Fix.ini
 Rayman2Fix_installer.log    (créé à l'installation ; conservé ensuite)
 Rayman2Fix.log              (créé au premier lancement ; conservé ensuite)
-Rayman2Fix_inspect.log      (lors de --inspect)
 game/
     rayman2.exe
-    rayman2.exe.bak         (si correctif approuvé appliqué)
     fix.dll
     glide2x.dll             (GameFrame Glide 2, vérifié par SHA-256)
     SDL3.dll                (SDL3 x86, vérifiée par SHA-256)
@@ -55,16 +50,14 @@ docs/
     build-info.txt
     README.md
 state/
-    .rayman2fix-cd-files.tsv
-    .rayman2fix-exe-patch.tsv  (si correctif CD approuvé appliqué)
-    .rayman2fix-gog-files.tsv  (GOG, à la place des reçus CD)
+    .rayman2fix-gog-files.tsv
 ```
 
 - `game/` : fichiers nécessaires à Rayman 2 et DLL native du correctif.
   Toute version inconnue de `game/fix.dll` est remplacée par celle embarquée
   dans le lanceur, sans conserver de `fix.dll.bak`. Les anciens fichiers
   de sauvegarde propres à `fix.dll` sont supprimés après vérification.
-  Cette règle ne concerne pas `game/rayman2.exe.bak`.
+  Cette règle ne concerne pas l’exécutable original du jeu.
 - `mods/` : ressources facultatives personnelles. Si `Log=1`, le journal
   d'installation contient `MODS: intro_logo=missing`, `invalid-size`,
   `invalid-header` ou `header-valid` pour le fichier facultatif
@@ -77,7 +70,7 @@ state/
   Le nouveau fichier est préparé avant remplacement ; en cas d'échec,
   l'ancien reste en place. Les anciens fichiers `glide2x.dll.bak` et
   `glide2x.dll.bak.NUMERO` sont supprimés après vérification de la DLL active.
-  Les fichiers personnels et `rayman2.exe.bak` ne sont pas concernés.
+  Les fichiers personnels et l’exécutable original ne sont pas concernés.
   Aucun ajout au `PATH` n’est requis.
 - **`docs/` : documentation, licence GNU GPLv3 du projet, notice Apache 2.0
   de GameFrame et `build-info.txt`.** Le lanceur extrait automatiquement
@@ -106,9 +99,8 @@ state/
 
 ## Utilisation et options
 
-- `Rayman2Fix.exe --verify` : vérifier les données locales CD ou GOG.
-- `Rayman2Fix.exe --inspect image.iso` : inspecter le support et produire
-  `Rayman2Fix_inspect.log`.
+- `Rayman2Fix.exe --verify` : vérifier les données locales GOG.
+- `Rayman2Fix.exe --verbose` : conserver la console visible et afficher les diagnostics détaillés.
 - `Rayman2Fix.exe --help` : consulter les commandes disponibles.
 - `[Graphics] FPSLimit=60` (défaut) : limite de 15 à 240 FPS ; 0 désactive
   le limiteur. Ce réglage est indépendant de la synchronisation verticale.
@@ -162,7 +154,7 @@ Aucune DLL de substitution `winmm.dll` n'est distribuée par Rayman2Fix.
 - **Installation interrompue** : conserver les dossiers `game/`, `state/`,
   les sauvegardes personnelles et les répertoires temporaires signalés.
   Faire une copie du dossier complet avant toute récupération. Pour une
-  installation neuve, utiliser un autre dossier vide et les supports originaux.
+  installation neuve, utiliser un autre dossier vide et l’installateur GOG original.
 - **Mise à jour de l'INI interrompue** : mettre à l'abri l'INI et les fichiers
   `.rayman2fix-new` / `.rayman2fix-previous` présents. Restaurer la version
   voulue sous le nom `Rayman2Fix.ini`, puis déplacer les fichiers temporaires
@@ -172,10 +164,12 @@ Aucune DLL de substitution `winmm.dll` n'est distribuée par Rayman2Fix.
   L'installateur refuse de réextraire automatiquement par-dessus les fichiers
   personnels.
 
-Les erreurs sont affichées dans la console même avec `Log=0`. Pour
-un diagnostic supplémentaire, activer `[Debug] Log=1` et transmettre
-les journaux disponibles et le message exact ; une erreur très précoce
-peut se produire avant l'ouverture du journal d'installation.
+En lancement normal, les erreurs d'installation donnent lieu à une boîte
+de dialogue, même avec `Log=0`. Pour suivre la progression dans la console,
+lancer depuis un terminal ou utiliser `--verbose`. Pour un diagnostic
+supplémentaire, activer `[Debug] Log=1` et transmettre les journaux
+disponibles et le message exact ; une erreur très précoce peut se produire
+avant l'ouverture du journal d'installation.
 
 ## Manettes
 
@@ -219,10 +213,7 @@ sont publiés dans le [répertoire docs du dépôt officiel](https://github.com/
 
 Le lanceur est distribué en **un seul fichier** et installe lui-même ses
 composants libres au premier démarrage. Il ne distribue ni les données du
-jeu ni un exécutable commercial déchiffré. Pour l'édition CD actuellement
-prise en charge, il faut encore fournir localement un exécutable
-déchiffré approuvé ou un delta de patch approuvé déjà intégré au lanceur.
-Rayman2Fix est placé sous licence GNU GPL version 3 uniquement
+jeu ni un exécutable commercial. Rayman2Fix est placé sous licence GNU GPL version 3 uniquement
 (`GPL-3.0-only`) ; le texte intégral est installé dans `docs/LICENSE`.
 La licence Apache 2.0 de GameFrame est fournie séparément. Les notices
 innoextract et de ses dépendances sont installées dans

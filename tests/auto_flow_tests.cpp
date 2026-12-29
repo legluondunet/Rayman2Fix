@@ -858,8 +858,17 @@ int main() {
             check(static_cast<bool>(out), "write sample ISO");
         }
 
-        fs::copy_file(root / "Rayman2.iso", root / "second.iso");
+        // The standard launcher ignores CD media; the original file must remain intact.
         check(r2fix::run_automatic(app, false, &automatic_failure) == 2 &&
+              automatic_failure == r2fix::AutomaticFailure::missing_source &&
+              fs::is_regular_file(root / "Rayman2.iso") &&
+              fs::file_size(root / "Rayman2.iso") == bytes.size() &&
+              !fs::exists(root / "game" / "rayman2.exe") &&
+              !fs::exists(root / "state" / ".rayman2fix-cd-files.tsv"),
+              "standard GOG-only policy must not install from an adjacent CD image");
+        constexpr auto research = r2fix::InstallEditionPolicy::experimental_cd_and_gog;
+        fs::copy_file(root / "Rayman2.iso", root / "second.iso");
+        check(r2fix::run_automatic(app, false, &automatic_failure, research) == 2 &&
               automatic_failure == r2fix::AutomaticFailure::ambiguous_source,
               "multiple media sources get an explicit ambiguity classification");
         fs::remove(root / "second.iso");
@@ -868,14 +877,14 @@ int main() {
         // allowlisted; arbitrary local EXEs may never replace CD content.
         write(root / "Rayman2.exe", "NOT_THE_APPROVED_DECRYPTED_EXECUTABLE");
         bool rejected_local_exe = false;
-        try { (void)r2fix::run_automatic(app); }
+        try { (void)r2fix::run_automatic(app,false,nullptr,research); }
         catch(const std::exception&) { rejected_local_exe = true; }
         check(rejected_local_exe &&
               !fs::exists(root / "game" / "rayman2.exe") &&
               !fs::exists(root / "game.installing"),
               "invalid local executable rejected before publishing original CD files");
         fs::remove(root / "Rayman2.exe");
-        check(r2fix::run_automatic(app, false, &automatic_failure) == 2,
+        check(r2fix::run_automatic(app, false, &automatic_failure, research) == 2,
               "CD assets install but nonfunctional game runtime must not launch");
         check(automatic_failure == r2fix::AutomaticFailure::none,
               "runtime preflight failure is not an installer failure");
@@ -953,8 +962,17 @@ int main() {
               "unrelated DXPLAYERX remains in the SHA256 receipt");
         check(!fs::exists(root / "game.installing"),
               "staging directory removed after publishing");
-        check(r2fix::verify_installation(app) == 0,
+        check(r2fix::verify_installation(app,research) == 0,
               "installed game resources verify from local receipt");
+        // A pre-existing CD installation is not eligible for the public launch path.
+        const auto original_cd_exe = contents(game / "rayman2.exe");
+        const auto original_cd_receipt = contents(root / "state" / ".rayman2fix-cd-files.tsv");
+        check(r2fix::verify_installation(app) == 2 &&
+              r2fix::run_automatic(app, true, &automatic_failure) == 2 &&
+              automatic_failure == r2fix::AutomaticFailure::verification &&
+              contents(game / "rayman2.exe") == original_cd_exe &&
+              contents(root / "state" / ".rayman2fix-cd-files.tsv") == original_cd_receipt,
+              "public GOG-only policy refuses existing CD receipts without patching original assets");
 
         // User-created data after installation is not an immutable CD asset.
         const auto installed_profile=game/"test-player-profile";
@@ -971,9 +989,9 @@ int main() {
                   contents(root/"mods"/"textures"/"custom.rgba")=="USER-IMAGE",
                   "verification and update preserve unrelated personal files");
         };
-        check(r2fix::verify_installation(app)==0,
+        check(r2fix::verify_installation(app,research)==0,
               "user-created files do not invalidate installed assets");
-        check(r2fix::run_automatic(app,true,&automatic_failure)==0 &&
+        check(r2fix::run_automatic(app,true,&automatic_failure,research)==0 &&
               automatic_failure == r2fix::AutomaticFailure::none,
               "existing installation can be verified without launching or reporting failure");
         verify_personal_files();
@@ -984,7 +1002,7 @@ int main() {
         // The immutable local receipt must never track mutable ubi.ini.
         write(root / "Rayman2Fix.ini",
               "[Debug]\nLog=1\n\n[Graphics]\nFPSLimit=60\n");
-        check(r2fix::run_automatic(app) == 2,
+        check(r2fix::run_automatic(app,false,nullptr,research) == 2,
               "reconfigure graphics from one INI with no CD present");
         ubi = contents(game / "ubi.ini");
         check(ubi.find("GLI_Mode=1 - 1024 x 768 x 16") != std::string::npos &&
@@ -1000,16 +1018,16 @@ int main() {
         check(contents(root / "state" / ".rayman2fix-cd-files.tsv").find("\tubi.ini") ==
                   std::string::npos,
               "legacy receipt no longer tracks the mutable ubi.ini");
-        check(r2fix::verify_installation(app) == 0,
+        check(r2fix::verify_installation(app,research) == 0,
               "modified generated ubi.ini must not break immutable asset verification");
 
         fs::remove(game / "ubi.ini");
-        check(r2fix::run_automatic(app) == 2,
+        check(r2fix::run_automatic(app,false,nullptr,research) == 2,
               "missing managed ubi.ini is automatically recreated");
         check(contents(game / "ubi.ini").find("GLI_Mode=1 - 1024 x 768 x 16") !=
                   std::string::npos,
               "missing ubi.ini rebuilt in safe internal Glide 4:3 mode");
-        check(r2fix::verify_installation(app) == 0,
+        check(r2fix::verify_installation(app,research) == 0,
               "recreated game config passes CD asset verification");
 
         // Retired Resolution keys never control output or block startup.
@@ -1017,7 +1035,7 @@ int main() {
         const auto good_ubi=contents(game / "ubi.ini");
         write(root / "Rayman2Fix.ini",
               "[Debug]\nLog=1\n\n[Graphics]\nResolution=invalid\nFPSLimit=60\n");
-        check(r2fix::run_automatic(app)==2 &&
+        check(r2fix::run_automatic(app,false,nullptr,research)==2 &&
               contents(game / "ubi.ini")==good_ubi,
               "obsolete invalid Resolution is ignored without modifying Glide mode");
         r2fix::ensure_rayman2fix_ini_options(root / "Rayman2Fix.ini");
@@ -1028,9 +1046,9 @@ int main() {
 
         // Same-size corruption: size-only verification would have missed it.
         write(game / "data" / "game.dat", "OTHER");
-        check(r2fix::verify_installation(app) == 2,
+        check(r2fix::verify_installation(app,research) == 2,
               "same-size changed game file must fail SHA256 verification");
-        check(r2fix::run_automatic(app, false, &automatic_failure) == 2 &&
+        check(r2fix::run_automatic(app, false, &automatic_failure, research) == 2 &&
               automatic_failure == r2fix::AutomaticFailure::verification,
               "tampered installation reports a verification failure and is not repaired or launched silently");
         check(contents(game / "data" / "game.dat") == "OTHER",

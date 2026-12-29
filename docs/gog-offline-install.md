@@ -1,6 +1,6 @@
 # GOG offline installation (#61)
 
-The single Rayman2Fix.exe accepts one local GOG offline setup EXE plus its matching BIN slices, or one supported CD source. Existing verified installations take precedence. Ambiguous fresh-install sources are refused.
+The standard 1.0.0 Rayman2Fix.exe accepts one local GOG offline setup EXE plus its matching BIN slices. Existing verified GOG installations take precedence. Ambiguous GOG installer sets are refused. Original CD installation is deferred to a future version; its historical code remains local research only.
 
 Use an audited, pinned Windows innoextract executable embedded in the launcher if it supports the actual archive. Do not run the original setup, use Galaxy, download game assets, or require a system extractor. Keep dependency notices and verify the embedded extractor before invoking it by absolute path without a shell. Unknown Inno formats, failed integrity checks, missing parts and unknown game executables fail closed.
 
@@ -72,3 +72,8 @@ Installer log `Rayman2Fix_installer(20261126-185249).log`: product 1207658940 re
 Owner validated the cleaned standard runtime (build 248332c4, head 851b0d27, workflow 2102) with four consecutive intro transitions of 388 ms. Three guarded replay resets succeeded; first Learn_10 F248 handover verification passed with 71 overrides, original callback slot restored and bit1188 untouched. See [Jail_20 research](research-jail20-native-transition.md) for limitations and the full history. No game files are distributed.
 
 The GOG installer and executable compatibility policy remains unchanged. This establishes the tested GOG package/profile and Wine path, not every localized GOG package or native Windows gameplay. Final CD regression and current-package checks remain separate.
+
+
+## Owner validation — 29 December 2026
+
+Build #2341 (PR #98): French GOG offline package build 86383 installed from a fresh directory under Wine 11.23. The manifest contained 2,105 files and 513,159,399 bytes. Both list and extract-and-test succeeded, the approved GOG executable and local SHA-256 receipt were verified, and the game exited with code 0 after 85,616 ms. The first-session Log=0 transition was confirmed and the maintainer confirmed the subsequent launch succeeded. This is a GOG/Wine validation, not a complete native Windows or regional-package matrix.

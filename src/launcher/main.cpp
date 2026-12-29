@@ -27,26 +27,35 @@ namespace fs = std::filesystem;
 #define RAYMAN2FIX_VERSION "unknown"
 #endif
 
+#ifdef RAYMAN2FIX_EXPERIMENTAL_CD_INSTALL
+static constexpr auto installation_policy = r2fix::InstallEditionPolicy::experimental_cd_and_gog;
+#else
+static constexpr auto installation_policy = r2fix::InstallEditionPolicy::gog_only;
+#endif
+
 static void usage() {
     std::cout
         << "Rayman2Fix " RAYMAN2FIX_VERSION "\n"
-        << "Install, verify and launch supported Rayman 2 PC CD and GOG editions.\n\n"
+        << (installation_policy == r2fix::InstallEditionPolicy::gog_only
+            ? "Install, verify and launch the supported Rayman 2 GOG edition.\n\n"
+            : "Experimental maintainer build: GOG and CD installation.\n\n")
         << "Usage:\n"
         << "  Rayman2Fix.exe                       automatic install/verify/launch\n"
         << "  Rayman2Fix.exe --install-only        install/verify/upgrade without launching\n"
         << "  Rayman2Fix.exe --launch-no-verify    launch directly; no checks or repairs\n"
         << "  Rayman2Fix.exe --level bast_22       experimental direct map launch (fresh session)\n"
         << "  Rayman2Fix.exe --list-levels         list direct map identifiers\n"
-        << "  Rayman2Fix.exe --verify              verify installed CD or GOG assets\n"
-        << "  Rayman2Fix.exe --inspect image.iso  inspect unknown CD; write Rayman2Fix_inspect.log\n"
+        << "  Rayman2Fix.exe --verify              verify installed game assets\n"
+        << "  Rayman2Fix.exe --inspect image.iso  developer-only read-only media diagnostic\n"
         << "  Rayman2Fix.exe --inspect image.cue [track.bin|track.img]\n"
         << "  Rayman2Fix.exe --version             show installer version\n"
         << "  Rayman2Fix.exe --help                show this help (-h also accepted)\n"
         << "  Rayman2Fix.exe --verbose             verbose console diagnostics\n\n"
         << "--verbose may be combined with a command, in either order, and keeps the console visible.\n"
         << "Set RAYMAN2FIX_NO_DIALOG=1 for unattended automatic runs.\n"
-        << "Automatic install searches for one CD image (.iso/.cue) or GOG offline setup with its BIN files.\n"
-        << "CD only: approved decrypted Rayman2.exe beside launcher replaces the protected EXE.\n"
+        << (installation_policy == r2fix::InstallEditionPolicy::gog_only
+            ? "Automatic install searches for one GOG offline setup EXE with its matching BIN files.\n"
+            : "Experimental installation accepts an original disc image or GOG offline setup.\n")
         << "Installation directory: <launcher>/game/ (game assets and fix.dll)\n"
         << "Resources: <launcher>/game/glide2x.dll, mods/, docs/, state/\n"
         << "Unchecked launch does not verify executable presence, hashes, game files,\n"
@@ -246,11 +255,13 @@ static int cli(int argc, const fs::path* args) {
         startup.initialize(!unchecked);
         r2fix::log_system_inventory(startup);
         startup.log("COMMAND: name=" + (command.empty() ? "automatic" : command) +
-                    " verbose=" + (verbose ? "1" : "0"));
+                    " verbose=" + (verbose ? "1" : "0") +
+                    " edition_policy=" + (installation_policy == r2fix::InstallEditionPolicy::gog_only
+                        ? "gog-only" : "experimental-cd-and-gog"));
         if (unchecked) return r2fix::launch_verified_game(startup, false);
-        if (command == "--verify") return r2fix::verify_installation(startup);
-        if (command == "--install-only") return r2fix::run_automatic(startup, true);
-        const int result = r2fix::run_automatic(startup, false, &failure);
+        if (command == "--verify") return r2fix::verify_installation(startup, installation_policy);
+        if (command == "--install-only") return r2fix::run_automatic(startup, true, nullptr, installation_policy);
+        const int result = r2fix::run_automatic(startup, false, &failure, installation_policy);
         if (automatic_dialog && result != 0) show_automatic_failure(failure);
         return result;
     } catch (const std::exception& e) {

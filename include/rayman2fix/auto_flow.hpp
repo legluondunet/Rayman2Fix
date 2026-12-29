@@ -3,6 +3,10 @@
 namespace r2fix {
 class Startup;
 
+// The standard 1.0.0 launcher supports GOG only. A maintainer-only build
+// can explicitly re-enable the historical CD installation path.
+enum class InstallEditionPolicy { gog_only, experimental_cd_and_gog };
+
 // Status of the automatic installation phase, separate from the exit status
 // of the original game. Only the interactive launcher presents dialogs.
 enum class AutomaticFailure {
@@ -54,8 +58,10 @@ inline constexpr const char* automatic_failure_message(AutomaticFailure failure)
 // Never start an unverified retail executable or an inert bootstrap runtime.
 // A reported failure describes the installer, not the game's exit code.
 int run_automatic(Startup& startup, bool install_only = false,
-                  AutomaticFailure* failure = nullptr);
+                  AutomaticFailure* failure = nullptr,
+                  InstallEditionPolicy policy = InstallEditionPolicy::gog_only);
 
 // Explicit diagnostic verification of previously installed assets.
-int verify_installation(Startup& startup);
+int verify_installation(Startup& startup,
+                        InstallEditionPolicy policy = InstallEditionPolicy::gog_only);
 }

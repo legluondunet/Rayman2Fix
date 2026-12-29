@@ -432,7 +432,7 @@ int report_runtime_status(const fs::path& root, Startup& startup) {
 }
 } // namespace
 
-int verify_installation(Startup& startup) {
+int verify_installation(Startup& startup, InstallEditionPolicy policy) {
     const fs::path root = startup.game_dir();
     if (!has_game_executable(root)) {
         startup.log("VERIFY: no installed rayman2.exe");
@@ -449,6 +449,12 @@ int verify_installation(Startup& startup) {
         startup.log("VERIFY-GOG: local SHA256 receipt and approved executable verified");
         return 0;
     }
+    if (policy == InstallEditionPolicy::gog_only) {
+        startup.log("VERIFY-GOG: missing GOG receipt or unsupported installed edition");
+        std::cerr << "Rayman2Fix 1.0.0 supports verified GOG installations only. "
+                     "Use the original GOG offline installer in a separate folder.\n";
+        return 2;
+    }
     if (!verify_local_receipt(root, startup)) {
         std::cerr << "Installation verification failed. Existing user files are unchanged.\n";
         return 2;
@@ -456,7 +462,8 @@ int verify_installation(Startup& startup) {
     return 0;
 }
 
-int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure) {
+int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure,
+                  InstallEditionPolicy policy) {
     const auto set_phase = [&](AutomaticFailure phase) {
         if (failure) *failure = phase;
     };
@@ -466,10 +473,10 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
         if (has_game_executable(root)) {
             set_phase(AutomaticFailure::verification);
             startup.log("AUTO: existing game found; verify before possible launch");
-            if (verify_installation(startup) != 0) return 2;
+            if (verify_installation(startup, policy) != 0) return 2;
             synchronize_rayman2_ubi_ini(root, startup);
             if (!gog::has_receipt(root)) patch_executable_if_supported(root, startup);
-            if (verify_installation(startup) != 0) return 2;
+            if (verify_installation(startup, policy) != 0) return 2;
             set_phase(AutomaticFailure::none);
             if (install_only) {
                 startup.log("INSTALL-ONLY: existing installation checked, game not launched");
@@ -481,7 +488,8 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
         }
 
         check_bootstrap_workspace(root);
-        const auto candidates = find_disc_candidates(startup.root());
+        const auto candidates = policy == InstallEditionPolicy::experimental_cd_and_gog
+            ? find_disc_candidates(startup.root()) : std::vector<fs::path>{};
         // GOG is inspected only in fresh-install flow. Do not execute a
         // setup EXE or use its filename/hash as game identity.
         if (gog::OfflineWorkspace::available()) {
@@ -537,7 +545,7 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
                     }
                     workspace.reset(); // Remove extracted payload and tool before gameplay.
                     set_phase(AutomaticFailure::verification);
-                    if (verify_installation(startup) != 0) return 2;
+                    if (verify_installation(startup, policy) != 0) return 2;
                     startup.log("AUTO-INSTALL: GOG assets and SHA256 receipt published");
                     std::cout << "GOG installation verified. Original setup files preserved.\n";
                     set_phase(AutomaticFailure::none);
@@ -548,7 +556,7 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
         }
         if (candidates.empty()) {
             set_phase(AutomaticFailure::missing_source);
-            if (gog::OfflineWorkspace::available()) {
+            if (policy == InstallEditionPolicy::gog_only || gog::OfflineWorkspace::available()) {
                 startup.log("AUTO: no installed game or recognized GOG offline setup");
                 std::cerr << automatic_failure_message(AutomaticFailure::missing_source) << '\n';
                 return 2;
@@ -638,7 +646,7 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
                     "with snd_cpa.ini and state/ SHA256 receipt");
         set_phase(AutomaticFailure::verification);
         console.step(8, 8, "Verifying installed files and executable hashes...");
-        if (verify_installation(startup) != 0) return 2;
+        if (verify_installation(startup, policy) != 0) return 2;
         console.summary(info, extraction, root);
         std::cout << "  SHA-256 receipt: verified\n"
                      "  Audio: snd_cpa.ini initialized\n"

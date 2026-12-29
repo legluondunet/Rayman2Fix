@@ -1,5 +1,7 @@
 ## 13 November 2026 — paired native callsite provenance
 
+> **Historical development notes.** Rayman2Fix 1.0.0 supports the GOG offline edition only. The older CD installation procedures and layouts below are preserved for maintainer research, not public installation instructions. CD installation requires an explicit research build. See the [current user guide](README.md) and [GOG installation notes](gog-offline-install.md) for the standard workflow.
+
 The first 4 KiB extension on the shared research branch revealed
 that mere RVA candidates from the stack must not automatically
 be classified as live call frames. The verified CD wrappers

@@ -16,6 +16,8 @@
 - Rayman2Fix menu caption and official repository link, with early caption replacement during initial loading.
 
 ### Changed
+- The standard 1.0.0 launcher supports verified GOG offline installations only. Original CD installation is deferred; the experimental code remains available for local maintainer research builds.
+- Native installation error dialogs, private-console handling for graphical launches, and GOG-focused diagnostics (#98).
 - Automatic verified SDL3 deployment and separate zlib notice; strict archive, DLL, notice and runtime-export audits.
 - GPL-3.0-only project licensing and Wine-first validation; Windows x86 automated CI remains required.
 - The obsolete native resolution and brightness options are replaced in authenticated Video menus; Escape and other menus retain their native behavior.

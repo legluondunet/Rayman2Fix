@@ -1,5 +1,7 @@
 # Rayman2Fix — architecture and staged implementation
 
+> **Historical development notes.** Rayman2Fix 1.0.0 supports the GOG offline edition only. The older CD installation procedures and layouts below are preserved for maintainer research, not public installation instructions. CD installation requires an explicit research build. See the [current user guide](README.md) and [GOG installation notes](gog-offline-install.md) for the standard workflow.
+
 Rayman2Fix is a **new, clean-room** project for the original PC CD-ROM editions
 of **Rayman 2: The Great Escape**. It has no source-code dependency on Ray2Fix.
 
