@@ -838,8 +838,15 @@ int main() {
               "[Debug]\nLog=1\n\n[Graphics]\nFPSLimit=60\n");
         write(root / "mods" / "textures" / "logo.rgba", "NEW-HD-LOGO");
         write(root / "mods" / "textures" / "custom.rgba", "USER-IMAGE");
-        check(r2fix::run_automatic(app) == 2,
+        auto automatic_failure = r2fix::AutomaticFailure::none;
+        check(r2fix::run_automatic(app, false, &automatic_failure) == 2,
               "no game or image must report missing media, not success");
+        check(automatic_failure == r2fix::AutomaticFailure::missing_source,
+              "missing-media dialog reason is distinct from other failures");
+        check(std::string(r2fix::automatic_failure_message(automatic_failure)).find("GOG") != std::string::npos &&
+              std::string(r2fix::automatic_failure_message(automatic_failure)).find("BIN") != std::string::npos &&
+              r2fix::automatic_failure_message(r2fix::AutomaticFailure::none) == nullptr,
+              "missing media message explains the required setup files; no failure has no dialog");
         check(!fs::exists(root / "game" / "rayman2.exe"),
               "missing media must not mark game installed");
 
@@ -850,6 +857,12 @@ int main() {
                       static_cast<std::streamsize>(bytes.size()));
             check(static_cast<bool>(out), "write sample ISO");
         }
+
+        fs::copy_file(root / "Rayman2.iso", root / "second.iso");
+        check(r2fix::run_automatic(app, false, &automatic_failure) == 2 &&
+              automatic_failure == r2fix::AutomaticFailure::ambiguous_source,
+              "multiple media sources get an explicit ambiguity classification");
+        fs::remove(root / "second.iso");
 
         // A file named Rayman2.exe beside the launcher must be SHA256
         // allowlisted; arbitrary local EXEs may never replace CD content.
@@ -862,8 +875,10 @@ int main() {
               !fs::exists(root / "game.installing"),
               "invalid local executable rejected before publishing original CD files");
         fs::remove(root / "Rayman2.exe");
-        check(r2fix::run_automatic(app) == 2,
+        check(r2fix::run_automatic(app, false, &automatic_failure) == 2,
               "CD assets install but nonfunctional game runtime must not launch");
+        check(automatic_failure == r2fix::AutomaticFailure::none,
+              "runtime preflight failure is not an installer failure");
         const auto game = root / "game";
         check(fs::exists(game / "rayman2.exe"), "auto mode installs game in rayman2");
 #ifdef _WIN32
@@ -958,8 +973,9 @@ int main() {
         };
         check(r2fix::verify_installation(app)==0,
               "user-created files do not invalidate installed assets");
-        check(r2fix::run_automatic(app,true)==0,
-              "existing installation can be verified without launching");
+        check(r2fix::run_automatic(app,true,&automatic_failure)==0 &&
+              automatic_failure == r2fix::AutomaticFailure::none,
+              "existing installation can be verified without launching or reporting failure");
         verify_personal_files();
         // A fresh install must not synthesize obsolete files or repair them.
         check(fs::is_regular_file(root / "state" / ".rayman2fix-cd-files.tsv"),
@@ -1014,8 +1030,9 @@ int main() {
         write(game / "data" / "game.dat", "OTHER");
         check(r2fix::verify_installation(app) == 2,
               "same-size changed game file must fail SHA256 verification");
-        check(r2fix::run_automatic(app) == 2,
-              "tampered installation is not repaired or launched silently");
+        check(r2fix::run_automatic(app, false, &automatic_failure) == 2 &&
+              automatic_failure == r2fix::AutomaticFailure::verification,
+              "tampered installation reports a verification failure and is not repaired or launched silently");
         check(contents(game / "data" / "game.dat") == "OTHER",
               "existing modified file preserved");
         verify_personal_files();
