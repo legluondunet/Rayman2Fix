@@ -623,7 +623,7 @@ void Startup::initialize(bool provision_files) {
 #else
         log("INPUT: SDL3 not bundled in this developer build; runtime-active=0");
 #endif
-        log("INSTALL: startup resources ready; CD/game verification follows (local SHA256 receipt only)");
+        log("INSTALL: startup resources ready; game/source verification follows (local SHA256 receipt only)");
     } else {
         log("STARTUP: --launch-no-verify skips DLL deployment, runtime "
             "hash checks, installation repair and INI creation");

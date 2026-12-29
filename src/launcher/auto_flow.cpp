@@ -487,8 +487,9 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
         if (gog::OfflineWorkspace::available()) {
             const auto adjacent = gog::candidates(startup.root(),
                 Startup::executable_path(startup.root() / "Rayman2Fix.exe"));
-            startup.log("GOG-DISCOVERY: adjacent_exe_candidates=" + std::to_string(adjacent.size()) +
-                        " disc_candidates=" + std::to_string(candidates.size()));
+            startup.log("GOG-DISCOVERY: adjacent_exe_candidates=" + std::to_string(adjacent.size()));
+            if (!candidates.empty())
+                startup.log("DISC-DISCOVERY: adjacent_candidates=" + std::to_string(candidates.size()));
             if (!adjacent.empty()) {
                 set_phase(AutomaticFailure::unreadable_source);
                 auto workspace = std::make_unique<gog::OfflineWorkspace>(startup.root());
@@ -548,7 +549,7 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
         if (candidates.empty()) {
             set_phase(AutomaticFailure::missing_source);
             if (gog::OfflineWorkspace::available()) {
-                startup.log("AUTO: no installed game, recognized GOG setup or ISO/CUE media");
+                startup.log("AUTO: no installed game or recognized GOG offline setup");
                 std::cerr << automatic_failure_message(AutomaticFailure::missing_source) << '\n';
                 return 2;
             }
