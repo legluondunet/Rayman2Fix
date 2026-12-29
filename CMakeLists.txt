@@ -412,6 +412,10 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME game-launch-preflight COMMAND game_launch_tests)
 
+  add_executable(cd_runtime_experiment_tests tests/cd_runtime_experiment_tests.cpp)
+  target_link_libraries(cd_runtime_experiment_tests PRIVATE rayman2_crypto)
+  add_test(NAME experimental-cd-approval-policy COMMAND cd_runtime_experiment_tests)
+
   # Test all policy decisions on both Windows and Linux.
   add_executable(wine_host_audio_tests tests/wine_host_audio_tests.cpp)
   target_include_directories(wine_host_audio_tests PRIVATE

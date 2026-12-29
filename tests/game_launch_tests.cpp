@@ -485,6 +485,20 @@ int main(int argc, char** argv) {
                   "window class icons from its own PE resources");
         }
 
+        // CD-only mode must use a separate initializer and reject this
+        // synthetic/unapproved PE without ever advertising Hor+.
+        auto cd_options=options;
+        cd_options.enable_fov=false;
+        cd_options.cd_intro_only=true;
+        cd_options.skip_cinematics=true;
+        const auto cd_result=r2fix::run_child_process(child,root,cd_options);
+        check(cd_result.started && !cd_result.error_code &&
+              cd_result.exit_code==17 &&
+              cd_result.fov_hook.attempted && cd_result.fov_hook.dll_loaded &&
+              cd_result.fov_hook.init_status==3 &&
+              !cd_result.fov_hook.active && !cd_result.fov_hook.intro_only_active,
+              "CD cinematic-only initializer must reject unapproved PE safely");
+
         const auto nonexistent = root / "does-not-exist.exe";
         const auto failure = r2fix::run_child_process(nonexistent, root);
         check(!failure.started && failure.error_code != 0,

@@ -105,7 +105,7 @@ FovHookResult initialize_game_fov(
     const fs::path& dll, std::uint32_t width, std::uint32_t height,
     bool log_enabled, bool skip_cinematics, bool skip_learn10, bool remove_dialogue_backgrounds,
     bool remove_cinematic_bars, bool music_in_pause_menu,
-    bool classic_4_3, bool gamepad_vibration) {
+    bool classic_4_3, bool gamepad_vibration, bool cd_intro_only) {
     FovHookResult result{};
 #ifdef _WIN32
     result.attempted = true;
@@ -153,8 +153,12 @@ FovHookResult initialize_game_fov(
     HMODULE local = LoadLibraryExW(fullpath.c_str(), nullptr,
                                   DONT_RESOLVE_DLL_REFERENCES);
     if (!local) { result.win32_error = GetLastError(); return result; }
-    FARPROC init = GetProcAddress(local, "Rayman2Fix_Initialize");
-    if (!init) init = GetProcAddress(local, "_Rayman2Fix_Initialize@4");
+    FARPROC init = GetProcAddress(local, cd_intro_only ?
+        "Rayman2Fix_InitializeCDIntro" : "Rayman2Fix_Initialize");
+    if (!init) init = GetProcAddress(local, cd_intro_only ?
+        "_Rayman2Fix_InitializeCDIntro@4" : "_Rayman2Fix_Initialize@4");
+    if (!init && cd_intro_only)
+        init=GetProcAddress(local,"Rayman2Fix_InitializeCDIntro@4");
     const auto entry = init ? reinterpret_cast<void*>(
         static_cast<uintptr_t>(base) +
         (reinterpret_cast<uintptr_t>(init) -
@@ -180,7 +184,8 @@ FovHookResult initialize_game_fov(
         return result;
     }
     result.init_status = status;
-    result.active = status == 1 || status == 2;
+    result.active = !cd_intro_only && (status == 1 || status == 2);
+    result.intro_only_active = cd_intro_only && status == 1;
 #else
     (void)process_handle;
     (void)pid;
@@ -195,6 +200,7 @@ FovHookResult initialize_game_fov(
     (void)music_in_pause_menu;
     (void)classic_4_3;
     (void)gamepad_vibration;
+    (void)cd_intro_only;
 #endif
     return result;
 }

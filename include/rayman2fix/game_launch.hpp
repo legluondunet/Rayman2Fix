@@ -37,6 +37,7 @@ struct ChildDisplayOptions {
     std::uint32_t output_height = 0;
     bool classic_4_3 = false; // launcher-approved policy, independent of output ratio
     bool enable_fov = false;
+    bool cd_intro_only = false; // exact experimental CD; no full-runtime hooks
     bool skip_cinematics = false; // jail_20 key skip (INI default 1)
     bool skip_learn10 = false; // default enabled from INI; hidden debug opt-out
     bool remove_dialogue_backgrounds = false; // verified dialogue frame filter

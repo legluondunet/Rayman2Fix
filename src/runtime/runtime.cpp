@@ -9,6 +9,7 @@
 #include <intrin.h>
 #include "rayman2fix/fov_math.hpp"
 #include "rayman2fix/runtime_options.hpp"
+#include "rayman2fix/cd_runtime_experiment.hpp"
 #include "rayman2fix/options_parser_policy.hpp"
 #include "rayman2fix/sha256.hpp"
 #include "rayman2fix/hud_math.hpp"
@@ -334,6 +335,8 @@ bool g_installed = false;
 bool g_log = false;
 float g_hud_scale = 1.0f;
 bool g_skip_cinematics = false;
+// The experimental CD port may install only the original intro poll hooks.
+std::atomic<bool> g_cd_intro_only{false};
 bool g_remove_dialogue_backgrounds = false;
 bool g_remove_cinematic_bars = false;
 bool g_gamepad_vibration = false; // initialized from the verified launcher payload
@@ -6184,7 +6187,8 @@ r2fix::ReplayHandoverWord try_replay_intro_reset(std::uintptr_t base,
 
 void poll_second_intro_skip() {
 #ifdef RAYMAN2FIX_BUNDLED_SDL3
-    const bool pad_skip_down=(sdl_fresh_actions(r2fix::PadContext::cinematic) &
+    const bool pad_skip_down=!g_cd_intro_only.load(std::memory_order_acquire) &&
+        (sdl_fresh_actions(r2fix::PadContext::cinematic) &
         r2fix::pad_action_bit(r2fix::PadAction::skip)) != 0;
 #else
     constexpr bool pad_skip_down=false;
@@ -9851,6 +9855,14 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
     } clear_busy;
     if(!g_render_poll_gate.take(source,now,tid,camera_tid,camera_at))
         return;
+    if(g_cd_intro_only.load(std::memory_order_acquire)) {
+        poll_second_intro_skip();
+#if RAYMAN2FIX_LEARN10_F248_FEATURE
+        if(g_f248_enabled.load(std::memory_order_acquire))
+            poll_learn_intro_skip();
+#endif
+        return; // no audio, input, vibration, direct-map or graphics probes
+    }
     // Audio compensation must run BEFORE any diagnostic disk output.
     // Even one WriteFile here can make the brief original Wine pause
     // audible when this is the first rendered ESC-menu frame.
@@ -9913,6 +9925,12 @@ int __cdecl native_frame_flip_for_intro(int first,int second) {
     const auto original=g_original_native_frame_flip;
     if(!original)return 0;
     const int result=original(first,second);
+    if(g_cd_intro_only.load(std::memory_order_acquire)) {
+        if(g_current_level && (r2fix::is_second_intro(g_current_level) ||
+            r2fix::is_first_playable_level(g_current_level)))
+            poll_game_render_events(r2fix::RenderPollSource::FrameFlip);
+        return result;
+    }
     // This hook was originally limited to jail_20. On the owner's
     // 17 November 4:3 test, two later source-scoped ESC Pauses
     // happened while native camera/2D/viewport polls went missing.
@@ -9979,6 +9997,11 @@ void __cdecl camera_hor_plus(void* device, void* viewport, void* camera) {
     g_game_camera_thread_id.store(GetCurrentThreadId(),
                                    std::memory_order_release);
     g_last_camera_tick.store(now,std::memory_order_release);
+    if(g_cd_intro_only.load(std::memory_order_acquire)) {
+        g_original(device,viewport,camera); // preserve native projection exactly
+        poll_game_render_events(r2fix::RenderPollSource::Camera);
+        return;
+    }
     // The engine has a separate screen-world 3D camera for overlay
     // actors, including dialogue glyph geometry. Preserve its NATIVE
     // 4:3 projection. Hor+ is exclusively for other 3D world cameras.
@@ -11641,7 +11664,8 @@ DWORD install_camera_hook() {
 
     // Approved PE and camera bytes: collect only code-location evidence
     // for the separate superimposed-actor path. No actor changes.
-    probe_superimposed_cd_candidates(module,pe);
+    if(!g_cd_intro_only.load(std::memory_order_acquire))
+        probe_superimposed_cd_candidates(module,pe);
 
     auto* gateway = static_cast<BYTE*>(
         VirtualAlloc(nullptr, 64, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
@@ -11670,7 +11694,9 @@ DWORD install_camera_hook() {
     DWORD ignored = 0;
     VirtualProtect(target, kHookLength, old_target, &ignored);
     g_installed = true;
-    log_line("RUNTIME-FOV: world Hor+ camera detour installed (dedicated screen-world UI camera excluded)");
+    log_line(g_cd_intro_only.load(std::memory_order_acquire) ?
+        "RUNTIME-CD-INTRO: camera poll installed; native projection unchanged" :
+        "RUNTIME-FOV: world Hor+ camera detour installed (dedicated screen-world UI camera excluded)");
     return 1;
 }
 
@@ -13325,6 +13351,60 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
         r2fix::start_game_window_icon_worker(&log_line);
     }
     return camera_status;
+}
+
+// Explicit, separately selected initializer for the CD experiment. Never
+// route this edition through the full GOG runtime or touch CD authentication.
+extern "C" __declspec(dllexport)
+DWORD WINAPI Rayman2Fix_InitializeCDIntro(void* input) {
+    if(!input) return 5;
+    const auto* settings=static_cast<const r2fix::RuntimeOptions*>(input);
+    if(settings->size!=sizeof(r2fix::RuntimeOptions) ||
+       settings->magic!=r2fix::kRuntimeConfigMagic ||
+       settings->skip_cinematics!=1u || settings->skip_learn10>1u ||
+       settings->logging>1u) return 5;
+    g_log=settings->logging!=0;
+    if(g_installed) return 3;
+    const auto* module=reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    if(reinterpret_cast<std::uintptr_t>(module)!=0x400000u) return 3;
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+    if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 ||
+       dos->e_lfanew>=0x1000) return 3;
+    const auto* pe=reinterpret_cast<const IMAGE_NT_HEADERS32*>(module+dos->e_lfanew);
+    if(pe->Signature!=IMAGE_NT_SIGNATURE ||
+       pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+       pe->FileHeader.TimeDateStamp!=kOriginalTimestamp ||
+       pe->FileHeader.NumberOfSections!=3 ||
+       pe->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+       pe->OptionalHeader.SizeOfImage!=0x117000u ||
+       pe->OptionalHeader.ImageBase!=0x400000u ||
+       pe->OptionalHeader.AddressOfEntryPoint!=0x5FCC0u) return 3;
+    // The launcher already checks receipts; independently authenticate
+    // the exact owner-supplied CD image again before changing any code.
+    wchar_t path[32768]{};
+    const DWORD n=GetModuleFileNameW(nullptr,path,32768u);
+    if(!n || n>=32768u) return 3;
+    try {
+        if(!r2fix::cd_experiment::preflight(std::filesystem::path(path))) return 3;
+    } catch(...) {return 3;}
+    g_cd_intro_only.store(true,std::memory_order_release);
+    g_skip_cinematics=true;
+    initialize_native_intro_skip();
+    if(!g_current_level || !g_request_intro_level.load(std::memory_order_acquire))
+        return 3;
+    g_approved_exe_base.store(reinterpret_cast<std::uintptr_t>(module),std::memory_order_release);
+    g_approved_exe_size.store(pe->OptionalHeader.SizeOfImage,std::memory_order_release);
+#if RAYMAN2FIX_LEARN10_F248_FEATURE
+    g_f248_enabled.store(r2fix::learn10_f248_enabled_for_ini(
+        settings->skip_cinematics,settings->skip_learn10),std::memory_order_release);
+#endif
+    const DWORD status=install_camera_hook();
+    if(status!=1) return status;
+    install_native_frame_flip_hook();
+    log_line(g_original_native_frame_flip ?
+        "RUNTIME-CD-INTRO: active=1 camera=1 frame-flip=1 keyboard-only; unrelated hooks disabled" :
+        "RUNTIME-CD-INTRO: active=1 camera=1 frame-flip=0 keyboard-only; unrelated hooks disabled");
+    return 1;
 }
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
