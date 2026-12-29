@@ -303,14 +303,14 @@ ChildProcessResult run_child_process(
     Handle thread(raw.hThread);
     ChildProcessResult result{};
     result.started = true;
-    if (display.borderless && display.enable_fov) {
+    if (display.borderless && (display.enable_fov || display.cd_intro_only)) {
         result.fov_hook = initialize_game_fov(
             reinterpret_cast<std::uintptr_t>(process.handle),
             raw.dwProcessId, working_directory / "fix.dll",
             display.output_width, display.output_height, display.log_enabled,
             display.skip_cinematics, display.skip_learn10, display.remove_dialogue_backgrounds,
             display.remove_cinematic_bars, display.music_in_pause_menu,
-            display.classic_4_3, display.gamepad_vibration);
+            display.classic_4_3, display.gamepad_vibration, display.cd_intro_only);
     }
 
     if (display.borderless) {
@@ -414,10 +414,10 @@ int launch_verified_game(Startup& startup, bool verify) {
         configured_music_in_pause_menu(startup.ini_path());
     display.gamepad_vibration = unchecked_without_ini ||
         configured_gamepad_vibration(startup.ini_path());
-    // CD stage 1: use the real launcher, wrapper, display and file receipts.
-    // The PE layout differs from GOG; do not inject the shared runtime until
-    // its complete CD compatibility (including delayed gameplay) is validated.
+    // CD stage 1b: the full runtime remains off; only initial cinematic
+    // skips may use the explicitly scoped CD initializer.
     display.enable_fov = !experimental_cd;
+    display.cd_intro_only = experimental_cd && display.skip_cinematics;
     display.fps_limit = unchecked_without_ini
         ? 60u : configured_fps_limit(startup.ini_path());
     display.vsync = unchecked_without_ini || configured_vsync(startup.ini_path());
@@ -442,7 +442,9 @@ int launch_verified_game(Startup& startup, bool verify) {
     } else if (verify && experimental_cd) {
         startup.log(std::string("LAUNCH-READY: edition=CD-experimental game_sha256=") +
                     cd_experiment::sha256 + " shared_runtime_static_sites=passed gameframe=verified");
-        startup.log("EXPERIMENTAL-CD: runtime injection disabled; test original CD gameplay with keyboard; keep disc mounted");
+        startup.log(display.cd_intro_only ?
+            "EXPERIMENTAL-CD: cinematic-only runtime requested; keyboard only; keep disc mounted" :
+            "EXPERIMENTAL-CD: runtime injection disabled by SkipCinematics=0; keyboard only; keep disc mounted");
     } else if (verify) {
         startup.log(std::string("LAUNCH-READY: original_sha256=") + kOriginalHash +
                     " patched_sha256=" + kUnprotectedHash +
@@ -482,7 +484,7 @@ int launch_verified_game(Startup& startup, bool verify) {
                                    : " unlimited (GameFrame pacing disabled)"));
     std::cout << "Launching Rayman 2 (Glide2)...\n" << std::flush;
     startup.log(std::string("LAUNCH-START: child=game/rayman2.exe working_directory=game renderer=game/glide2x.dll runtime=") +
-                (experimental_cd ? "disabled-CD-stage1" : "game/fix.dll"));
+                (experimental_cd ? (display.cd_intro_only ? "CD-intro-only" : "disabled-CD-stage1") : "game/fix.dll"));
     const auto started = std::chrono::steady_clock::now();
     // Launcher and DLL no longer share a file handle: only the approved
     // game launch resets Rayman2Fix.log, keeping installer messages separate.
@@ -519,6 +521,10 @@ int launch_verified_game(Startup& startup, bool verify) {
                 " active=" + (result.fov_hook.active ? "1" : "0") +
                 " status=" + std::to_string(result.fov_hook.init_status) +
                 " win32_error=" + std::to_string(result.fov_hook.win32_error));
+    if (experimental_cd)
+        startup.log(std::string("RUNTIME-CD-INTRO: requested=") + (display.cd_intro_only?"1":"0") +
+                    " active=" + (result.fov_hook.intro_only_active?"1":"0") +
+                    " status=" + std::to_string(result.fov_hook.init_status));
     if (result.exit_code != 0) {
         std::cerr << "Rayman 2 exited with code " << exit_hex(result.exit_code)
                   << "; see Rayman2Fix_installer.log and Rayman2Fix.log.\n";

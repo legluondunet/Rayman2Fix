@@ -16,6 +16,23 @@ Use a fresh launcher directory, not the stable GOG or existing CD installation. 
 
 The original CD executable reads the Windows-directory UbiSoft/ubi.ini, unlike the GOG portable path. For a test use a separate ordinary 64-bit Wine prefix with a visible original CD and copy the launcher-generated `game/ubi.ini` to that prefix's Windows/UbiSoft configuration **after** `--install-only`. This is a temporary validation procedure, not a supported final installation workflow. Do not overwrite another application's or the stable prefix's configuration. A proper portable configuration solution is required before release.
 
+## Stage 1b — optional initial cinematic skips
+
+The next experimental build reuses the established native Jail_20 keyboard skip
+and guarded Learn_10 F248 director route in an explicit CD-only initializer.
+It independently verifies the exact CD sample and loaded PE layout, installs
+only the camera/frame-flip event sources with their original arguments,
+and reuses the existing intro state guards. It does not initialize the
+full runtime: Hor+, HUD, audio, SDL3, vibration, menu hooks and direct-map
+launch remain inactive. CD checks and original files are untouched.
+
+The ordinary `[Features] SkipCinematics=1` (default) enables the pilot;
+`SkipCinematics=0` restores the unhooked stage-1 launch. The existing hidden
+Learn_10 opt-out still applies. Press Space, Enter or Esc in Jail_20, then
+test the guarded automatic Learn_10 skip. Runtime log lines begin
+`RUNTIME-CD-INTRO:`. This is a separate, unvalidated gameplay experiment,
+not proof of CD compatibility.
+
 No change to the GOG approval policy, no game executable is distributed, and no global Windows/Wine configuration is modified by this implementation.
 
 ## Validation in development
