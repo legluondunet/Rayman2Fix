@@ -6,6 +6,7 @@
 #include "rayman2fix/extraction_console.hpp"
 #include "rayman2fix/sha256.hpp"
 #include "rayman2fix/patch_install.hpp"
+#include "rayman2fix/cd_runtime_experiment.hpp"
 #include "rayman2fix/exe_patch.hpp"
 #include "rayman2fix/gameframe.hpp"
 #include "rayman2fix/game_launch.hpp"
@@ -362,7 +363,23 @@ std::optional<fs::path> find_local_unprotected_exe(const fs::path& launcher_root
 // state/. Unknown CD editions are never modified.
 void patch_executable_if_supported(const fs::path& game_root, Startup& startup) {
     if (is_exe_replaced(game_root)) {
+        if (cd_experiment::requested() &&
+            !cd_experiment::preflight(game_root / "rayman2.exe"))
+            throw std::runtime_error("experimental CD requires a separate installation; existing replacement unchanged");
         startup.log("EXE-PATCH: installed patch marker present; original preserved as rayman2.exe.bak");
+        return;
+    }
+    if (cd_experiment::requested()) {
+        const auto supplied = startup.root() / cd_experiment::supplied_name;
+        if (!cd_experiment::preflight(supplied))
+            throw std::runtime_error("experimental CD: missing or unsupported Rayman2-PE32-test.exe; no replacement performed");
+        const ExePatchHeader approved{
+            cd_experiment::bytes, cd_experiment::bytes,
+            cd_experiment::original_sha256, cd_experiment::sha256
+        };
+        const auto applied = install_exe_replacement_from_file(game_root, supplied, approved);
+        startup.log("EXPERIMENTAL-CD: exact CD-required WoW64 sample installed; "
+                    "original retained as rayman2.exe.bak target_sha256=" + applied.patched_sha256);
         return;
     }
     const auto supplied = find_local_unprotected_exe(startup.root());
@@ -423,8 +440,13 @@ void patch_executable_if_supported(const fs::path& game_root, Startup& startup) 
 // succeeded and the generated game configuration has been synchronized.
 int report_runtime_status(const fs::path& root, Startup& startup) {
     if (is_exe_replaced(root)) {
-        startup.log("EXE-PATCH: approved unprotected rayman2.exe and original .bak verified");
-        std::cout << "Verified unprotected rayman2.exe; original retained in rayman2.exe.bak.\n";
+        if (cd_experiment::requested()) {
+            startup.log("EXPERIMENTAL-CD: CD-required WoW64 sample and original backup verified");
+            std::cout << "Verified experimental CD executable; keep the original CD mounted.\n";
+        } else {
+            startup.log("EXE-PATCH: approved unprotected rayman2.exe and original .bak verified");
+            std::cout << "Verified unprotected rayman2.exe; original retained in rayman2.exe.bak.\n";
+        }
     }
     // No SDL3 dependency is required for this first game launch; the game's
     // original keyboard input remains available for rendering tests.
@@ -462,6 +484,8 @@ int run_automatic(Startup& startup, bool install_only) {
         if (has_game_executable(root)) {
             startup.log("AUTO: existing game found; verify before possible launch");
             if (verify_installation(startup) != 0) return 2;
+            if (cd_experiment::requested() && gog::has_receipt(root))
+                throw std::runtime_error("experimental CD requires a separate CD installation, not GOG");
             synchronize_rayman2_ubi_ini(root, startup);
             if (!gog::has_receipt(root)) patch_executable_if_supported(root, startup);
             if (verify_installation(startup) != 0) return 2;
@@ -478,7 +502,7 @@ int run_automatic(Startup& startup, bool install_only) {
         const auto candidates = find_disc_candidates(startup.root());
         // GOG is inspected only in fresh-install flow. Do not execute a
         // setup EXE or use its filename/hash as game identity.
-        if (gog::OfflineWorkspace::available()) {
+        if (!cd_experiment::requested() && gog::OfflineWorkspace::available()) {
             const auto adjacent = gog::candidates(startup.root(),
                 Startup::executable_path(startup.root() / "Rayman2Fix.exe"));
             startup.log("GOG-DISCOVERY: adjacent_exe_candidates=" + std::to_string(adjacent.size()) +

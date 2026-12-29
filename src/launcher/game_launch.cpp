@@ -10,6 +10,7 @@
 #include "rayman2fix/presentation.hpp"
 #include "rayman2fix/runtime_inject.hpp"
 #include "rayman2fix/patch_install.hpp"
+#include "rayman2fix/cd_runtime_experiment.hpp"
 #include "rayman2fix/sha256.hpp"
 #include "rayman2fix/startup.hpp"
 
@@ -133,6 +134,8 @@ struct Handle {
 GameLaunchPreflight check_game_launch(const fs::path& root) {
     try {
         if (gog::has_receipt(root)) {
+            if (cd_experiment::requested())
+                return {false, "experimental CD requires a separate CD installation"};
             std::string problem;
             if (!gog::verify_receipt(root, problem))
                 return {false, "GOG receipt verification failed: " + problem};
@@ -145,8 +148,12 @@ GameLaunchPreflight check_game_launch(const fs::path& root) {
                 return {false, "original protected game EXE has not been patched"};
             const auto exe = root / "rayman2.exe";
             const auto backup = root / "rayman2.exe.bak";
-            if (!matches(exe, kUnprotectedBytes, kUnprotectedHash))
+            if (cd_experiment::requested()) {
+                if (!cd_experiment::preflight(exe))
+                    return {false, "experimental CD executable SHA256/layout is not approved"};
+            } else if (!matches(exe, kUnprotectedBytes, kUnprotectedHash)) {
                 return {false, "patched rayman2.exe SHA256/size is not approved"};
+            }
             if (!matches(backup, kOriginalBytes, kOriginalHash))
                 return {false, "original rayman2.exe.bak SHA256/size is not approved"};
             std::string problem;
@@ -356,6 +363,12 @@ ChildProcessResult run_child_process(
 
 int launch_verified_game(Startup& startup, bool verify) {
     const auto& root = startup.game_dir();
+    const bool experimental_cd = cd_experiment::requested();
+    if (experimental_cd && (!verify || !startup.direct_level().empty())) {
+        startup.log("EXPERIMENTAL-CD: unchecked/direct-map launch refused");
+        std::cerr << "Use the normal verified launch for the experimental CD.\n";
+        return 2;
+    }
     if (verify) {
         const auto decision = check_game_launch(root);
         if (!decision.allowed) {
@@ -401,7 +414,10 @@ int launch_verified_game(Startup& startup, bool verify) {
         configured_music_in_pause_menu(startup.ini_path());
     display.gamepad_vibration = unchecked_without_ini ||
         configured_gamepad_vibration(startup.ini_path());
-    display.enable_fov = true;
+    // CD stage 1: use the real launcher, wrapper, display and file receipts.
+    // The PE layout differs from GOG; do not inject the shared runtime until
+    // its complete CD compatibility (including delayed gameplay) is validated.
+    display.enable_fov = !experimental_cd;
     display.fps_limit = unchecked_without_ini
         ? 60u : configured_fps_limit(startup.ini_path());
     display.vsync = unchecked_without_ini || configured_vsync(startup.ini_path());
@@ -423,6 +439,10 @@ int launch_verified_game(Startup& startup, bool verify) {
     if (verify && gog::has_receipt(root)) {
         startup.log("LAUNCH-READY: edition=GOG game_sha256=" + std::string(gog::executable_sha256) +
                     " shared_runtime_static_preflight=passed gameframe=verified runtime_session=not_started");
+    } else if (verify && experimental_cd) {
+        startup.log(std::string("LAUNCH-READY: edition=CD-experimental game_sha256=") +
+                    cd_experiment::sha256 + " shared_runtime_static_sites=passed gameframe=verified");
+        startup.log("EXPERIMENTAL-CD: runtime injection disabled; test original CD gameplay with keyboard; keep disc mounted");
     } else if (verify) {
         startup.log(std::string("LAUNCH-READY: original_sha256=") + kOriginalHash +
                     " patched_sha256=" + kUnprotectedHash +
@@ -461,7 +481,8 @@ int launch_verified_game(Startup& startup, bool verify) {
                 (display.fps_limit ? " cap at GameFrame.grBufferSwap"
                                    : " unlimited (GameFrame pacing disabled)"));
     std::cout << "Launching Rayman 2 (Glide2)...\n" << std::flush;
-    startup.log("LAUNCH-START: child=game/rayman2.exe working_directory=game renderer=game/glide2x.dll runtime=game/fix.dll");
+    startup.log(std::string("LAUNCH-START: child=game/rayman2.exe working_directory=game renderer=game/glide2x.dll runtime=") +
+                (experimental_cd ? "disabled-CD-stage1" : "game/fix.dll"));
     const auto started = std::chrono::steady_clock::now();
     // Launcher and DLL no longer share a file handle: only the approved
     // game launch resets Rayman2Fix.log, keeping installer messages separate.
