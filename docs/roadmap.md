@@ -1,27 +1,31 @@
 # Rayman2Fix — roadmap
 
-Maintainer scope decisions, 4–8 December 2026.
+Maintainer scope decisions, updated 29 December 2026.
 
-## Release blocker
+## 1.0.0 release preparation
 
-- [#69 — Standalone installation from original CD media](https://github.com/legluondunet/Rayman2Fix/issues/69).
-  Resolve the supported CD installation path before the first public 1.0.0 release.
-  Preserve the validated GOG workflow.
+- GOG offline edition only; the verified GOG fresh installation and repeat
+  launch passed owner tests on Wine 11.23 (build #2341).
+- Installer error dialogs and private-console handling approved and merged (#98).
+- Finish GOG-only scope/documentation, final native Windows smoke test and
+  release candidate audit. Publication requires maintainer authorization.
+
+## Deferred edition support
+
+- [#69 — Standalone installation from original CD media](https://github.com/legluondunet/Rayman2Fix/issues/69):
+  deferred to a future version, not a 1.0.0 release blocker. Preserve the
+  historical code and the independent CD research branch/PR #97.
 
 ## Approved enhancements
 
-The following enhancements remain approved for investigation. Controller work awaits access to a physical gamepad.
-Suggested work order (not a commitment to include every enhancement in 1.0.0):
-
-1. [#70 — Dynamic keyboard and gamepad prompts in Murfy tutorials](https://github.com/legluondunet/Rayman2Fix/issues/70).
-   Prefer native localized resources and preserve validated input behavior.
-2. [#71 — Optional SDL3 controller rumble](https://github.com/legluondunet/Rayman2Fix/issues/71).
-   Prefer native event semantics where available, with an off switch and safe device lifecycle.
-
-These enhancements are independent of #69. They are not designated as release blockers.
-Exact algorithms, settings and release assignment remain subject to evidence and maintainer approval.
+- [#99 — Optional Dreamcast-inspired extras](https://github.com/legluondunet/Rayman2Fix/issues/99):
+  post-1.0.0 investigation; not a release blocker. Exact feasibility and scope
+  remain subject to evidence and maintainer approval.
 
 ## Completed and deferred work
+
+- [#70 — Dynamic keyboard and gamepad prompts in Murfy tutorials](https://github.com/legluondunet/Rayman2Fix/issues/70): validated and closed; live refresh enabled by #96.
+- [#71 — Optional SDL3 controller rumble](https://github.com/legluondunet/Rayman2Fix/issues/71): validated and closed; optional effects enabled by #95 and #96.
 
 - [#74 — Loading illustration filtering and startup logo pacing](https://github.com/legluondunet/Rayman2Fix/pull/74): merged after owner visual validation on 8 December; Lanczos3 and 1500 ms default retained.
 - [#72 — 3D texture filtering](https://github.com/legluondunet/Rayman2Fix/issues/72): suspended after insufficient visible improvement. Preserve experimental work; do not integrate.
@@ -47,5 +51,5 @@ Save states / instant saves for the native PC game. Preserve the original save s
 
 Issue [#65](https://github.com/legluondunet/Rayman2Fix/issues/65) remains a reference for historical engine defects.
 Investigate only reproducible player-visible bugs; do not reopen exhaustive historical test matrices.
-Reuse common CD/GOG runtime validation and perform targeted checks for new features.
+Reuse common runtime validation and perform targeted checks on the supported GOG edition.
 Keep one standard executable per necessary build. No public release is authorized by this roadmap.

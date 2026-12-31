@@ -93,8 +93,29 @@ This is a release candidate, not publication authorization or a legal certificat
 
 ## Maintainer scope decision — approved enhancements
 
-See [the roadmap](roadmap.md). Issue #69 is the current CD installation
-release blocker. Issues #70 (dynamic Murfy prompts), #71 (optional rumble)
-and #72 (3D texture filtering) are approved independent enhancements, not
-additional mandatory release gates. Preserve the original PC save system.
+See [the roadmap](roadmap.md). The earlier CD release gate is superseded
+by the 29 December maintainer scope decision: issue #69 and draft PR #97
+remain independent post-1.0.0 CD research, not a release blocker. Issues
+#70 (dynamic Murfy prompts) and #71 (optional rumble) are closed; #72
+(3D texture filtering) is suspended. Preserve the original PC save system.
+
+## 29 December 2026 — GOG-only release scope and installation validation
+
+The maintainer validated build #2341 under Wine 11.23 on Linux. An empty
+folder launch displayed the approved installation error dialog, the private
+console handling was approved, and GOG-only/no-source messages were cleaned
+up. Linux and Windows x86 CI passed PR #98, merged as 0b199dee.
+
+Fresh installation of the French GOG offline package build 86383 then passed:
+2,105 manifest files (513,159,399 bytes), archive test and extraction exit 0,
+verified original executable and local SHA-256 receipt, guarded shared runtime
+preflight, borderless 1920x1080 launch, SDL3 initialized, VSync confirmed,
+intro skip transitions, child exit 0 after 85,616 ms. The one-shot default log
+policy changed Log=1 to Log=0 while retaining both logs. The maintainer
+confirmed the second launch succeeded without additional logs.
+
+Public 1.0.0 verified installation and launch are scoped to GOG; historical CD
+installation code and synthetic tests are preserved for explicit local
+research builds. Remaining: final native Windows GOG smoke test, final
+distribution/licensing audit and maintainer publication approval.
 Other proposals are not selected; do not start them without new approval.

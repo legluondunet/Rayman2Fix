@@ -37,6 +37,10 @@ add_executable(Rayman2Fix
   src/launcher/system_inventory.cpp
   src/launcher/wine_host_reexec.cpp)
 target_link_libraries(Rayman2Fix PRIVATE rayman2_disc rayman2_patch)
+option(RAYMAN2FIX_EXPERIMENTAL_CD_INSTALL "Enable the unsupported CD installation path in a local research launcher" OFF)
+if(RAYMAN2FIX_EXPERIMENTAL_CD_INSTALL)
+  target_compile_definitions(Rayman2Fix PRIVATE RAYMAN2FIX_EXPERIMENTAL_CD_INSTALL=1)
+endif()
 if(NOT WIN32)
   # Linux host-test binary uses a distinct name from the Windows launcher.
   set_target_properties(Rayman2Fix PROPERTIES OUTPUT_NAME rayman2fix_cli)

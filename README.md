@@ -1,9 +1,9 @@
 # Rayman2Fix
 
-**An independent, free and open-source compatibility project for Rayman 2: The Great Escape (PC CD and GOG).**
+**An independent, free and open-source compatibility project for the GOG PC edition of Rayman 2: The Great Escape.**
 
 Rayman2Fix is developed from scratch, not a fork of Ray2Fix. It combines
-a verified CD/GOG offline installer, launcher and runtime compatibility fixes in one
+a verified GOG offline installer, launcher and runtime compatibility fixes in one
 Windows x86 executable.
 
 > **Development status:** version 1.0.0 is being prepared; tested in gameplay under Wine. Automated Linux
@@ -13,8 +13,8 @@ Windows x86 executable.
 
 ## Features
 
-- Automatic installation from original ISO/CUE media or a supported GOG
-  offline installer, verification and launch.
+- Automatic installation from a supported GOG offline installer, verification
+  and launch.
 - Pinned GameFrame Glide 2 renderer, DPI-aware borderless fullscreen at
   desktop resolution, widescreen Hor+ world rendering and centered 4:3 HUD.
 - Optional centered 4:3 output, configurable FPS limit (60 by default),
@@ -36,43 +36,39 @@ Windows x86 executable.
 1. Obtain the standard `Rayman2Fix-Windows-x86-bootstrap` artifact from a
    successful [GitHub Actions build](https://github.com/legluondunet/Rayman2Fix/actions).
    Extract `Rayman2Fix.exe` to a new empty directory.
-2. Choose **one** original source, next to the launcher:
-   - CD: one `.iso` or `.cue` with its referenced data track. Supply the
-     approved local unprotected `Rayman2.exe` unless a local build contains
-     an approved binary delta.
-   - GOG: one offline setup EXE and all its matching BIN files. No separate
-     game executable, Galaxy, or system extractor is required. The launcher
-     uses bundled innoextract; it never runs the original setup.
+2. Place **one original GOG offline setup EXE and all its matching BIN files**
+   next to the launcher. No separate game executable, Galaxy, or system
+   extractor is required. Rayman2Fix uses bundled innoextract and never
+   executes the original setup.
 3. Run `Rayman2Fix.exe` without arguments (under your normal Wine runner on
    Linux). The launcher installs, verifies and launches automatically.
-   Keep CD and GOG sources in separate installation directories.
+   If necessary, it displays an installation error dialog.
 
 Use a clean directory: no automatic migration of older installation layouts.
-For CD, the approved replacement preserves the protected executable as
-`game/rayman2.exe.bak`. For GOG, the original approved game executable is
-retained. Subsequent normal launches use the existing installation and
-verify its edition-specific receipt and executable.
+The approved original game executable and source installer files are retained.
+Subsequent normal launches use the existing installation and verify its local
+receipt and executable. The graphical launch hides its own private console;
+a terminal or `--verbose` remains available for progress and diagnostics.
 
 ## Compatibility
 
-Normal game launch is restricted to the approved executable profiles below.
-GOG offline extraction and gameplay have been tested under Wine, including
-repeated intro skips. GOG installer names, language, and package hashes are
-not an allowlist: product identification, extraction integrity, required
-resources and the approved executable profile are checked independently.
-Not every regional CD or GOG package has been tested. Other executable
-builds are not claimed as supported.
+Version 1.0.0 supports the **GOG offline edition only**. Support for the
+original PC CD edition is deferred. Normal verified game launch requires
+the approved GOG executable profile below and its local installation receipt.
+GOG offline extraction, gameplay and repeat launch have been tested under
+Wine, including intro skips. GOG installer names, language, and package
+hashes are not an allowlist: product identification, extraction integrity,
+required resources and the approved executable profile are checked
+independently. Not every localized GOG package has been tested.
 
 | Executable | Bytes | SHA-256 |
 |---|---:|---|
-| Protected CD original | 676352 | `7927a106ac4f2244e304e57c196170f6cfb311af87ddf59eb6e6c48b9bb0d5e3` |
-| Approved unprotected CD target | 1468928 | `9bae484bd84a4afad8d4e7b1bb30a85ce1ce2367f8451463696eabab28a72713` |
 | GOG original game executable | 1469440 | `82e56041bde6b135a29af70ec213d716ef9d3253d46fa2c893bd25a6cff7f891` |
 
-The CD and GOG receipts verify local installation integrity, not retail
-provenance. Unknown executable hashes fail closed in the normal verified
-launch path. See [disc evidence](docs/disc-evidence.md) and
-[release readiness](docs/release-readiness.md) and [GOG installation notes](docs/gog-offline-install.md).
+The GOG receipt verifies local installation integrity, not retail provenance.
+Unknown executable hashes fail closed in the normal verified launch path.
+See [release readiness](docs/release-readiness.md) and
+[GOG installation notes](docs/gog-offline-install.md).
 
 ## Controller support (SDL3)
 
@@ -160,7 +156,6 @@ Rayman2Fix_installer.log
 Rayman2Fix.log
 game/
     rayman2.exe
-    rayman2.exe.bak (CD replacement only)
     rayman2.exe.manifest
     fix.dll
     glide2x.dll
@@ -179,14 +174,11 @@ docs/
     innoextract-notices.txt
     build-info.txt
 state/
-    .rayman2fix-cd-files.tsv
-    .rayman2fix-exe-patch.tsv (CD replacement only)
-    .rayman2fix-gog-files.tsv (GOG instead of CD receipts)
+    .rayman2fix-gog-files.tsv
 ```
 
-Logs are created when enabled; the patch receipt and original backup are
-created when the approved replacement is applied. Optional user textures
-are not distributed or modified by the installer. An optional local HD
+Logs are created when enabled. Optional user textures are not distributed
+or modified by the installer. An optional local HD
 title-logo atlas can be prepared with
 [tools/prepare_intro_logo_hd.py](tools/prepare_intro_logo_hd.py);
 the [historical technical README](https://github.com/legluondunet/Rayman2Fix/blob/ea077278a7a974396dcf1fdc7297415b9ce702ad/README.md#optional-real-hd-rayman-2-opening-logo-experimental-issue-16)
@@ -198,13 +190,14 @@ documents the format, source and browser-download fallback.
 |---|---|
 | No arguments | Install / verify / launch |
 | --install-only | Install / verify / update without launching |
-| --verify | Verify installed CD or GOG assets against local receipts |
-| --inspect image.iso | Read-only disc inspection, produces Rayman2Fix_inspect.log |
-| --inspect image.cue [track.bin or track.img] | Read-only CUE inspection |
+| --verify | Verify installed GOG assets against the local receipt |
 | --launch-no-verify | Troubleshooting only; bypass checks and provisioning |
 | --version | Show version |
 | --help | Show help |
-| --verbose | Optional console diagnostics modifier |
+| --verbose | Keep the console visible and enable verbose diagnostics |
+
+For unattended automatic runs, set the environment variable
+`RAYMAN2FIX_NO_DIALOG=1` to suppress modal dialogs.
 
 For troubleshooting set `[Debug] Log=1` and attach both launcher/runtime
 logs with the version-commit, Wine version, level and steps to reproduce.
@@ -222,7 +215,10 @@ seven days. See [CHANGELOG](CHANGELOG.md), [roadmap](docs/roadmap.md), [user gui
 
 The extensive earlier research and installation evidence remain accessible
 in the [previous README at an immutable commit](https://github.com/legluondunet/Rayman2Fix/blob/ea077278a7a974396dcf1fdc7297415b9ce702ad/README.md).
-It is historical documentation, not the current support policy.
+It is historical documentation, not the current support policy. For local
+maintainer CD research only, CMake option `RAYMAN2FIX_EXPERIMENTAL_CD_INSTALL=ON`
+explicitly enables the historical installation code; it is OFF in the standard
+build. The read-only `--inspect` diagnostic does not install or launch from media.
 
 Rayman2Fix is licensed under **GNU GPL version 3 only**
 ([GPL-3.0-only](LICENSE)). GameFrame retains its separate Apache 2.0

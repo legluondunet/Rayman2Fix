@@ -157,10 +157,10 @@ jobs:
       - name: Verify launcher workspace and diagnostics
         shell: pwsh
         run: |
-          # Bare execution is the default workflow. With no CD or installed
+          # Bare execution is the default workflow. With no GOG setup or installed
           # game the launcher must fail safely while still generating config/log.
           & ./build/Release/Rayman2Fix.exe
-          if ($LASTEXITCODE -ne 2) { throw "Bare launcher must report missing CD" }
+          if ($LASTEXITCODE -ne 2) { throw "Bare launcher must report missing GOG source" }
           & ./build/Release/Rayman2Fix.exe --init
           if ($LASTEXITCODE -ne 2) { throw "--init must no longer be supported" }
           if (!(Test-Path build/Release/Rayman2Fix.ini)) {
@@ -274,6 +274,22 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne $expectedVersion -or !$help.StartsWith($expectedVersion + "`n") -and !$help.StartsWith($expectedVersion + "`r`n")) {
             throw 'Launcher help/version must match the CMake project version'
           }
+          # An ISO must not be opened or selected by the standard installer.
+          $iso = 'build/Release/unsupported-source.iso'
+          [IO.File]::WriteAllText($iso, 'synthetic media - must remain untouched')
+          try {
+            & $exe --install-only
+            if ($LASTEXITCODE -ne 2 -or
+                (Test-Path build/Release/game/rayman2.exe) -or
+                (Test-Path build/Release/state/.rayman2fix-cd-files.tsv) -or
+                !(Select-String -Path build/Release/Rayman2Fix_installer.log -SimpleMatch 'edition_policy=gog-only') -or
+                !(Select-String -Path build/Release/Rayman2Fix_installer.log -SimpleMatch 'AUTO: no installed game or recognized GOG offline setup') -or
+                (Get-Content $iso -Raw) -cne 'synthetic media - must remain untouched') {
+              throw 'Standard GOG-only installation must ignore adjacent CD images'
+            }
+          } finally {
+            Remove-Item -LiteralPath $iso
+          }
           & $exe --inspect test.iso
           if ($LASTEXITCODE -ne 2) { throw 'Missing/unsupported ISO must fail with a log' }
           if (!(Test-Path build/Release/Rayman2Fix_inspect.log) -or
@@ -294,7 +310,7 @@ jobs:
           & $exe --extract test.iso
           if ($LASTEXITCODE -ne 2) { throw 'Legacy --extract must be refused' }
           & $exe --install-only --verbose
-          if ($LASTEXITCODE -ne 2) { throw 'No-disc --install-only must refuse safely' }
+          if ($LASTEXITCODE -ne 2) { throw 'No-source --install-only must refuse safely' }
           if (!(Select-String -Path build/Release/Rayman2Fix_installer.log -Pattern 'INSTALL-ONLY|COMMAND: name=--install-only')) {
             throw '--install-only --verbose was not parsed'
           }
@@ -338,7 +354,7 @@ jobs:
             throw 'Embedded user guide missing clean-layout/receipt instructions'
           }
           if (Test-Path package-smoke/state) {
-            throw 'No-CD bootstrap must not create state/ before verification'
+            throw 'No-media bootstrap must not create state/ before verification'
           }
           if (!(Test-Path package-smoke/docs/build-info.txt) -or
               (Test-Path package-smoke/build-info.txt)) {
