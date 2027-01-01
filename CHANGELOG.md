@@ -6,6 +6,7 @@
 - Configurable VSync (enabled by default), independent of the FPS cap.
 - Configurable loading-screen pacing (1500 ms by default), with a fresh keyboard or gamepad press to skip extra pacing.
 - Bounded frame-timing and loading-art diagnostics in normal logged sessions.
+- The game log now includes the launcher's Windows/Wine and hardware summary for the same session.
 - Support for GOG offline installers using embedded, pinned innoextract 1.9, with independent executable approval, edition-specific SHA-256 receipts and shared runtime deployment.
 - SDL3 3.4.20 x86, automatic controller handover, native input integration and keyboard coexistence.
 - Integrated Controls pages in startup and pause Options, with localized enchanted controller diagrams and live physical-input highlights.

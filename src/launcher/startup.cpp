@@ -630,12 +630,21 @@ void Startup::initialize(bool provision_files) {
     }
 }
 
+void Startup::log_system_info(const std::string& line) {
+    log(line);
+    if (logging_enabled_) {
+        runtime_system_info_ += line;
+        runtime_system_info_ += '\n';
+    }
+}
+
 void Startup::prepare_runtime_log() {
     if (!logging_enabled_) return;
     std::ofstream out(runtime_log_path_, std::ios::binary | std::ios::trunc);
     if (!out) throw std::runtime_error("cannot create Rayman2Fix.log");
     out << "RUNTIME-SESSION: fix.dll and GameFrame diagnostics; "
            "installer=Rayman2Fix_installer.log\n";
+    out << runtime_system_info_;
     out.close();
     if (!out) throw std::runtime_error("cannot initialize Rayman2Fix.log");
 }

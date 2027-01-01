@@ -302,6 +302,7 @@ int main() {
             {
                 r2fix::Startup first(test_root/"Rayman2Fix.exe");
                 first.initialize();
+                r2fix::log_system_inventory(first);
                 check(contents(ini).find("Log=1")!=std::string::npos &&
                       contents(ini).find("auto-disable logs after first successful verified game run")!=
                           std::string::npos,
@@ -317,6 +318,35 @@ int main() {
                 first.prepare_runtime_log();
                 const auto installer_before=contents(install_log);
                 const auto runtime_before=contents(runtime_log);
+                const std::string banner = "RUNTIME-SESSION: fix.dll and GameFrame diagnostics; "
+                                           "installer=Rayman2Fix_installer.log\n";
+                check(runtime_before.find(banner + "SYS-OS: ") == 0 &&
+                      runtime_before.find("INSTALL-ONLY:") == std::string::npos &&
+                      runtime_before.find("SYS-CONTROLLER:") == std::string::npos,
+                      "only the system summary follows the runtime banner");
+                const auto summary = runtime_before.substr(banner.size());
+                check(installer_before.find(summary) != std::string::npos,
+                      "game log reuses the current installer inventory verbatim");
+#ifdef _WIN32
+                for (const char* key : {"SYS-OS: runtime=", "SYS-OS: Win32=", "SYS-WINE: ",
+                                        "SYS-HOST: OS=", "SYS-CPU: model=", "SYS-RAM: ",
+                                        "SYS-DISPLAYS: "}) {
+                    check(summary.find(key) != std::string::npos,
+                          "missing Windows system inventory field in game log");
+                }
+                // A headless adapter may not expose a driver via D3D9.
+                for (const char* key : {"SYS-DISPLAY: ", "SYS-GPU: ", "SYS-GRAPHICS-DRIVER: "}) {
+                    check(installer_before.find(key) == std::string::npos ||
+                          summary.find(key) != std::string::npos,
+                          "game log must include available display and graphics diagnostics");
+                }
+#else
+                check(summary == "SYS-OS: non-Windows host test environment\n",
+                      "host tests must not report a Windows or Wine session");
+#endif
+                first.prepare_runtime_log();
+                check(contents(runtime_log) == runtime_before,
+                      "resetting the game log writes exactly one copy of the inventory");
                 check(r2fix::finish_first_session_logging(ini),
                       "successful verified session consumes one-shot logging marker");
                 check(contents(ini).find("Log=0")!=std::string::npos &&
@@ -345,6 +375,7 @@ int main() {
             {
                 r2fix::Startup next(test_root/"Rayman2Fix.exe");
                 next.initialize();
+                next.log_system_info("SYS-OS: must not replace the first session");
                 next.prepare_runtime_log();
                 next.log("MUST-NOT-APPEND-WHEN-SILENT");
                 check(!next.logging_enabled() &&

@@ -72,35 +72,35 @@ void log_os(Startup& s) {
     auto wine = reinterpret_cast<WineVersion>(ntdll ? GetProcAddress(ntdll, "wine_get_version") : nullptr);
     auto host = reinterpret_cast<WineHost>(ntdll ? GetProcAddress(ntdll, "wine_get_host_version") : nullptr);
     const bool is_wine = wine != nullptr;
-    s.log(std::string("SYS-OS: runtime=") + (is_wine ? "Wine" : "Windows native"));
+    s.log_system_info(std::string("SYS-OS: runtime=") + (is_wine ? "Wine" : "Windows native"));
     OSVERSIONINFOW info{};
     info.dwOSVersionInfoSize = sizeof(info);
     if (rtl && rtl(&info) == 0) {
         const std::string label = info.dwMajorVersion == 10 && info.dwBuildNumber >= 22000
             ? "Windows 11-compatible" : "Win32 OS";
-        s.log("SYS-OS: Win32=" + t(info.dwMajorVersion) + "." + t(info.dwMinorVersion) +
+        s.log_system_info("SYS-OS: Win32=" + t(info.dwMajorVersion) + "." + t(info.dwMinorVersion) +
               " build=" + t(info.dwBuildNumber) + " label=" + label +
               (is_wine ? " (Wine-emulated, not host OS)" : ""));
-    } else s.log("SYS-OS: Win32=Unavailable");
+    } else s.log_system_info("SYS-OS: Win32=Unavailable");
     if (is_wine) {
-        s.log("SYS-WINE: version=" + safe(wine()));
+        s.log_system_info("SYS-WINE: version=" + safe(wine()));
         const char* name = nullptr;
         const char* release = nullptr;
         if (host) host(&name, &release);
-        s.log("SYS-HOST: OS=" + safe(name) + " kernel=" + safe(release) +
+        s.log_system_info("SYS-HOST: OS=" + safe(name) + " kernel=" + safe(release) +
               " (reported by Wine)");
         const bool steam = env_exists(L"STEAM_COMPAT_DATA_PATH") ||
                            env_exists(L"STEAM_COMPAT_TOOL_PATHS") ||
                            env_exists(L"PROTON_VERSION");
-        s.log(std::string("SYS-PROTON: environment_hint=") + (steam ? "yes" : "none") +
+        s.log_system_info(std::string("SYS-PROTON: environment_hint=") + (steam ? "yes" : "none") +
               " version=" + (steam ? env_label(L"PROTON_VERSION") : "Unavailable") +
               " (environment hint only, not verified)");
-        s.log("SYS-DESKTOP: DE=" + env_label(L"XDG_CURRENT_DESKTOP") +
+        s.log_system_info("SYS-DESKTOP: DE=" + env_label(L"XDG_CURRENT_DESKTOP") +
               " session=" + env_label(L"XDG_SESSION_TYPE") + " (environment hints)");
     } else {
-        s.log("SYS-WINE: not detected");
-        s.log("SYS-PROTON: not detected");
-        s.log("SYS-HOST: OS=Windows native");
+        s.log_system_info("SYS-WINE: not detected");
+        s.log_system_info("SYS-PROTON: not detected");
+        s.log_system_info("SYS-HOST: OS=Windows native");
     }
 }
 
@@ -119,7 +119,7 @@ void log_cpu(Startup& s) {
     }
     SYSTEM_INFO cpu{};
     GetSystemInfo(&cpu);
-    s.log("SYS-CPU: model=" + safe_w(model) +
+    s.log_system_info("SYS-CPU: model=" + safe_w(model) +
           " logical_processors=" + t(cpu.dwNumberOfProcessors));
     DWORD required = 0;
     unsigned physical = 0;
@@ -134,18 +134,18 @@ void log_cpu(Startup& s) {
                 if (entries[i].Relationship == RelationProcessorCore) ++physical;
         }
     }
-    s.log("SYS-CPU: physical_cores=" + (physical ? t(physical) : "Unavailable"));
+    s.log_system_info("SYS-CPU: physical_cores=" + (physical ? t(physical) : "Unavailable"));
     MEMORYSTATUSEX ram{};
     ram.dwLength = sizeof(ram);
     if (GlobalMemoryStatusEx(&ram))
-        s.log("SYS-RAM: total_MiB=" + std::to_string(ram.ullTotalPhys / 1048576) +
+        s.log_system_info("SYS-RAM: total_MiB=" + std::to_string(ram.ullTotalPhys / 1048576) +
               " available_MiB=" + std::to_string(ram.ullAvailPhys / 1048576) +
               " (Win32-reported, possibly Wine-emulated)");
-    else s.log("SYS-RAM: Unavailable");
+    else s.log_system_info("SYS-RAM: Unavailable");
 }
 
 void log_screens(Startup& s) {
-    s.log("SYS-DISPLAYS: count=" + t(GetSystemMetrics(SM_CMONITORS)) +
+    s.log_system_info("SYS-DISPLAYS: count=" + t(GetSystemMetrics(SM_CMONITORS)) +
           " primary=" + t(GetSystemMetrics(SM_CXSCREEN)) + "x" +
           t(GetSystemMetrics(SM_CYSCREEN)) + " virtual=" +
           t(GetSystemMetrics(SM_CXVIRTUALSCREEN)) + "x" +
@@ -167,7 +167,7 @@ void log_screens(Startup& s) {
             info += " resolution=" + t(mode.dmPelsWidth) + "x" + t(mode.dmPelsHeight) +
                     " refresh_Hz=" + t(mode.dmDisplayFrequency);
         else info += " resolution=Unavailable";
-        s.log(info);
+        s.log_system_info(info);
     }
 }
 
@@ -177,14 +177,14 @@ void log_gpu(Startup& s) {
     auto factory = reinterpret_cast<Factory>(module ? GetProcAddress(module, "Direct3DCreate9") : nullptr);
     IDirect3D9* api = factory ? factory(D3D_SDK_VERSION) : nullptr;
     if (!api) {
-        s.log("SYS-GPU: D3D9 adapter=Unavailable");
-        s.log("SYS-GRAPHICS-DRIVER: unavailable (Windows cannot report Linux Mesa driver)");
+        s.log_system_info("SYS-GPU: D3D9 adapter=Unavailable");
+        s.log_system_info("SYS-GRAPHICS-DRIVER: unavailable (Windows cannot report Linux Mesa driver)");
     } else {
         const UINT count = api->GetAdapterCount();
         for (UINT i = 0; i < count && i < 8; ++i) {
             D3DADAPTER_IDENTIFIER9 id{};
             if (FAILED(api->GetAdapterIdentifier(i, 0, &id))) continue;
-            s.log("SYS-GPU: adapter=" + t(i) + " model=" + safe(id.Description) +
+            s.log_system_info("SYS-GPU: adapter=" + t(i) + " model=" + safe(id.Description) +
                   " vendor=0x" + [&]() {
                       char code[20]{};
                       snprintf(code, sizeof(code), "%04lX", static_cast<unsigned long>(id.VendorId));
@@ -194,7 +194,7 @@ void log_gpu(Startup& s) {
                 std::to_string(LOWORD(id.DriverVersion.HighPart)) + "." +
                 std::to_string(HIWORD(id.DriverVersion.LowPart)) + "." +
                 std::to_string(LOWORD(id.DriverVersion.LowPart));
-            s.log("SYS-GRAPHICS-DRIVER: adapter=" + t(i) +
+            s.log_system_info("SYS-GRAPHICS-DRIVER: adapter=" + t(i) +
                   " module=" + safe(id.Driver) + " version=" + driver_version +
                   " (D3D9 reported; may be Wine/DXVK, not host Mesa)");
         }
@@ -281,7 +281,7 @@ void log_system_inventory(Startup& s) {
     log_gpu(s);
     log_gamepads(s);
 #else
-    s.log("SYS-OS: non-Windows host test environment");
+    s.log_system_info("SYS-OS: non-Windows host test environment");
     s.log("SYS-INFO: Windows/Wine hardware details available in Windows x86 launcher only");
 #endif
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
