@@ -2,7 +2,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
+#include <utility>
 
 namespace r2fix {
 
@@ -21,6 +23,13 @@ public:
     // A direct unchecked launch must not deploy/repair DLLs or create config files.
     void initialize(bool provision_files = true);
     void set_verbose(bool enabled) noexcept { verbose_ = enabled; }
+    bool verbose() const noexcept { return verbose_; }
+    void set_install_console(std::function<void(bool)> toggle) {
+        install_console_ = std::move(toggle);
+    }
+    void show_install_console(bool visible) const {
+        if (install_console_) install_console_(visible);
+    }
     void set_direct_level(const std::string& value) { direct_level_=value; }
     const std::string& direct_level() const noexcept { return direct_level_; }
     void log(const std::string& line);
@@ -33,6 +42,7 @@ public:
 private:
     std::filesystem::path root_, game_dir_, ini_path_, log_path_, runtime_log_path_;
     std::ofstream log_stream_;
+    std::function<void(bool)> install_console_;
     std::string runtime_system_info_;
     std::string direct_level_;
     bool logging_enabled_ = true;

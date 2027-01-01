@@ -1,8 +1,6 @@
 #include "rayman2fix/video_navigation_input.hpp"
 #include "rayman2fix/video_navigation_input_policy.hpp"
 #include "rayman2fix/standalone_video_page.hpp"
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <atomic>
 #include <cstdint>

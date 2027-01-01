@@ -46,9 +46,15 @@ Windows x86 executable.
 
 Use a clean directory: no automatic migration of older installation layouts.
 The approved original game executable and source installer files are retained.
-Subsequent normal launches use the existing installation and verify its local
-receipt and executable. The graphical launch hides its own private console;
-a terminal or `--verbose` remains available for progress and diagnostics.
+On first installation the console shows the selected GOG setup, the space
+needed, extraction, copying and verification. It reports file counts, sizes
+and sample filenames even with `Log=0`. Use `--verbose` for every reported
+file. If a BIN cannot be opened, the console identifies the part requested
+by the extractor. The original setup files are never modified.
+
+The launcher hides its own private console before starting the game.
+Existing terminals stay open. Subsequent launches verify the local receipt
+and executable without repeating installation progress.
 
 ## Compatibility
 

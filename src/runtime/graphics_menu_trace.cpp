@@ -2,8 +2,6 @@
 // 9bae484bd84a4afad8d4e7b1bb30a85ce1ce2367f8451463696eabab28a72713.
 // The original 676352-byte CD EXE has a different SizeOfImage and is NOT the
 // executable launched by the verified Rayman2Fix path. Research build ONLY.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <atomic>
 #include <cstdint>

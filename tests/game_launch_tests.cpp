@@ -36,6 +36,23 @@ int main(int argc, char** argv) {
     const auto root=launcher_root/"game";
     fs::create_directories(root);
     try {
+        {
+            const auto file = launcher_root / "settings.ini";
+            write(file, "\xef\xbb\xbf[Debug]\r\nLog=0\r\nLog=1\r\n"
+                        "[graphics]\r\nAspectRatio=Auto\r\nVSYNC=0\r\n"
+                        "[Graphics]\r\n AspectRatio = 4:3 \r\nFPSLimit=120\r\n"
+                        "[Features]\r\nGamepadVibration=0\r\n");
+            const r2fix::IniSettings first(file);
+            write(file, "[Graphics]\nFPSLimit=60\n");
+            check(first.get("Debug","Log")=="0" &&
+                  r2fix::configured_aspect_ratio_is_4_3(first) &&
+                  !r2fix::configured_vsync(first) && !r2fix::configured_gamepad_vibration(first) &&
+                  r2fix::configured_fps_limit(first)==120,
+                  "one consistent INI snapshot, BOM, repeated keys and case-insensitive options");
+            check(r2fix::configured_fps_limit(file)==60 && r2fix::configured_vsync(file) &&
+                  !r2fix::configured_aspect_ratio_is_4_3(file),
+                  "a new snapshot must pick up edits and restore defaults");
+        }
         // The single public option enables both skips by default.
         {
             const auto ini=launcher_root/"Rayman2Fix.ini";

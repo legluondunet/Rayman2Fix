@@ -221,14 +221,32 @@ thread_local! {
 fn background_pixel(p:&[u8],q:&[u8],quant:Quant)->bool {
     p[3]==255 && safe_recover(p,q,quant)
 }
-fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant)->(Option<Vec<u8>>,usize,usize) {
+// Filtering needs the decisions from the original RGBA pixels before
+// colour recovery. Record them in the recovery pass, only when requested.
+#[derive(Default)]
+struct OverlayMask {
+    background: Vec<bool>,
+    nonopaque: usize,
+}
+fn recover_pixels(frame:&[u8],src:&[u8],quant:Quant, mut mask:Option<&mut OverlayMask>)
+    ->(Option<Vec<u8>>,usize,usize) {
+    if let Some(m)=mask.as_deref_mut() {
+        m.background.clear();
+        m.nonopaque=0;
+    }
     if frame.len()/4 != src.len()/3 || frame.len()%4!=0 || src.len()%3!=0 {
         return (None,0,0);
     }
+    if let Some(m)=mask.as_deref_mut() {m.background.reserve(frame.len()/4);}
     let mut out=frame.to_vec();
     let (mut matched,mut changed)=(0,0);
     for ((p,q),dst) in frame.chunks_exact(4).zip(src.chunks_exact(3)).zip(out.chunks_exact_mut(4)) {
-        if !background_pixel(p,q,quant) {continue;}
+        let background=background_pixel(p,q,quant);
+        if let Some(m)=mask.as_deref_mut() {
+            m.background.push(background);
+            m.nonopaque+=(p[3]!=255) as usize;
+        }
+        if !background {continue;}
         matched+=1;
         if p[..3]!=q[..3] { dst[..3].copy_from_slice(q); changed+=1; }
     }
@@ -340,9 +358,13 @@ fn linear_taps(src:usize,dst:usize)->Vec<(usize,usize,f32)> {
 // input pixels is not an authenticated background pixel. In particular,
 // never run a negative-lobe filter over progress bar or unknown graphics.
 fn retain_native_overlay(out:&mut [u8],native:&[u8],mask:&[bool],sw:usize,sh:usize,dw:usize,dh:usize)->usize {
+    // Every bilinear footprint touches two rows, possibly the same one
+    // at the lower edge. Both must be entirely background to skip a row.
+    let clean:Vec<_>=mask.chunks_exact(sw).map(|row|row.iter().all(|&v|v)).collect();
     let xs=linear_taps(sw,dw); let ys=linear_taps(sh,dh);
     let mut count=0;
     for (y,&(y0,y1,fy)) in ys.iter().enumerate() {
+        if clean[y0] && clean[y1] {continue;}
         for (x,&(x0,x1,fx)) in xs.iter().enumerate() {
             let ids=[y0*sw+x0,y0*sw+x1,y1*sw+x0,y1*sw+x1];
             if ids.iter().all(|&i|mask[i]) {continue;}
@@ -412,6 +434,10 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
         }}
         return (None,format!("{detail} restore=native reason=guard samples={}",pairs.join(";")),(w,h),None);
     }
+    let filter=image_filter();
+    let size=output_size(ow,oh);
+    let mut overlay=(filter!=ImageFilter::Original && mode==Scale::RetailBilinearFloor && size.is_some())
+        .then(OverlayMask::default);
     let (out,matched,changed)=SCALED.with(|cell| {
         let mut cache=cell.borrow_mut();
         if !cache.as_ref().is_some_and(|c|c.index==i && c.flip==flip && c.mode==mode) {
@@ -419,28 +445,19 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
             for y in 0..FH {for x in 0..FW {rgb.extend(source_pixel(&art[i].rgb,x,y,flip,mode));}}
             *cache=Some(Scaled{index:i,flip,mode,rgb});
         }
-        recover_pixels(rgba,&cache.as_ref().unwrap().rgb,quant)
+        recover_pixels(rgba,&cache.as_ref().unwrap().rgb,quant,overlay.as_mut())
     });
     let startup_logo=out.as_ref().map(|_|art[i].name.eq_ignore_ascii_case("UbiSoft.gf"));
     let route=if out.is_some() {"rgb24"} else {"native"};
     let report=format!("{detail} restore={route} matched_pixels={matched} changed_pixels={changed}");
-    let filter=image_filter();
     let fallback=if filter==ImageFilter::Original {"disabled"}
     else if mode!=Scale::RetailBilinearFloor {"unverified-scaler"}
     else if out.is_none() {"recovery-guard"}
-    else if output_size(ow,oh).is_none() {"unsupported-output"}
+    else if size.is_none() {"unsupported-output"}
     else {
         let native=out.as_ref().unwrap();
-        let (dw,dh)=output_size(ow,oh).unwrap();
-        // Alpha is part of the native overlay, not a global eligibility
-        // condition. The existing recovery already excludes nonopaque pixels.
-        let mask=SCALED.with(|cell| {
-            let cache=cell.borrow();
-            cache.as_ref().filter(|c|c.index==i && c.flip==flip && c.mode==mode)
-                .map(|c|rgba.chunks_exact(4).zip(c.rgb.chunks_exact(3))
-                    .map(|(p,q)|background_pixel(p,q,quant)).collect::<Vec<_>>())
-        });
-        if let Some(mask)=mask {
+        let (dw,dh)=size.unwrap();
+        if let Some(OverlayMask{background:mask,nonopaque})=overlay {
             // Keep the existing whole-frame recovery threshold and verify
             // that the compositing mask agrees with that exact count.
             if mask.len()==FW*FH && mask.iter().filter(|&&v|v).count()==matched {
@@ -452,7 +469,6 @@ pub fn restore(rgba:&[u8],w:u32,h:u32,allow:bool,ow:u32,oh:u32)->(Option<Vec<u8>
                     cache.as_ref().unwrap().rgba.clone()
                 });
                 let count=retain_native_overlay(&mut filtered,native,&mask,FW,FH,dw,dh);
-                let nonopaque=rgba.chunks_exact(4).filter(|p|p[3]!=255).count();
                 return (Some(filtered),format!("{report} filter={filter:?} target={dw}x{dh} native_overlay_pixels={count} native_nonopaque={nonopaque}"),(dw as u32,dh as u32),startup_logo);
             }
         }
@@ -498,11 +514,16 @@ pub struct Delta {pub x0:usize,pub y0:usize,pub x1:usize,pub y1:usize,pub pixels
 pub fn frame_delta(a:&[u8],b:&[u8],w:usize,h:usize)->Option<Delta> {
     if w==0 || h==0 || w.checked_mul(h)?.checked_mul(4)?!=a.len() || a.len()!=b.len(){return None;}
     let mut d=Delta{x0:w,y0:h,x1:0,y1:0,pixels:0};
-    for (i,(p,q)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
-        if p==q {continue;}
-        let (x,y)=(i%w,i/w);
-        d.x0=d.x0.min(x);d.y0=d.y0.min(y);
-        d.x1=d.x1.max(x+1);d.y1=d.y1.max(y+1);d.pixels+=1;
+    // Progress typically changes a narrow strip. Compare the rest of the
+    // image a row at a time instead of checking every RGBA pixel in Rust.
+    for (y,(row_a,row_b)) in a.chunks_exact(w*4).zip(b.chunks_exact(w*4)).enumerate() {
+        if row_a==row_b {continue;}
+        d.y0=d.y0.min(y);
+        d.y1=y+1;
+        for (x,(p,q)) in row_a.chunks_exact(4).zip(row_b.chunks_exact(4)).enumerate() {
+            if p==q {continue;}
+            d.x0=d.x0.min(x);d.x1=d.x1.max(x+1);d.pixels+=1;
+        }
     }
     (d.pixels>0).then_some(d)
 }
@@ -554,13 +575,19 @@ mod tests {
         }
         frame[0..4].copy_from_slice(&[255,0,0,255]); // progress bar
         frame[4..8].copy_from_slice(&[80,100,160,0]); // unwritten
-        let (out,matched,changed)=recover_pixels(&frame,&src,Quant::Shift);
+        let mut mask=OverlayMask::default();
+        let (out,matched,changed)=recover_pixels(&frame,&src,Quant::Shift,Some(&mut mask));
+        assert_eq!(mask.nonopaque,1);
+        assert_eq!(mask.background.len(),100);
+        assert_eq!(&mask.background[..2],&[false,false]);
+        assert!(mask.background[2..].iter().all(|&v|v));
+        assert_eq!(recover_pixels(&frame,&src,Quant::Shift,None),(out.clone(),matched,changed));
         let out=out.unwrap();
         assert_eq!((matched,changed),(98,98));
         assert_eq!(&out[..8],&frame[..8]);
         assert_eq!(&out[8..12],&[85,103,166,255]);
         for i in 0..20 {frame[i*4..i*4+4].copy_from_slice(&[255,0,0,255]);}
-        assert!(recover_pixels(&frame,&src,Quant::Shift).0.is_none());
+        assert!(recover_pixels(&frame,&src,Quant::Shift,None).0.is_none());
     }
     #[test] fn native_delta_exclusive_bounds_and_union() {
         let a=vec![0;8*6*4];let mut b=a.clone();
@@ -588,8 +615,8 @@ mod tests {
         assert!(!safe_recover(&[255,0,0,255],&[128,128,128],Quant::NormalizedFloor));
         let src=vec![128;100*3];
         let frame=[123,125,123,255].repeat(100);
-        assert!(recover_pixels(&frame,&src,Quant::Shift).0.is_none());
-        assert_eq!(recover_pixels(&frame,&src,Quant::NormalizedFloor).2,100);
+        assert!(recover_pixels(&frame,&src,Quant::Shift,None).0.is_none());
+        assert_eq!(recover_pixels(&frame,&src,Quant::NormalizedFloor,None).2,100);
     }
     #[test] fn filter_bounds_and_constant_color() {
         assert_eq!(parse_filter("Bicubic"),ImageFilter::Bicubic);
@@ -635,6 +662,29 @@ mod tests {
         assert_eq!(&out[..4],&[200,0,0,255]);
         assert_eq!(&out[(1*4+1)*4..][..4],&[113,0,0,255]);
         assert_eq!(&out[(3*4+3)*4..][..4],&[99,99,99,255]);
+    }
+    #[test] fn overlay_rows_preserve_all_bilinear_footprints() {
+        // Every combination of background/overlay on a 3x3 image,
+        // including both border rows and a fractional upscale.
+        let src=[100u8,120,160,127].repeat(9);
+        let xs=linear_taps(3,5);
+        let ys=linear_taps(3,7);
+        for bits in 0..512 {
+            let mask:Vec<bool>=(0..9).map(|i| bits & (1<<i)!=0).collect();
+            let mut out=[9u8,10,11,255].repeat(35);
+            let mut expected=out.clone();
+            let mut count=0;
+            for (y,&(y0,y1,_)) in ys.iter().enumerate() {
+                for (x,&(x0,x1,_)) in xs.iter().enumerate() {
+                    if !(mask[y0*3+x0] && mask[y0*3+x1] && mask[y1*3+x0] && mask[y1*3+x1]) {
+                        expected[(y*5+x)*4..][..4].copy_from_slice(&src[..4]);
+                        count+=1;
+                    }
+                }
+            }
+            assert_eq!(retain_native_overlay(&mut out,&src,&mask,3,3,5,7),count);
+            assert_eq!(out,expected);
+        }
     }
     #[test] fn retail_bilinear_exact_weights_and_floor() {
         let mut rgb=vec![0;W*H*3];

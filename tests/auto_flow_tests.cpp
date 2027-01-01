@@ -870,8 +870,13 @@ int main() {
         write(root / "mods" / "textures" / "logo.rgba", "NEW-HD-LOGO");
         write(root / "mods" / "textures" / "custom.rgba", "USER-IMAGE");
         auto automatic_failure = r2fix::AutomaticFailure::none;
+        std::vector<bool> visibility;
+        app.set_install_console([&](bool show) { visibility.push_back(show); });
         check(r2fix::run_automatic(app, false, &automatic_failure) == 2,
               "no game or image must report missing media, not success");
+        check(visibility == std::vector<bool>{true},
+              "first-install diagnostics stay visible on missing media");
+        app.set_install_console({});
         check(automatic_failure == r2fix::AutomaticFailure::missing_source,
               "missing-media dialog reason is distinct from other failures");
         check(std::string(r2fix::automatic_failure_message(automatic_failure)).find("GOG") != std::string::npos &&
@@ -880,6 +885,38 @@ int main() {
               "missing media message explains the required setup files; no failure has no dialog");
         check(!fs::exists(root / "game" / "rayman2.exe"),
               "missing media must not mark game installed");
+
+        // A bad GOG receipt must stop the automatic path before config
+        // repair or starting a child, even if a game executable is present.
+        {
+            const auto temp = root / "failed-gog-check";
+            const auto installed = temp / "game";
+            fs::create_directories(installed);
+            fs::create_directories(temp / "state");
+            r2fix::Startup instance(temp / "Rayman2Fix.exe");
+            visibility.clear();
+            instance.set_install_console([&](bool show) { visibility.push_back(show); });
+            write(installed / "rayman2.exe", "invalid game");
+            write(installed / "ubi.ini", "[Rayman2]\r\nLanguage=French\r\n");
+            write(temp / "state" / ".rayman2fix-gog-files.tsv",
+                  "RAYMAN2FIX-GOG-FILES\t1\nPRODUCT\t1207658940\n");
+            const auto original = contents(installed / "ubi.ini");
+            for (const bool install_only : {false, true}) {
+                check(r2fix::run_automatic(instance, install_only, &automatic_failure) == 2 &&
+                      automatic_failure == r2fix::AutomaticFailure::verification &&
+                      contents(installed / "ubi.ini") == original,
+                      "invalid GOG receipt stops before configuration and launch");
+            }
+            check(visibility.empty(), "existing installations never show first-install progress");
+            check(r2fix::synchronize_rayman2_ubi_ini(installed,instance),
+                  "first synchronization reports a config write");
+            check(!r2fix::synchronize_rayman2_ubi_ini(installed,instance) &&
+                  contents(installed / "ubi.ini").find("Language=French") != std::string::npos,
+                  "identical configuration needs no second integrity pass");
+            write(installed / "ubi.ini", original);
+            check(r2fix::synchronize_rayman2_ubi_ini(installed,instance),
+                  "subsequent config repair requests another integrity check");
+        }
 
         const auto bytes = test_disc();
         {

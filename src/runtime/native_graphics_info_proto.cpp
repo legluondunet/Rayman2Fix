@@ -4,8 +4,6 @@
 // dispatcher-table slots are hooked to suppress ONLY four validated
 // video-selection script calls and one native save function call.
 // All unsupported states leave the original game unchanged.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <array>
 #include <atomic>

@@ -51,6 +51,35 @@ int main() {
             display.summary(disc, {1, disc.extract_bytes, 3, 20}, "Rayman2Fix");
         } catch (const std::exception&) { refused = true; }
         check(refused, "never show success summary for mismatched completed totals");
+        {
+            std::ostringstream normal;
+            r2fix::GogInstallConsole install(normal);
+            install.step(2, "Reading the archive...");
+            install.plan(2105, 513159399, 1059873230, 51699195904ull);
+            install.detail("checking setup.exe\x1b[2J\n");
+            install.begin(100, 100);
+            for (int i=1; i<=100; ++i) install.file("file-" + std::to_string(i) + ".dat", 1);
+            const auto progress=normal.str();
+            check(progress.find("[2/8]")!=std::string::npos &&
+                  progress.find("2105 files")!=std::string::npos &&
+                  progress.find("489.4 MiB")!=std::string::npos &&
+                  progress.find("required")!=std::string::npos &&
+                  progress.find('\x1b')==std::string::npos, "manifest and safe space report");
+            check(progress.find("file-1.dat")!=std::string::npos &&
+                  progress.find("file-2.dat")==std::string::npos &&
+                  progress.find("file-50.dat")!=std::string::npos &&
+                  progress.find("file-100.dat")!=std::string::npos &&
+                  progress.find("100%")==std::string::npos, "bounded per-phase output");
+            install.begin(2, 30);
+            install.file("first",10);
+            install.file("last",20);
+            install.restart();
+            install.file("first",10);
+            install.file("last",20);
+            install.complete();
+            check(normal.str().find("complete (100%). Verified 2 files")!=std::string::npos,
+                  "final count is the installed receipt, excluding installer extras");
+        }
         std::cout << "Extraction progress console tests passed\n";
         return 0;
     } catch (const std::exception& error) {

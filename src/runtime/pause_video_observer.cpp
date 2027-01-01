@@ -1,8 +1,6 @@
 // Bounded shared Fix.sna model observer and experimental, fail-closed
 // in-memory VIDEO page replacement. No disk assets or executable code
 // are modified. Normal gameplay and unrelated menus are untouched.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <atomic>
 #include <algorithm>

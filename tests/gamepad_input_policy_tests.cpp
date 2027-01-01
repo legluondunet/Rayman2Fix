@@ -38,7 +38,40 @@ PadSample active(PadContext context = PadContext::gameplay) {
     s.device_id = 7; s.connected = true; s.foreground = true; s.context = context;
     return s;
 }
+void check_pad_input_filters() {
+    constexpr auto jump=pad_action_bit(PadAction::jump);
+    constexpr auto skip=pad_action_bit(PadAction::skip);
+    constexpr auto pause=pad_action_bit(PadAction::pause);
+    constexpr auto left=pad_action_bit(PadAction::left);
+    constexpr auto cancel=pad_action_bit(PadAction::cancel);
+    constexpr auto confirm=pad_action_bit(PadAction::confirm);
+    for(unsigned i=0;i<138;++i) {
+        for(const auto& binding:kPadGameplayIptBindings) {
+            check(pad_ipt_candidate(PadContext::gameplay,i,binding.actions)==
+                  bool(pad_gameplay_ipt_binding(i,binding.actions)),"IPT gameplay filter");
+        }
+        check(pad_ipt_candidate(PadContext::world_map,i,jump)==(i==10 || i==21),"map IPT filter");
+        for(auto context:{PadContext::learn_cinematic,PadContext::first_cinematic}) {
+            check(pad_ipt_candidate(context,i,skip)==(i==20 || i==21),"cinematic IPT filter");
+            check(!pad_ipt_candidate(context,i,jump),"jump cannot skip cinematics");
+        }
+        check(!pad_ipt_candidate(PadContext::cinematic,i,skip),"Jail_20 has a separate route");
+        check(!pad_ipt_candidate(PadContext::gameplay,i,pause),"pause uses the keyboard route");
+    }
+    constexpr auto keys=left|pause|confirm;
+    constexpr auto race=pad_playable_scene_id("bonux");
+    static_assert(pad_keyboard_bridge_actions(PadContext::menu,0,keys)==keys);
+    static_assert(pad_keyboard_bridge_actions(PadContext::pause_menu,1,keys)==(keys|cancel));
+    static_assert(pad_keyboard_bridge_actions(PadContext::world_map,0,keys)==(left|confirm));
+    static_assert(pad_keyboard_bridge_actions(PadContext::gameplay,1,keys)==cancel);
+    static_assert(pad_keyboard_bridge_actions(PadContext::gameplay,race,keys)==
+                  (left|cancel|pad_action_bit(PadAction::bonus_start)));
+    for(auto context:{PadContext::video,PadContext::controller_info,PadContext::inactive,
+                      PadContext::first_cinematic,PadContext::learn_cinematic,PadContext::cinematic})
+        check(!pad_keyboard_bridge_actions(context,1,keys),"no generic keyboard leakage");
+}
 int main() {
+    check_pad_input_filters();
     {
         static_assert(pad_intro_impact_hold(true,PadContext::learn_cinematic,true));
         static_assert(pad_intro_impact_hold(true,PadContext::inactive,true));
@@ -2210,8 +2243,10 @@ int main() {
     const auto target=pad_action_bit(PadAction::target);
     const auto knowledge=pad_action_bit(PadAction::world_knowledge);
     const auto murphy=pad_action_bit(PadAction::murphy);
-    check(pad_gameplay_ipt_binding(10,jump) && pad_gameplay_ipt_binding(15,jump) &&
-          pad_gameplay_ipt_binding(21,jump), "South jumps, resurfaces and advances dialogue");
+    for (const unsigned index : {10u, 15u, 21u}) {
+        const auto* binding = pad_gameplay_ipt_binding(index,jump);
+        check(binding && binding->index == index, "South jumps, resurfaces and advances dialogue");
+    }
     for(unsigned index=0;index<138;++index) {
         const auto* map_binding=pad_world_map_ipt_binding(index,jump);
         check(bool(map_binding)==(index==10 || index==21),
@@ -2223,8 +2258,10 @@ int main() {
     }
     check(pad_world_map_ipt_binding(21,jump)->name_fragment=="textesuivant",
           "map dialogue uses named native action");
-    check(pad_gameplay_ipt_binding(13,target) && pad_gameplay_ipt_binding(14,target),
-          "left trigger targets or dives");
+    for (const unsigned index : {13u, 14u}) {
+        const auto* binding = pad_gameplay_ipt_binding(index,target);
+        check(binding && binding->index == index, "left trigger targets or dives");
+    }
     check(!pad_gameplay_ipt_binding(22,knowledge) && !pad_gameplay_ipt_binding(22,murphy),
           "F1 uses native keyboard only, no duplicate predicate");
     std::uint8_t f1keys[256]{};

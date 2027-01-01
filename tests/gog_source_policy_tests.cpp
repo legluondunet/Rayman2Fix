@@ -4,7 +4,9 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
+#include <thread>
 
 namespace g = r2fix::gog;
 namespace fs = std::filesystem;
@@ -12,6 +14,19 @@ static void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    if (argc == 2 && std::string(argv[1]) == "--progress-child") {
+        std::cout << "1 data/first.bin" << std::endl;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!fs::exists("progress.ack")) {
+            if (std::chrono::steady_clock::now() >= deadline) return 8;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        std::cerr << "progress stderr";
+        std::cout << "2 data/second.bin";
+        return 0;
+    }
+#endif
     if (argc == 4 && std::string(argv[1]) == "--synthetic-child") {
         std::cout << argv[2] << '|' << argv[3];
         std::cerr << "synthetic stderr";
@@ -46,6 +61,39 @@ int main(int argc, char** argv) {
         require(g::matches_executable(g::executable_size, g::executable_sha256), "game profile");
         require(!g::matches_executable(g::executable_size + 1, g::executable_sha256), "wrong size");
         require(!g::matches_executable(g::executable_size, "unknown"), "wrong hash");
+        {
+            std::ostringstream stream;
+            r2fix::GogInstallConsole console(stream, true);
+            const g::FileSizes entries{{"data/one.bin", 1}, {"data/two.bin", 2}};
+            console.begin(2, 3);
+            g::ManifestPreview preview(entries, console);
+            preview.feed("1 DaTa\\o");
+            require(stream.str().empty(), "hold partial extractor lines");
+            preview.feed("ne.bin\r\n1 data/one.bin\n9 data/two.bin\n3 unknown\n");
+            const auto first = stream.str();
+            require(first.find("1/2 files") != std::string::npos &&
+                    first.find("data/one.bin") != std::string::npos &&
+                    first.find("2/2 files") == std::string::npos &&
+                    first.find("unknown") == std::string::npos,
+                    "show only unique names and sizes from the validated manifest");
+            preview.feed(std::string(9000,'x') + "\n2 data/two.bin\r");
+            require(stream.str() == first, "oversize and partial rows do not advance progress");
+            preview.feed("\n");
+            require(stream.str().find("2/2 files") != std::string::npos &&
+                    stream.str().find("100%") == std::string::npos,
+                    "all announced files are not proof of installation");
+            const auto message = g::extraction_error("extract-and-test", {2, {},
+                "Stream error while extracting files!\r\n  error reason: could not open slice 0: "
+                "\"setup_rayman_2_(german)_(86383)-1.bin\": iostream error\r\n"});
+            require(message.find("setup_rayman_2_(german)_(86383)-1.bin") != std::string::npos &&
+                    message.find("Cannot open") != std::string::npos &&
+                    message.find("next to the GOG setup EXE") != std::string::npos,
+                    "missing slice identifies the expected BIN and where it belongs");
+            const auto other_error = g::extraction_error("list", {2, {}, "Bad checksum\x1b[2J\n"});
+            require(other_error.find("Bad checksum") != std::string::npos &&
+                    other_error.find('\x1b') == std::string::npos &&
+                    other_error.find("BIN") == std::string::npos, "keep unrelated failures distinct");
+        }
 
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto dir = fs::temp_directory_path() / ("r2fix-gog-policy-" + std::to_string(stamp));
@@ -168,6 +216,31 @@ int main(int argc, char** argv) {
                     {L"--synthetic-child"}, capture, std::chrono::seconds(5));
         } catch (const std::runtime_error&) { collision = true; }
         require(collision, "capture must not overwrite");
+
+        // The child cannot finish until stdout was observed while running.
+        const auto progress_capture = dir / "progress";
+        fs::create_directory(progress_capture);
+        std::string streamed;
+        const auto progress = g::run_verified_extractor(child, r2fix::sha256_file(child),
+            {L"--progress-child"}, progress_capture, std::chrono::seconds(15),
+            [&](std::string_view chunk) {
+                streamed.append(chunk);
+                if (streamed.back() == '\n') std::ofstream(dir / "progress.ack").put('1');
+            });
+        require(progress.exit_code == 0, "stdout delivered before extractor exit");
+        require(streamed == progress.output && progress.errors == "progress stderr",
+                "live stdout includes final bytes without duplicating output or mixing stderr");
+        require(g::parse_extraction_manifest(progress.output) ==
+                    g::FileSizes{{"data/first.bin",1},{"data/second.bin",2}},
+                "live preview preserves manifest contents");
+
+        const auto failing_capture = dir / "failing-observer";
+        fs::create_directory(failing_capture);
+        const auto intact = g::run_verified_extractor(child, r2fix::sha256_file(child),
+            {L"--synthetic-child", L"first", L"last"}, failing_capture, std::chrono::seconds(15),
+            [](std::string_view) { throw std::runtime_error("observer failed"); });
+        require(intact.exit_code == 7 && intact.output == "first|last" &&
+                intact.errors == "synthetic stderr", "preview errors leave final capture intact");
 #endif
         // Exercise extraction inventory and failure paths using only synthetic
         // files. A positive game hash cannot be fabricated for CI.

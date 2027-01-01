@@ -1,8 +1,6 @@
 // Main-menu website replacement for the owner's verified PC executable.
 // Only the exact localized handle 362 and the original SHELL32 import
 // are modified in private game-process memory. No game asset changes.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
 #include <atomic>

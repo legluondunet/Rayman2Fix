@@ -1,8 +1,6 @@
 // Research-only, passive Rayman 2 Options menu AI controller observer.
 // The native game owns every byte, script and mode; this code performs
 // bounded cross-checked ReadProcessMemory reads and never patches anything.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <algorithm>
 #include <array>

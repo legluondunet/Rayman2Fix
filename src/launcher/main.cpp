@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <cctype>
 #include <iostream>
 #include <stdexcept>
@@ -124,25 +125,34 @@ static bool is_console_handle(DWORD identifier) {
     DWORD mode = 0;
     return handle && handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode);
 }
-#endif
-
-static void hide_private_launcher_console(bool automatic, bool verbose) {
-#ifdef _WIN32
-    if (!automatic || verbose || unattended_automatic_launch()) return;
-    const HWND console = GetConsoleWindow();
-    if (!console) return;
+static bool owns_console(HWND console) {
+    if (!console || GetConsoleWindow() != console) return false;
     DWORD pids[2]{};
     const DWORD count = GetConsoleProcessList(pids, 2);
     const bool own_console = count == 1 && pids[0] == GetCurrentProcessId();
     const bool console_stdio = is_console_handle(STD_INPUT_HANDLE) &&
                               is_console_handle(STD_OUTPUT_HANDLE) &&
                               is_console_handle(STD_ERROR_HANDLE);
-    if (r2fix::should_hide_launcher_console(automatic, verbose, false, true,
-                                            count, own_console, console_stdio))
-        ShowWindow(console, SW_HIDE);
+    return r2fix::should_hide_launcher_console(true, false, false, true,
+                                              count, own_console, console_stdio);
+}
+#endif
+
+// Only ever restore a visible, private window hidden by this invocation.
+// Caller-owned terminals, redirects and hidden pseudoconsole handles stay untouched.
+static std::function<void(bool)> hide_private_launcher_console(bool automatic, bool verbose) {
+#ifdef _WIN32
+    if (!automatic || verbose || unattended_automatic_launch()) return {};
+    const HWND console = GetConsoleWindow();
+    if (!owns_console(console) || !IsWindowVisible(console) ||
+        !ShowWindow(console, SW_HIDE)) return {};
+    return [console](bool show) {
+        if (owns_console(console)) ShowWindow(console, show ? SW_SHOWNOACTIVATE : SW_HIDE);
+    };
 #else
     (void)automatic;
     (void)verbose;
+    return {};
 #endif
 }
 
@@ -232,7 +242,7 @@ static int cli(int argc, const fs::path* args) {
         // Hide only the launcher's private console before the Wine audio
         // parent prints/spawns, so it cannot remain visible behind the child
         // dialog. The guarded child independently checks its own console.
-        hide_private_launcher_console(command.empty(), verbose);
+        const auto install_console = hide_private_launcher_console(command.empty(), verbose);
 
         // Only the ordinary no-argument flow needs Wine audio.
         // Reexec BEFORE Startup.initialize so no installer logs, receipts
@@ -249,11 +259,14 @@ static int cli(int argc, const fs::path* args) {
         failure = r2fix::AutomaticFailure::startup;
         r2fix::configure_launcher_dpi_awareness();
         r2fix::Startup startup(r2fix::Startup::executable_path(args[0]));
+        startup.set_install_console(install_console);
         startup.set_verbose(verbose);
         startup.set_direct_level(direct_level);
         const bool unchecked = command == "--launch-no-verify";
         startup.initialize(!unchecked);
-        r2fix::log_system_inventory(startup);
+        // The hardware inventory is diagnostic only. Avoid loading graphics
+        // and input APIs on a silent run, but keep --verbose output.
+        if (startup.logging_enabled() || verbose) r2fix::log_system_inventory(startup);
         startup.log("COMMAND: name=" + (command.empty() ? "automatic" : command) +
                     " verbose=" + (verbose ? "1" : "0") +
                     " edition_policy=" + (installation_policy == r2fix::InstallEditionPolicy::gog_only
