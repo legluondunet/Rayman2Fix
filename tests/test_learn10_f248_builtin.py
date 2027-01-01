@@ -54,7 +54,15 @@ class BuiltinF248Guards(unittest.TestCase):
         self.assertNotIn('output.emplace_back("DisableLearn10Skip=0")',self.config)
         self.assertNotIn('output.emplace_back("DisableLearn10Skip=1")',self.config)
         self.assertIn('old_skip_learn10',self.config)
-        self.assertIn('configured_skip_learn10(startup.ini_path())',self.launch)
+        # Both switches must come from the same launch snapshot, with
+        # the no-INI fallback disabled for both.
+        self.assertRegex(self.launch,
+            r'const auto settings\s*=\s*unchecked_without_ini\s*\?\s*IniSettings\{\}\s*'
+            r':\s*IniSettings\(startup\.ini_path\(\)\)')
+        for option in ("skip_cinematics", "skip_learn10"):
+            self.assertRegex(self.launch,
+                rf'display\.{option}\s*=\s*!unchecked_without_ini\s*&&\s*'
+                rf'configured_{option}\(settings\)\s*;')
         self.assertIn('display.skip_learn10, display.remove_dialogue_backgrounds',self.launch)
         self.assertIn('skip_learn10 ? 1u : 0u',self.inject)
         self.assertIn('settings->skip_learn10>1u',self.runtime)
