@@ -42,6 +42,8 @@ bool configured_remove_cinematic_bars(const std::filesystem::path& rayman2fix_in
 bool configured_music_in_pause_menu(const std::filesystem::path& rayman2fix_ini);
 // Gamepad motor feedback defaults to enabled; buttons/axes are independent.
 bool configured_gamepad_vibration(const std::filesystem::path& rayman2fix_ini);
+// Optional butterflies near the end of The Woods of Light (learn_10).
+bool configured_dreamcast_butterflies(const std::filesystem::path& rayman2fix_ini);
 
 // Nominal loading-screen duration in milliseconds; 0 disables extra pacing.
 constexpr std::uint32_t kDefaultLoadingTransitionDuration=1500;

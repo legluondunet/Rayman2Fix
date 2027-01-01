@@ -417,6 +417,8 @@ int main() {
         app.log("LAUNCH-POSTTEST: launcher resumed");
         const auto installer_log=contents(root / "Rayman2Fix_installer.log");
         const auto runtime_log=contents(root / "Rayman2Fix.log");
+        check(installer_log.find("CONFIG: Features.DreamcastButterflies=0") != std::string::npos,
+              "fresh installation logs Dreamcast butterflies as disabled");
         check(installer_log.find("LAUNCH-PRETEST: launcher active") != std::string::npos &&
               installer_log.find("LAUNCH-POSTTEST: launcher resumed") != std::string::npos &&
               installer_log.find("RUNTIME-HUD:") == std::string::npos &&
@@ -581,8 +583,9 @@ int main() {
               contents(root / "Rayman2Fix.ini").find("RemoveCinematicBars=1") != std::string::npos &&
               contents(root / "Rayman2Fix.ini").find("MusicInPauseMenu=1") != std::string::npos &&
               contents(root / "Rayman2Fix.ini").find("GamepadVibration=1") != std::string::npos &&
+              contents(root / "Rayman2Fix.ini").find("DreamcastButterflies=0") != std::string::npos &&
               contents(root / "Rayman2Fix.ini").find("Resolution=") == std::string::npos,
-              "bootstrap has no Resolution setting and five enabled-by-default feature flags");
+              "bootstrap keeps five enabled features and Dreamcast butterflies disabled");
         write(root / "game" / "fix.dll", "BOOTSTRAP");
         write(root / "Rayman2Fix.ini",
               "[Debug]\nLog=1\n\n[Graphics]\n");
@@ -619,6 +622,8 @@ int main() {
               "ESC menu music defaults to enabled when absent");
         check(r2fix::configured_gamepad_vibration(user_ini),
               "gamepad vibration defaults to enabled when absent");
+        check(!r2fix::configured_dreamcast_butterflies(user_ini),
+              "Dreamcast butterflies default to disabled when absent");
         write(user_ini,"[Features]\nGamepadVibration=1\n");
         check(r2fix::configured_gamepad_vibration(user_ini),"explicit vibration enable works");
         write(user_ini,"[Features]\ngamepadvibration=0\n[Personal]\nName=kept\n");
@@ -638,6 +643,19 @@ int main() {
               r2fix::configured_gamepad_vibration(user_ini),"missing vibration option is migrated to default 1");
         r2fix::ensure_rayman2fix_ini_options(user_ini);
         check(contents(user_ini)==vibration_migrated,"vibration default migration is idempotent");
+        check(vibration_migrated.find("DreamcastButterflies=0\n")!=std::string::npos &&
+              !r2fix::configured_dreamcast_butterflies(user_ini),
+              "migration leaves Dreamcast butterflies disabled in existing feature sections");
+        write(user_ini,"[Features]\ndreamcastbutterflies=1\nGamepadVibration=0\n[Personal]\nName=kept\n");
+        r2fix::ensure_rayman2fix_ini_options(user_ini);
+        const auto butterflies_opt_in=contents(user_ini);
+        check(r2fix::configured_dreamcast_butterflies(user_ini) && !r2fix::configured_gamepad_vibration(user_ini) &&
+              butterflies_opt_in.find("dreamcastbutterflies=1\n")!=std::string::npos &&
+              butterflies_opt_in.find("DreamcastButterflies=0")==std::string::npos &&
+              butterflies_opt_in.find("Name=kept")!=std::string::npos,
+              "migration preserves case-insensitive butterflies opt-in and other settings");
+        r2fix::ensure_rayman2fix_ini_options(user_ini);
+        check(contents(user_ini)==butterflies_opt_in,"Dreamcast butterflies migration is idempotent");
         write(user_ini,"[Features]\nMusicInPauseMenu=1\nRemoveDialogueBackgrounds=1\nRemoveCinematicBars=1\n");
         check(r2fix::configured_music_in_pause_menu(user_ini) &&
               r2fix::configured_remove_dialogue_backgrounds(user_ini) &&
@@ -725,6 +743,17 @@ int main() {
             catch(const std::exception&){refused=true;}
             check(refused && contents(user_ini)==invalid_vibration,
                   "invalid vibration flag is rejected before rewriting the INI");
+            const auto invalid_butterflies=std::string("[Features]\nDreamcastButterflies=")+bad+"\n";
+            write(user_ini,invalid_butterflies);
+            refused=false;
+            try{(void)r2fix::configured_dreamcast_butterflies(user_ini);}
+            catch(const std::exception&){refused=true;}
+            check(refused,"invalid Dreamcast butterflies flag rejected");
+            refused=false;
+            try{r2fix::ensure_rayman2fix_ini_options(user_ini);}
+            catch(const std::exception&){refused=true;}
+            check(refused && contents(user_ini)==invalid_butterflies,
+                  "invalid Dreamcast butterflies flag is rejected before rewriting the INI");
         }
         const std::string bom="\xef\xbb\xbf";
         write(user_ini,bom+"[Debug]\r\nLog=0\r\n"
@@ -742,7 +771,8 @@ int main() {
               migrated.find("RemoveDialogueBackgrounds=1\r\n")!=std::string::npos &&
               migrated.find("RemoveCinematicBars=1\r\n")!=std::string::npos &&
               migrated.find("MusicInPauseMenu=1\r\n")!=std::string::npos &&
-              migrated.find("GamepadVibration=1\r\n")!=std::string::npos,
+              migrated.find("GamepadVibration=1\r\n")!=std::string::npos &&
+              migrated.find("DreamcastButterflies=0\r\n")!=std::string::npos,
               "existing INI migration retains BOM, CRLF, custom values");
         r2fix::ensure_rayman2fix_ini_options(user_ini);
         check(contents(user_ini)==migrated,"migration is idempotent");

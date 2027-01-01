@@ -91,9 +91,12 @@ int main(int argc, char** argv) {
             try{r2fix::ensure_rayman2fix_ini_options(ini);}catch(const std::runtime_error&){threw=true;}
             check(threw,"reject invalid VSync");
         }
-        // The manual [Debug] opt-out disables only Learn_10.
+        check(!r2fix::ChildDisplayOptions{}.dreamcast_butterflies,
+              "Dreamcast butterflies require explicit opt-in");
+        // The manual [Debug] opt-out disables only the Learn_10 skip.
         const auto ini=launcher_root/"Rayman2Fix.ini";
-        write(ini,"[Debug]\nLog=0\n[Features]\nSkipCinematics=1\n");
+        write(ini,"[Debug]\nLog=0\nDreamcastButterflies=1\n[Features]\nSkipCinematics=1\n");
+        check(!r2fix::configured_dreamcast_butterflies(ini),"Dreamcast butterflies require the Features section");
         check(r2fix::configured_skip_cinematics(ini),
               "public cinematic skip defaults to enabled");
         check(r2fix::configured_skip_learn10(ini),
@@ -130,8 +133,10 @@ int main(int argc, char** argv) {
                   "upgrade must keep debug override invisible");
         }
         write(ini,"[Debug]\nLog=0\nDisableLearn10Skip=1\n"
-                  "[Features]\nSkipCinematics=1\n");
+                  "[Features]\nSkipCinematics=1\nDreamcastButterflies=1\n");
         r2fix::ensure_rayman2fix_ini_options(ini);
+        check(r2fix::configured_dreamcast_butterflies(ini),
+              "debug skip opt-out leaves Dreamcast butterflies enabled");
         check(r2fix::configured_skip_cinematics(ini),
               "debug opt-out preserves jail_20 skip");
         check(!r2fix::configured_skip_learn10(ini),
