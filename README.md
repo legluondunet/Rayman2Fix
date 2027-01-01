@@ -14,6 +14,45 @@ own GOG offline installer for Rayman 2, including all matching BIN files.
 [![Windows x86 and Linux tests](https://github.com/legluondunet/Rayman2Fix/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/legluondunet/Rayman2Fix/actions/workflows/build.yml)
 [![Linux Wine compatible](https://img.shields.io/badge/Linux%20Wine-compatible-428b40?logo=linux&logoColor=white)](#installation)
 
+## Screenshots
+
+Screenshots from development and validation of version 1.0.0 (French game interface). Click an image to view it at full resolution.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="assets/screenshots/widescreen-hud.webp">
+        <img src="assets/screenshots/widescreen-hud.webp" alt="Rayman 2 gameplay in 16:9 with a centered 4:3 HUD and transparent dialogue" width="100%">
+      </a>
+      <br>
+      <sub><b>Widescreen gameplay</b> — 16:9 world rendering and centered 4:3 HUD</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="assets/screenshots/transparent-dialogue.webp">
+        <img src="assets/screenshots/transparent-dialogue.webp" alt="Rayman 2 forest scene in widescreen with dialogue and no opaque background" width="100%">
+      </a>
+      <br>
+      <sub><b>Dialogue presentation</b> — Original text without opaque dialogue backgrounds</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="assets/screenshots/xbox-controls.webp">
+        <img src="assets/screenshots/xbox-controls.webp" alt="Illustrated Xbox controller mapping in the Rayman2Fix Controls menu" width="100%">
+      </a>
+      <br>
+      <sub><b>Xbox controls</b> — SDL3 controller mapping</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="assets/screenshots/playstation-controls.webp">
+        <img src="assets/screenshots/playstation-controls.webp" alt="Illustrated PlayStation controller mapping in the Rayman2Fix Controls menu" width="100%">
+      </a>
+      <br>
+      <sub><b>PlayStation controls</b> — Automatic controller-specific artwork and labels</sub>
+    </td>
+  </tr>
+</table>
+
 ## Features
 
 - Automatic installation from a supported GOG offline installer, verification
