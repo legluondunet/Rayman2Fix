@@ -330,6 +330,7 @@ if(BUILD_TESTING)
     # Explicit CI smoke test against an audited absolute DLL path.
     # No link dependency on SDL3 in the launcher or game runtime yet.
     add_executable(sdl3_x86_smoke tests/sdl3_x86_smoke.cpp src/runtime/sdl_gamepads.cpp)
+    target_compile_definitions(sdl3_x86_smoke PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(sdl3_x86_smoke PRIVATE rayman2_crypto)
     add_executable(controller_info_renderer_tests tests/controller_info_renderer_tests.cpp
       src/runtime/controller_info_renderer.cpp)
@@ -719,6 +720,7 @@ if(BUILD_TESTING)
     add_executable(test_child_process
       tests/test_child_process.cpp
       src/runtime/game_window_icon.cpp)
+    target_compile_definitions(test_child_process PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_include_directories(test_child_process PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(test_child_process PRIVATE user32)

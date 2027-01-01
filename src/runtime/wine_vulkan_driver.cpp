@@ -4,8 +4,6 @@
 // Public Vulkan ABI subset (Khronos); x86/Win32 calling conventions.
 #include "rayman2fix/wine_vulkan_driver.hpp"
 #include "rayman2fix/wine_vulkan_driver_policy.hpp"
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <cstddef>
 #include <cstdint>

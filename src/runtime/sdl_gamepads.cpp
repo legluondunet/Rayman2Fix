@@ -1,7 +1,5 @@
 #include "rayman2fix/sdl_gamepads.hpp"
 #include "rayman2fix/sha256.hpp"
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <algorithm>
 #include <cstdio>

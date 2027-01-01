@@ -1,8 +1,6 @@
 // Set the game's taskbar icon from WITHIN rayman2.exe.
 // Handles for icons created in the launcher cannot be assumed to work when
 // passed to another process's HWND under Wine. No EXE files are modified.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include "rayman2fix/game_window_icon.hpp"
 

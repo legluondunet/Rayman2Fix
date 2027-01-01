@@ -4,8 +4,6 @@
 #include "rayman2fix/standalone_video_layout_policy.hpp"
 #include "rayman2fix/video_navigation_input.hpp"
 #include "rayman2fix/wine_vulkan_driver.hpp"
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <setupapi.h>
 #include <cmath>

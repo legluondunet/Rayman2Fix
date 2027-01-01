@@ -3,8 +3,6 @@
 // both full-file SHA256 hashes first. This runtime independently checks the
 // loaded PE timestamp, image layout and exact original hook bytes.
 // Do not perform any patching under the Windows loader lock.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <intrin.h>
 #include "rayman2fix/fov_math.hpp"
