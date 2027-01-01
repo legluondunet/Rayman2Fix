@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <intrin.h>
 #include "rayman2fix/fov_math.hpp"
+#include "dreamcast_butterflies.hpp"
 #include "rayman2fix/runtime_options.hpp"
 #include "rayman2fix/options_parser_policy.hpp"
 #include "rayman2fix/sha256.hpp"
@@ -336,6 +337,7 @@ float g_hud_scale = 1.0f;
 bool g_skip_cinematics = false;
 bool g_remove_dialogue_backgrounds = false;
 bool g_remove_cinematic_bars = false;
+bool g_dreamcast_butterflies=false;
 bool g_gamepad_vibration = false; // initialized from the verified launcher payload
 std::atomic<unsigned> g_hidden_dialogue_frames{0};
 std::atomic<unsigned> g_hidden_cinematic_bars{0};
@@ -9903,6 +9905,72 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
     }
 }
 
+// The cave is rendered once on the verified engine thread. Do not rely
+// on g_current_level, which is intentionally unset with SkipCinematics=0.
+void draw_learn10_butterflies() {
+    namespace bf=r2fix::butterflies;
+    static thread_local bf::Swarm swarm{};
+    static thread_local bf::Glide glide{};
+    static thread_local unsigned reports=0;
+    static thread_local bool entered=false,drawn=false;
+    const auto base=intro_game_base();
+    if(!base || GetCurrentThreadId()!=g_game_camera_thread_id.load(std::memory_order_acquire))return;
+    char level[30]{};
+    SIZE_T got=0;
+    if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(base+kLevelNameRva),
+           level,sizeof(level),&got) || got!=sizeof(level) ||
+       !std::memchr(level,0,sizeof(level)) || !r2fix::is_first_playable_level(level) ||
+       intro_next_level_status(base)!=0) {
+        swarm={};entered=false;drawn=false;
+        return;
+    }
+    std::uint8_t pause=1;
+    if(intro_native_engine_mode(base)!=int(kIntroEnginePlaying) ||
+       !read_u8(base+0xB9BC8u,pause) || pause || !game_window_is_foreground()) {
+        swarm.suspend();return;
+    }
+    std::uint32_t ray=0;
+    float pos[3]{};
+    if(!read_u32(base+kRaymanSuperObjectRva,ray) || !read_superobject_position(ray,pos)) {
+        swarm.suspend();return;
+    }
+    const bf::Vec player{pos[0],pos[1],pos[2]};
+    if(!bf::nearby(player)) {
+        swarm={};entered=false;drawn=false;
+        return;
+    }
+    bf::Camera camera{};
+    const bool ready=bf::read_camera(base,camera);
+    const bool bound=ready && glide.bind();
+    if(!bound) {
+        if(g_log && !entered && reports<32) {
+            log_line(!ready ? "RUNTIME-BUTTERFLIES: waiting for world camera" :
+                              "RUNTIME-BUTTERFLIES: waiting for GameFrame");
+            ++reports;entered=true;
+        }
+        swarm.suspend();return;
+    }
+    const unsigned triggered=swarm.step(player,GetTickCount());
+    bf::Batch batch(glide,camera);
+    for(unsigned i=0;i<bf::cave.size();i++) {
+        if(swarm.flights[i].age>=4.6f)continue;
+        for(unsigned j=0;j<2;j++)
+            bf::mesh(bf::pose(swarm,i,j),[&](bf::Point a,bf::Point b,bf::Point c) {
+                batch.emit(a,b,c);
+            });
+    }
+    if(g_log && reports<32 && (!entered || triggered || (!drawn && batch.count))) {
+        char msg[280]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-BUTTERFLIES: learn_10 ray=(%.2f,%.2f,%.2f) trigger_mask=0x%03X triangles=%u depth=%u camera=(%.1f,%.1f,%.1f,%.1f)",
+            double(player.x),double(player.y),double(player.z),triggered,batch.count,
+            unsigned(batch.state[16]),double(camera.cx),double(camera.cy),
+            double(camera.scale_x),double(camera.scale_y));
+        log_line(msg);++reports;
+    }
+    entered=true;drawn=drawn || batch.count>0;
+}
+
 // Keep the original two-argument return/ABI and 1999 GLI flip order.
 // Poll only after the original frame flip returned, and ONLY when the
 // original camera previously identified this exact engine thread.
@@ -9912,6 +9980,7 @@ void poll_game_render_events(r2fix::RenderPollSource source) {
 int __cdecl native_frame_flip_for_intro(int first,int second) {
     const auto original=g_original_native_frame_flip;
     if(!original)return 0;
+    if(g_dreamcast_butterflies)draw_learn10_butterflies();
     const int result=original(first,second);
     // This hook was originally limited to jail_20. On the owner's
     // 17 November 4:3 test, two later source-scoped ESC Pauses
@@ -11873,7 +11942,7 @@ void install_native_2d_percent_hook() {
 // exact original entry (6-byte instruction) only after the approved
 // camera and GLI hooks are installed. Never patch unknown executables.
 void install_native_frame_flip_hook() {
-    bool needed=g_skip_cinematics || intro_landing_policy().observe();
+    bool needed=g_dreamcast_butterflies || g_skip_cinematics || intro_landing_policy().observe();
 #if RAYMAN2FIX_ESC_MUSIC_ACTIVE
     needed=needed || g_proto_enabled.load(std::memory_order_acquire);
 #endif
@@ -13135,6 +13204,7 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
     if (!r2fix::runtime_options_size_supported(settings->size) ||
         settings->magic != r2fix::kRuntimeConfigMagic ||
         !r2fix::runtime_vibration_flag_valid(*settings) ||
+        !r2fix::runtime_butterflies_flag_valid(*settings) ||
         settings->output_width < 640 || settings->output_width > 16384 ||
         settings->output_height < 480 || settings->output_height > 8640 ||
         settings->classic_4_3>1u)
@@ -13147,6 +13217,9 @@ DWORD WINAPI Rayman2Fix_Initialize(void* input) {
                                       settings->output_height);
     g_log = settings->logging != 0;
     g_gamepad_vibration=r2fix::runtime_vibration_enabled(*settings);
+    g_dreamcast_butterflies=r2fix::runtime_butterflies_enabled(*settings);
+    if(g_log && g_dreamcast_butterflies)
+        log_line("RUNTIME-BUTTERFLIES: enabled=1 level=learn_10 groups=10");
     const auto landing_policy=intro_landing_policy();
     if(g_log) {
         char line[180]{};

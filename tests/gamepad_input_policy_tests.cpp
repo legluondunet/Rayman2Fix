@@ -279,21 +279,49 @@ int main() {
         }
     }
     {
+        static_assert(kRuntimeApiVersion==4u && sizeof(RuntimeOptions)==52u);
         RuntimeOptions options{};
         options.size=kLegacyRuntimeOptionsSize;
         options.gamepad_vibration=2u; // not part of the old payload, must not be used
+        options.dreamcast_butterflies=1u;
         check(runtime_options_size_supported(options.size) && runtime_vibration_flag_valid(options) &&
               runtime_vibration_enabled(options), "legacy launcher payload defaults to enabled");
+        check(runtime_butterflies_flag_valid(options) && !runtime_butterflies_enabled(options),
+              "44-byte payload ignores butterflies");
+        options.size=kRuntimeOptionsV3Size;
+        check(runtime_options_size_supported(options.size) && !runtime_vibration_flag_valid(options) &&
+              !runtime_vibration_enabled(options), "48-byte payload rejects invalid vibration flag");
+        options.gamepad_vibration=0u;
+        check(runtime_vibration_flag_valid(options) && !runtime_vibration_enabled(options) &&
+              runtime_butterflies_flag_valid(options) && !runtime_butterflies_enabled(options),
+              "48-byte payload preserves vibration opt-out and ignores butterflies");
+        options.gamepad_vibration=1u;
+        options.dreamcast_butterflies=2u;
+        check(runtime_vibration_enabled(options) && runtime_butterflies_flag_valid(options) &&
+              !runtime_butterflies_enabled(options), "48-byte payload ignores trailing invalid data");
         options.size=sizeof(RuntimeOptions);
+        options.gamepad_vibration=2u;
         check(runtime_options_size_supported(options.size) && !runtime_vibration_flag_valid(options) &&
               !runtime_vibration_enabled(options), "new payload rejects invalid vibration flag");
+        check(!runtime_butterflies_flag_valid(options) && !runtime_butterflies_enabled(options),
+              "new payload rejects invalid Dreamcast butterflies flag");
         options.gamepad_vibration=0u;
-        check(runtime_vibration_flag_valid(options) && !runtime_vibration_enabled(options), "new payload disables motors");
+        options.dreamcast_butterflies=1u;
+        check(runtime_vibration_flag_valid(options) && !runtime_vibration_enabled(options) &&
+              runtime_butterflies_flag_valid(options) && runtime_butterflies_enabled(options),
+              "new payload enables butterflies independently of motors");
         options.gamepad_vibration=1u;
-        check(runtime_vibration_flag_valid(options) && runtime_vibration_enabled(options), "new payload enables motors");
-        options.size=40u;
-        check(!runtime_options_size_supported(options.size) && !runtime_vibration_flag_valid(options) &&
-              !runtime_vibration_enabled(options), "unsupported payload fails closed");
+        options.dreamcast_butterflies=0u;
+        check(runtime_vibration_flag_valid(options) && runtime_vibration_enabled(options) &&
+              runtime_butterflies_flag_valid(options) && !runtime_butterflies_enabled(options),
+              "new payload enables motors without butterflies");
+        options.dreamcast_butterflies=1u;
+        for(const auto size:{40u,45u,49u,51u,56u}) {
+            options.size=size;
+            check(!runtime_options_size_supported(size) && !runtime_vibration_flag_valid(options) &&
+                  !runtime_vibration_enabled(options) && !runtime_butterflies_flag_valid(options) &&
+                  !runtime_butterflies_enabled(options), "unsupported payload fails closed");
+        }
     }
     {
         static_assert([] {

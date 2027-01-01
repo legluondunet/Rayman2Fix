@@ -676,6 +676,10 @@ if(BUILD_TESTING)
   add_test(NAME guarded-native-cinematic-viewport-fill
     COMMAND cinematic_viewport_fill_tests)
 
+  add_executable(dreamcast_butterflies_tests tests/dreamcast_butterflies_tests.cpp)
+  target_include_directories(dreamcast_butterflies_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME dreamcast-butterfly-flight-and-projection COMMAND dreamcast_butterflies_tests)
+
   add_executable(screen_camera_tests tests/screen_camera_tests.cpp)
   target_include_directories(screen_camera_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME native-4-by-3-screen-world-camera COMMAND screen_camera_tests)

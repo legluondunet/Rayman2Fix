@@ -131,6 +131,11 @@ state/
   manette. `0` coupe tous les effets moteurs sans désactiver les touches
   ou sticks ; redémarrer le jeu après une modification.
 
+- `[Features] DreamcastButterflies=0` (par défaut). Passez à `1` et relancez
+  le jeu pour voir les papillons s’envoler à votre approche, au pied de la
+  paroi à escalader dans la Sylve Fraîche. Cette option fonctionne avec
+  l’installation GOG seule.
+
 - `[Features] LoadingTransitionDuration=1500` (défaut) : durée indicative
   des écrans de chargement en millisecondes, de 0 à 10000. 0 désactive
   la temporisation ajoutée. La valeur est répartie sur les 34 intervalles

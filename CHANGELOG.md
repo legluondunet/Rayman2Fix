@@ -3,6 +3,7 @@
 ## 1.0.0 — release candidate (unpublished)
 
 ### Added
+- Optional Dreamcast-inspired butterflies at the wall jump in The Woods of Light. Enable with `DreamcastButterflies=1` in `[Features]`.
 - Configurable VSync (enabled by default), independent of the FPS cap.
 - Configurable loading-screen pacing (1500 ms by default), with a fresh keyboard or gamepad press to skip extra pacing.
 - Bounded frame-timing and loading-art diagnostics in normal logged sessions.

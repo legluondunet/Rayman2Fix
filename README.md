@@ -124,6 +124,7 @@ RemoveDialogueBackgrounds=1
 RemoveCinematicBars=1
 MusicInPauseMenu=1
 GamepadVibration=1
+DreamcastButterflies=0
 LoadingTransitionDuration=1500
 ```
 
@@ -137,6 +138,7 @@ LoadingTransitionDuration=1500
 | RemoveCinematicBars | Expand recognized cinematic viewports, not 4:3 sidebars |
 | MusicInPauseMenu | Keep native level music during ESC pause |
 | GamepadVibration | 1 (default) enables gamepad vibration; 0 disables all motor feedback without affecting controller buttons or sticks. Restart the game to apply changes. |
+| DreamcastButterflies | Set to 1 to add butterflies that take flight as you approach the wall jump in The Woods of Light. Off by default. Restart after changing this setting. |
 | LoadingImageFilter | Original = previous bilinear behavior; Bicubic or Lanczos3 (default) = direct output-size interpolation of authenticated original loading art, with native progress/unknown pixels preserved via the previous linear sampling path. Unsupported frames fall back automatically. |
 | LoadingTransitionDuration | Nominal loading-screen duration in milliseconds (0–10000; 0 disables extra pacing). Default 1500 targets 1.5 seconds across native progress updates; actual loading time may differ. The authenticated first Ubisoft startup image is held for this duration after its first successful presentation, once per launch. A fresh press of Cross / A, Enter, Space or Esc skips the extra pacing for the current loading screen only. |
 | Log | 1 for diagnostics; 0 leaves existing logs untouched |

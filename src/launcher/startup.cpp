@@ -461,6 +461,8 @@ void Startup::initialize(bool provision_files) {
                "MusicInPauseMenu=1\n"
                "; 1 = enable gamepad vibrations; 0 = disable all motor feedback\n"
                "GamepadVibration=1\n"
+               "; 1 = show experimental Dreamcast butterflies near the end of The Woods of Light (learn_10)\n"
+               "DreamcastButterflies=0\n"
                "; Nominal loading-screen duration in milliseconds (0 = no extra pacing, 0..10000)\n"
                "LoadingTransitionDuration=" << kDefaultLoadingTransitionDuration << "\n";
         if (!ini) throw std::runtime_error("failed writing Rayman2Fix.ini");
@@ -601,6 +603,8 @@ void Startup::initialize(bool provision_files) {
         (have_ini && configured_music_in_pause_menu(ini_path_) ? "1" : "0"));
     log(std::string("CONFIG: Features.GamepadVibration=") +
         (!have_ini || configured_gamepad_vibration(ini_path_) ? "1" : "0"));
+    log(std::string("CONFIG: Features.DreamcastButterflies=") +
+        (have_ini && configured_dreamcast_butterflies(ini_path_) ? "1" : "0"));
     log("CONFIG: Features.LoadingTransitionDuration=" + std::to_string(have_ini ? configured_loading_transition_duration(ini_path_) : kDefaultLoadingTransitionDuration));
     log("MODS: intro_logo=" + intro_logo_asset_status(root_) +
         " path=mods/textures/logo.rgba (header-only; replacement reported by GameFrame)");
