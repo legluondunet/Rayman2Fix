@@ -371,10 +371,11 @@ if(BUILD_TESTING)
     src/launcher/presentation.cpp
     src/launcher/runtime_inject.cpp
     src/launcher/patch_install.cpp
-    src/launcher/startup.cpp)
+    src/launcher/startup.cpp
+    src/launcher/system_inventory.cpp)
   target_link_libraries(auto_flow_tests PRIVATE rayman2_disc rayman2_patch)
   if(WIN32)
-    target_link_libraries(auto_flow_tests PRIVATE shell32)
+    target_link_libraries(auto_flow_tests PRIVATE dxguid shell32)
   endif()
   if(WIN32)
     # Startup tests need the same embedded DLL resource as the real launcher.

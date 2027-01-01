@@ -24,6 +24,8 @@ public:
     void set_direct_level(const std::string& value) { direct_level_=value; }
     const std::string& direct_level() const noexcept { return direct_level_; }
     void log(const std::string& line);
+    // Keep a copy of the launcher's system summary for the next game log.
+    void log_system_info(const std::string& line);
     // Reset the dedicated DLL/game log just before an approved game launch.
     void prepare_runtime_log();
     bool has_runtime_dll() const;
@@ -31,6 +33,7 @@ public:
 private:
     std::filesystem::path root_, game_dir_, ini_path_, log_path_, runtime_log_path_;
     std::ofstream log_stream_;
+    std::string runtime_system_info_;
     std::string direct_level_;
     bool logging_enabled_ = true;
     bool verbose_ = false;

@@ -95,7 +95,10 @@ state/
   `AspectRatio=Auto` conserve le panoramique et `AspectRatio=4:3` centre
   l'image classique. `game/ubi.ini` reste une configuration interne au jeu.
 - Les journaux sont conservés à côté du lanceur, jamais dans `state/`
-  ni dans `docs/`.
+  ni dans `docs/`. L’en-tête de `Rayman2Fix.log` reprend les informations
+  détectées au démarrage (Windows natif ou Wine, système hôte, processeur,
+  mémoire, écrans, cartes et pilotes graphiques). Le code de sortie du jeu
+  figure dans `Rayman2Fix_installer.log`.
 
 ## Utilisation et options
 

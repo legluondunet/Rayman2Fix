@@ -199,8 +199,11 @@ documents the format, source and browser-download fallback.
 For unattended automatic runs, set the environment variable
 `RAYMAN2FIX_NO_DIALOG=1` to suppress modal dialogs.
 
-For troubleshooting set `[Debug] Log=1` and attach both launcher/runtime
-logs with the version-commit, Wine version, level and steps to reproduce.
+For gameplay issues, set `[Debug] Log=1` and attach `Rayman2Fix.log` with
+the level and steps to reproduce. Its header identifies native Windows or
+Wine and includes the host, CPU, memory, displays and graphics drivers
+reported at startup. For installation, launch or exit problems, also attach
+`Rayman2Fix_installer.log` if available.
 Do not upload commercial game binaries or images.
 
 ## Development and license

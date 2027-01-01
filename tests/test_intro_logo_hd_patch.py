@@ -1,10 +1,56 @@
 """Ensure optional user-supplied logo never changes unrecognized GameFrame textures."""
+import os
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from tools.gameframe.apply_intro_logo_hd import install,MODULE
 
 class PinnedIntroLogoHDTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("rustc"), "Rust compiler unavailable")
+    def test_logo_diagnostics_respect_session_logging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            game = root / "game"
+            game.mkdir()
+            source = root / "logo.rs"
+            source.write_text(MODULE + """
+fn main() {
+    for _ in 0..2 {
+        observe_source(64, 128, 11, 7);
+        observe_source(32, 32, 12, 1);
+        assert!(replacement(32, 32, 12, &[128u8; 4096]).is_none());
+    }
+}
+""", encoding="utf-8")
+            exe = root / ("logo.exe" if os.name == "nt" else "logo")
+            subprocess.run(["rustc", "--edition=2021", str(source), "-o", str(exe)], check=True)
+            log = root / "Rayman2Fix.log"
+            previous = b"previous session\r\n"
+            # Each game process reads its own logging flag once.
+            for flag in ("0", None, "invalid", "1"):
+                with self.subTest(flag=flag):
+                    env = os.environ.copy()
+                    env.pop("RAYMAN2FIX_GLIDE_PROBE", None)
+                    if flag is not None:
+                        env["RAYMAN2FIX_GLIDE_PROBE"] = flag
+                    log.unlink(missing_ok=True)
+                    subprocess.run([str(exe)], cwd=game, env=env, check=True)
+                    self.assertFalse(log.exists())
+                    log.write_bytes(previous)
+                    subprocess.run([str(exe)], cwd=game, env=env, check=True)
+                    data = log.read_bytes()
+                    if flag != "1":
+                        self.assertEqual(data, previous)
+                    else:
+                        self.assertTrue(data.startswith(previous))
+                        lines = data[len(previous):].splitlines()
+                        self.assertEqual(len(lines), 3)
+                        self.assertIn(b"renderer hook ACTIVE", lines[0])
+                        self.assertIn(b"observed source texture", lines[1])
+                        self.assertIn(b"first 32x32 format-12 source", lines[2])
+
     def fixture(self,root):
         base=pathlib.Path(root)/"wrappers/glide/src"
         (base/"render").mkdir(parents=True)

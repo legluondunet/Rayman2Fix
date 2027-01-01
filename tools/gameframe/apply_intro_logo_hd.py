@@ -40,7 +40,15 @@ fn fnv64(bytes:&[u8])->u64 {
     h
 }
 
+// The launcher may keep a previous session's log on disk when Log=0.
+// File existence alone does not authorize appending to it.
+fn logging_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("RAYMAN2FIX_GLIDE_PROBE").ok().as_deref() == Some("1"))
+}
+
 fn log_once(key:u64, msg:&str) {
+    if !logging_enabled() {return;}
     static SEEN:OnceLock<Mutex<HashSet<u64>>>=OnceLock::new();
     let Ok(mut seen)=SEEN.get_or_init(||Mutex::new(HashSet::new())).lock() else {return;};
     if !seen.insert(key) {return;}
@@ -55,6 +63,7 @@ fn log_once(key:u64, msg:&str) {
 /// and the first 32x32 / format-12 tile. Distinguishes a wrong bundle,
 /// unrecognized source, mismatched mip count and missing local atlas.
 pub fn observe_source(w:usize,h:usize,format:u32,mips:usize) {
+    if !logging_enabled() {return;}
     log_once(0x1000,&format!("renderer hook ACTIVE; first decoded texture={}x{} format={} mip_count={}; atlas path checked only on source match",w,h,format,mips));
     if w==32 && h==32 && format==12 {
         log_once(0x1001,&format!("observed source texture 32x32 format=12 mip_count={}",mips));
