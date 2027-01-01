@@ -881,6 +881,35 @@ int main() {
         check(!fs::exists(root / "game" / "rayman2.exe"),
               "missing media must not mark game installed");
 
+        // A bad GOG receipt must stop the automatic path before config
+        // repair or starting a child, even if a game executable is present.
+        {
+            const auto temp = root / "failed-gog-check";
+            const auto installed = temp / "game";
+            fs::create_directories(installed);
+            fs::create_directories(temp / "state");
+            r2fix::Startup instance(temp / "Rayman2Fix.exe");
+            write(installed / "rayman2.exe", "invalid game");
+            write(installed / "ubi.ini", "[Rayman2]\r\nLanguage=French\r\n");
+            write(temp / "state" / ".rayman2fix-gog-files.tsv",
+                  "RAYMAN2FIX-GOG-FILES\t1\nPRODUCT\t1207658940\n");
+            const auto original = contents(installed / "ubi.ini");
+            for (const bool install_only : {false, true}) {
+                check(r2fix::run_automatic(instance, install_only, &automatic_failure) == 2 &&
+                      automatic_failure == r2fix::AutomaticFailure::verification &&
+                      contents(installed / "ubi.ini") == original,
+                      "invalid GOG receipt stops before configuration and launch");
+            }
+            check(r2fix::synchronize_rayman2_ubi_ini(installed,instance),
+                  "first synchronization reports a config write");
+            check(!r2fix::synchronize_rayman2_ubi_ini(installed,instance) &&
+                  contents(installed / "ubi.ini").find("Language=French") != std::string::npos,
+                  "identical configuration needs no second integrity pass");
+            write(installed / "ubi.ini", original);
+            check(r2fix::synchronize_rayman2_ubi_ini(installed,instance),
+                  "subsequent config repair requests another integrity check");
+        }
+
         const auto bytes = test_disc();
         {
             std::ofstream out(root / "Rayman2.iso", std::ios::binary);

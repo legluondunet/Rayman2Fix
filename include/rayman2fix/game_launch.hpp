@@ -11,15 +11,15 @@
 namespace r2fix {
 
 class Startup;
+enum class AutomaticFailure;
 
 struct GameLaunchPreflight {
     bool allowed = false;
     std::string reason;
 };
 
-// Only the exact user-supplied, SHA256-approved unprotected Rayman 2
-// executable can be launched; the original protected CD EXE must remain
-// verifiably saved under rayman2.exe.bak.
+// Standalone preflight. Always verify the receipt for an installed GOG game.
+// The historical CD route also requires the approved original backup.
 GameLaunchPreflight check_game_launch(const std::filesystem::path& game_dir);
 
 struct ChildProcessResult {
@@ -64,6 +64,11 @@ ChildProcessResult run_child_process(
     const std::filesystem::path& working_directory,
     const ChildDisplayOptions& display = {},
     const std::function<void(const PresentationResult&)>& on_presentation = {});
+
+// The automatic GOG path owns the receipt check and the final preflight
+// together. No successful check can be reused by a subsequent invocation.
+int finish_gog_installation(Startup& startup, bool install_only, AutomaticFailure* failure);
+int verify_gog_installation(Startup& startup);
 
 // After a successful automatic installation/verification, try launching the
 // supported game edition. Return 2 if blocked, 1 for OS/game error.

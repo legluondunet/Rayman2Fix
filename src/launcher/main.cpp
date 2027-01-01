@@ -253,7 +253,9 @@ static int cli(int argc, const fs::path* args) {
         startup.set_direct_level(direct_level);
         const bool unchecked = command == "--launch-no-verify";
         startup.initialize(!unchecked);
-        r2fix::log_system_inventory(startup);
+        // The hardware inventory is diagnostic only. Avoid loading graphics
+        // and input APIs on a silent run, but keep --verbose output.
+        if (startup.logging_enabled() || verbose) r2fix::log_system_inventory(startup);
         startup.log("COMMAND: name=" + (command.empty() ? "automatic" : command) +
                     " verbose=" + (verbose ? "1" : "0") +
                     " edition_policy=" + (installation_policy == r2fix::InstallEditionPolicy::gog_only

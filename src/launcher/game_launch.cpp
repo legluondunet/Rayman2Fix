@@ -1,4 +1,5 @@
 #include "rayman2fix/game_launch.hpp"
+#include "rayman2fix/auto_flow.hpp"
 #include "rayman2fix/direct_level_policy.hpp"
 #include "rayman2fix/install_layout.hpp"
 #include "rayman2fix/gog_offline.hpp"
@@ -130,12 +131,29 @@ struct Handle {
 #endif
 } // namespace
 
-GameLaunchPreflight check_game_launch(const fs::path& root) {
+int verify_gog_installation(Startup& startup) {
+    const auto& root = startup.game_dir();
+    if (!gog::has_receipt(root)) {
+        startup.log("VERIFY-GOG: missing GOG receipt or unsupported installed edition");
+        std::cerr << "Rayman2Fix 1.0.0 supports verified GOG installations only. "
+                     "Use the original GOG offline installer in a separate folder.\n";
+        return 2;
+    }
+    std::string problem;
+    if (!gog::verify_receipt(root, problem)) {
+        startup.log("VERIFY-GOG: " + problem);
+        std::cerr << "GOG installation verification failed: " << problem << '\n';
+        return 2;
+    }
+    startup.log("VERIFY-GOG: local SHA256 receipt and approved executable verified");
+    return 0;
+}
+
+// Private to this translation unit. Both callers verify the GOG receipt
+// synchronously before entering the executable and renderer checks.
+static GameLaunchPreflight check_runtime(const fs::path& root, bool is_gog) {
     try {
-        if (gog::has_receipt(root)) {
-            std::string problem;
-            if (!gog::verify_receipt(root, problem))
-                return {false, "GOG receipt verification failed: " + problem};
+        if (is_gog) {
             if (!gog::shared_runtime_preflight(gog::read_pe_diagnostic(root / "rayman2.exe")))
                 return {false, "GOG shared runtime static preflight refused"};
         } else {
@@ -162,6 +180,18 @@ GameLaunchPreflight check_game_launch(const fs::path& root) {
             fs::is_symlink(root / "dll" / "snd_cpa.ini"))
             return {false, "initialized audio config is missing"};
         return {true, {}};
+    } catch (const std::exception& error) {
+        return {false, std::string("launch preflight error: ") + error.what()};
+    }
+}
+
+GameLaunchPreflight check_game_launch(const fs::path& root) {
+    try {
+        const bool is_gog = gog::has_receipt(root);
+        std::string problem;
+        if (is_gog && !gog::verify_receipt(root, problem))
+            return {false, "GOG receipt verification failed: " + problem};
+        return check_runtime(root, is_gog);
     } catch (const std::exception& error) {
         return {false, std::string("launch preflight error: ") + error.what()};
     }
@@ -350,14 +380,13 @@ ChildProcessResult run_child_process(
     (void)working_directory;
     (void)display;
     (void)on_presentation;
-    return {false, 0, 1};
+    return {false, 0, 1, {}, {}};
 #endif
 }
 
-int launch_verified_game(Startup& startup, bool verify) {
+static int launch_game(Startup& startup, bool verify, const GameLaunchPreflight& decision) {
     const auto& root = startup.game_dir();
     if (verify) {
-        const auto decision = check_game_launch(root);
         if (!decision.allowed) {
             startup.log("LAUNCH-BLOCKED: " + decision.reason);
             std::cerr << "Rayman 2 launch blocked: " << decision.reason << '\n';
@@ -376,11 +405,11 @@ int launch_verified_game(Startup& startup, bool verify) {
     const auto configured=std::make_pair(monitor.width,monitor.height);
     // No resolution setting: always use the DPI-aware physical monitor.
     // --launch-no-verify without INI falls back to automatic aspect.
-    const auto content = unchecked_without_ini ? configured
-        : render_resolution_for_display(monitor.width, monitor.height,
-            configured_aspect_ratio_is_4_3(startup.ini_path()));
+    const auto settings = unchecked_without_ini ? IniSettings{} : IniSettings(startup.ini_path());
     const bool classic_aspect=!unchecked_without_ini &&
-        configured_aspect_ratio_is_4_3(startup.ini_path());
+        configured_aspect_ratio_is_4_3(settings);
+    const auto content = unchecked_without_ini ? configured
+        : render_resolution_for_display(monitor.width, monitor.height, classic_aspect);
     if (configured.first < 640 || configured.second < 480)
         throw std::runtime_error("invalid native output size");
     ChildDisplayOptions display{};
@@ -390,24 +419,24 @@ int launch_verified_game(Startup& startup, bool verify) {
     display.output_height = content.second;
     display.classic_4_3 = classic_aspect;
     display.skip_cinematics = !unchecked_without_ini &&
-        configured_skip_cinematics(startup.ini_path());
+        configured_skip_cinematics(settings);
     display.skip_learn10 = !unchecked_without_ini &&
-        configured_skip_learn10(startup.ini_path());
+        configured_skip_learn10(settings);
     display.remove_dialogue_backgrounds = !unchecked_without_ini &&
-        configured_remove_dialogue_backgrounds(startup.ini_path());
+        configured_remove_dialogue_backgrounds(settings);
     display.remove_cinematic_bars = !unchecked_without_ini &&
-        configured_remove_cinematic_bars(startup.ini_path());
+        configured_remove_cinematic_bars(settings);
     display.music_in_pause_menu = !unchecked_without_ini &&
-        configured_music_in_pause_menu(startup.ini_path());
+        configured_music_in_pause_menu(settings);
     display.gamepad_vibration = unchecked_without_ini ||
-        configured_gamepad_vibration(startup.ini_path());
+        configured_gamepad_vibration(settings);
     display.enable_fov = true;
     display.fps_limit = unchecked_without_ini
-        ? 60u : configured_fps_limit(startup.ini_path());
-    display.vsync = unchecked_without_ini || configured_vsync(startup.ini_path());
+        ? 60u : configured_fps_limit(settings);
+    display.vsync = unchecked_without_ini || configured_vsync(settings);
     display.loading_transition_duration = unchecked_without_ini ? kDefaultLoadingTransitionDuration :
-        configured_loading_transition_duration(startup.ini_path());
-    display.loading_image_filter = unchecked_without_ini ? "Lanczos3" : configured_loading_image_filter(startup.ini_path());
+        configured_loading_transition_duration(settings);
+    display.loading_image_filter = unchecked_without_ini ? "Lanczos3" : configured_loading_image_filter(settings);
     display.skip_executable_precheck = !verify;
     if(verify)display.direct_level=startup.direct_level();
     if(!display.direct_level.empty()) {
@@ -512,5 +541,30 @@ int launch_verified_game(Startup& startup, bool verify) {
                     "[Debug] Log=0 for subsequent runs; current logs preserved");
     std::cout << "Rayman 2 exited normally.\n";
     return 0;
+}
+
+int finish_gog_installation(Startup& startup, bool install_only, AutomaticFailure* failure) {
+    if (failure) *failure = AutomaticFailure::verification;
+    if (verify_gog_installation(startup) != 0) return 2;
+
+    // Unchanged configurations need just one full integrity pass. If a
+    // write occurred, check the installed tree again before proceeding.
+    if (synchronize_rayman2_ubi_ini(startup.game_dir(), startup) &&
+        verify_gog_installation(startup) != 0) return 2;
+
+    if (install_only) {
+        if (failure) *failure = AutomaticFailure::none;
+        startup.log("INSTALL-ONLY: GOG installation checked, game not launched");
+        std::cout << "Installation verified. Game not launched (--install-only).\n";
+        return 0;
+    }
+    const auto decision = check_runtime(startup.game_dir(), true);
+    if (decision.allowed && failure) *failure = AutomaticFailure::none;
+    return launch_game(startup, true, decision);
+}
+
+int launch_verified_game(Startup& startup, bool verify) {
+    if (!verify) return launch_game(startup, false, {});
+    return launch_game(startup, true, check_game_launch(startup.game_dir()));
 }
 } // namespace r2fix

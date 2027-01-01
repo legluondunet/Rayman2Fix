@@ -439,22 +439,8 @@ int verify_installation(Startup& startup, InstallEditionPolicy policy) {
         std::cerr << "No installed Rayman 2 executable under game/.\n";
         return 2;
     }
-    if (gog::has_receipt(root)) {
-        std::string problem;
-        if (!gog::verify_receipt(root, problem)) {
-            startup.log("VERIFY-GOG: " + problem);
-            std::cerr << "GOG installation verification failed: " << problem << '\n';
-            return 2;
-        }
-        startup.log("VERIFY-GOG: local SHA256 receipt and approved executable verified");
-        return 0;
-    }
-    if (policy == InstallEditionPolicy::gog_only) {
-        startup.log("VERIFY-GOG: missing GOG receipt or unsupported installed edition");
-        std::cerr << "Rayman2Fix 1.0.0 supports verified GOG installations only. "
-                     "Use the original GOG offline installer in a separate folder.\n";
-        return 2;
-    }
+    if (policy == InstallEditionPolicy::gog_only || gog::has_receipt(root))
+        return verify_gog_installation(startup);
     if (!verify_local_receipt(root, startup)) {
         std::cerr << "Installation verification failed. Existing user files are unchanged.\n";
         return 2;
@@ -473,6 +459,8 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
         if (has_game_executable(root)) {
             set_phase(AutomaticFailure::verification);
             startup.log("AUTO: existing game found; verify before possible launch");
+            if (policy == InstallEditionPolicy::gog_only || gog::has_receipt(root))
+                return finish_gog_installation(startup, install_only, failure);
             if (verify_installation(startup, policy) != 0) return 2;
             synchronize_rayman2_ubi_ini(root, startup);
             if (!gog::has_receipt(root)) patch_executable_if_supported(root, startup);
@@ -545,12 +533,8 @@ int run_automatic(Startup& startup, bool install_only, AutomaticFailure* failure
                     }
                     workspace.reset(); // Remove extracted payload and tool before gameplay.
                     set_phase(AutomaticFailure::verification);
-                    if (verify_installation(startup, policy) != 0) return 2;
                     startup.log("AUTO-INSTALL: GOG assets and SHA256 receipt published");
-                    std::cout << "GOG installation verified. Original setup files preserved.\n";
-                    set_phase(AutomaticFailure::none);
-                    if (install_only) return 0;
-                    return launch_verified_game(startup);
+                    return finish_gog_installation(startup, install_only, failure);
                 }
             }
         }

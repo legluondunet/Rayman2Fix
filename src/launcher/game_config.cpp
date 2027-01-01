@@ -59,31 +59,51 @@ std::vector<std::string> lines_of(const fs::path& file) {
     if (in.bad()) throw std::runtime_error("failed reading INI");
     return lines;
 }
-std::string read_ini_setting(const fs::path& ini,
+} // namespace
+
+IniSettings::IniSettings(const fs::path& file) : IniSettings(lines_of(file)) {}
+
+IniSettings::IniSettings(const std::vector<std::string>& lines) {
+    std::string current;
+    for (const auto& raw : lines) {
+        if (section(raw, current)) continue;
+        // Unknown sections stay in the file but are never queried here.
+        if (current != "DEBUG" && current != "GRAPHICS" && current != "FEATURES") continue;
+        const auto line = trim(raw);
+        if (line.empty() || line.front() == ';' || line.front() == '#') continue;
+        const auto equal = line.find('=');
+        if (equal == std::string::npos) continue;
+        const auto key = upper(trim(line.substr(0, equal)));
+        const auto value = trim(line.substr(equal + 1));
+        // Preserve the launcher's first Log decision. Other settings have
+        // always honoured the last assignment, including across sections.
+        if (current == "DEBUG" && key == "LOG")
+            values_.try_emplace(std::make_pair(current, key), value);
+        else
+            values_[{current, key}] = value;
+    }
+}
+
+std::string IniSettings::get(const char* group, const char* key, const char* fallback) const {
+    const auto it = values_.find({upper(group), upper(key)});
+    return it != values_.end() ? it->second : std::string(fallback);
+}
+
+namespace {
+std::string read_ini_setting(const IniSettings& ini,
                              const char* section_name,
                              const char* key, const char* fallback) {
-    const auto lines = lines_of(ini);
-    std::string current, choice = fallback;
-    for (const auto& raw : lines) {
-        std::string next;
-        if (section(raw, next)) {current=next;continue;}
-        const auto line=trim(raw);
-        if(line.empty() || line.front()==';' || line.front()=='#')continue;
-        const auto equal=line.find('=');
-        if(equal==std::string::npos || current!=upper(section_name) ||
-           upper(trim(line.substr(0,equal)))!=upper(key))continue;
-        choice=trim(line.substr(equal+1));
-    }
+    const auto choice = ini.get(section_name, key, fallback);
     if(choice.empty())
         throw std::runtime_error(std::string("empty [")+section_name+
                                  "] "+key+" in Rayman2Fix.ini");
     return choice;
 }
-std::string read_graphics_setting(const fs::path& ini,
+std::string read_graphics_setting(const IniSettings& ini,
                                   const char* key, const char* fallback) {
     return read_ini_setting(ini,"Graphics",key,fallback);
 }
-bool read_ini_flag(const fs::path& ini,const char* section_name,
+bool read_ini_flag(const IniSettings& ini,const char* section_name,
                    const char* key,const char* fallback="0") {
     const std::string value=read_ini_setting(ini,section_name,key,fallback);
     if(value!="0" && value!="1")
@@ -99,8 +119,7 @@ bool controlled_key(const std::string& name) {
     for (auto* item : kKeys) if (key == upper(item)) return true;
     return false;
 }
-std::string generated_ubi(const std::vector<std::string>& original,
-                          std::uint32_t w, std::uint32_t h) {
+std::string generated_ubi(const std::vector<std::string>& original) {
     const std::array<std::string, 5> forced = {{
         "GLI_DllFile=GliVd1",
         "GLI_Dll=Glide2",
@@ -145,7 +164,7 @@ std::string generated_ubi(const std::vector<std::string>& original,
     for (const auto& item : out) { text += item; text += "\r\n"; }
     return text;
 }
-void atomically_install(const fs::path& output, const std::string& bytes) {
+bool atomically_install(const fs::path& output, const std::string& bytes) {
     fs::path pending = output;
     pending += ".rayman2fix-new";
     fs::path previous = output;
@@ -160,7 +179,7 @@ void atomically_install(const fs::path& output, const std::string& bytes) {
     if (fs::exists(output)) {
         std::ifstream old(output, std::ios::binary);
         if (old && std::string(std::istreambuf_iterator<char>(old), {}) == bytes)
-            return;
+            return false;
     }
     try {
         std::ofstream out(pending, std::ios::binary | std::ios::trunc);
@@ -181,6 +200,7 @@ void atomically_install(const fs::path& output, const std::string& bytes) {
             throw;
         }
         if (saved) fs::remove(previous);
+        return true;
     } catch (...) {
         std::error_code ignored;
         fs::remove(pending, ignored);
@@ -205,35 +225,35 @@ std::pair<std::uint32_t,std::uint32_t> desktop_resolution() {
 #endif
 }
 
-std::string configured_aspect_ratio(const fs::path& ini) {
+std::string configured_aspect_ratio(const IniSettings& ini) {
     const auto value=upper(trim(read_graphics_setting(ini,"AspectRatio","Auto")));
     if(value=="AUTO")return "Auto";
     if(value=="4:3")return "4:3";
     throw std::runtime_error("invalid [Graphics] AspectRatio; use Auto or 4:3");
 }
-std::string configured_loading_image_filter(const fs::path& ini) {
+std::string configured_loading_image_filter(const IniSettings& ini) {
     const auto value=upper(trim(read_graphics_setting(ini,"LoadingImageFilter","Lanczos3")));
     if(value=="ORIGINAL")return "Original";
     if(value=="BICUBIC")return "Bicubic";
     if(value=="LANCZOS3")return "Lanczos3";
     throw std::runtime_error("invalid [Graphics] LoadingImageFilter; use Original, Bicubic or Lanczos3");
 }
-bool configured_aspect_ratio_is_4_3(const fs::path& ini) {
+bool configured_aspect_ratio_is_4_3(const IniSettings& ini) {
     return configured_aspect_ratio(ini)=="4:3";
 }
-bool configured_skip_cinematics(const fs::path& ini) {
+bool configured_skip_cinematics(const IniSettings& ini) {
     return read_ini_flag(ini,"Features","SkipCinematics","1");
 }
-bool configured_skip_learn10(const fs::path& ini) {
+bool configured_skip_learn10(const IniSettings& ini) {
     return !read_ini_flag(ini,"Debug","DisableLearn10Skip","0");
 }
-bool configured_remove_dialogue_backgrounds(const fs::path& ini) {
+bool configured_remove_dialogue_backgrounds(const IniSettings& ini) {
     return read_ini_flag(ini,"Features","RemoveDialogueBackgrounds","1");
 }
-bool configured_remove_cinematic_bars(const fs::path& ini) {
+bool configured_remove_cinematic_bars(const IniSettings& ini) {
     return read_ini_flag(ini,"Features","RemoveCinematicBars","1");
 }
-std::uint32_t configured_loading_transition_duration(const fs::path& ini) {
+std::uint32_t configured_loading_transition_duration(const IniSettings& ini) {
     const auto fallback=std::to_string(kDefaultLoadingTransitionDuration);
     const auto value=read_ini_setting(ini,"Features","LoadingTransitionDuration",fallback.c_str());
     if(value.size()>5 || !std::all_of(value.begin(),value.end(),[](unsigned char ch) {
@@ -245,10 +265,10 @@ std::uint32_t configured_loading_transition_duration(const fs::path& ini) {
         throw std::runtime_error("invalid [Features] LoadingTransitionDuration; use 0..10000 milliseconds");
     return ms;
 }
-bool configured_music_in_pause_menu(const fs::path& ini) {
+bool configured_music_in_pause_menu(const IniSettings& ini) {
     return read_ini_flag(ini,"Features","MusicInPauseMenu","1");
 }
-bool configured_gamepad_vibration(const fs::path& ini) {
+bool configured_gamepad_vibration(const IniSettings& ini) {
     return read_ini_flag(ini,"Features","GamepadVibration","1");
 }
 std::pair<std::uint32_t,std::uint32_t> render_resolution_for_display(
@@ -263,19 +283,19 @@ std::pair<std::uint32_t,std::uint32_t> render_resolution_for_display(
     return {units*4u,units*3u};
 }
 std::pair<std::uint32_t,std::uint32_t> configured_render_resolution(
-        const fs::path& ini) {
+        const IniSettings& ini) {
     const auto physical=desktop_resolution();
     return render_resolution_for_display(
         physical.first,physical.second,configured_aspect_ratio_is_4_3(ini));
 }
 
-bool configured_vsync(const fs::path& ini) {
+bool configured_vsync(const IniSettings& ini) {
     return read_ini_flag(ini,"Graphics","VSync","1");
 }
 
 // FPSLimit=60 by default; 0 = unlimited for troubleshooting, 15-240 =
 // supported limits. Keep this in the single Rayman2Fix.ini user config.
-std::uint32_t configured_fps_limit(const fs::path& ini) {
+std::uint32_t configured_fps_limit(const IniSettings& ini) {
     const auto value = read_graphics_setting(ini, "FPSLimit", "60");
     if (value.size() > 3 ||
         !std::all_of(value.begin(), value.end(), [](unsigned char ch) {
@@ -333,18 +353,19 @@ void ensure_rayman2fix_ini_options(const fs::path& ini) {
     // A retired combined flag supplies both missing values when present;
     // otherwise each feature defaults to 1.
     // Invalid legacy values are rejected before editing the user's INI.
+    const IniSettings settings(raw);
     const bool inherited=legacy &&
-        read_ini_flag(ini,"Features","RemoveBlackFrames");
+        read_ini_flag(settings,"Features","RemoveBlackFrames");
     const bool default_visual=!legacy || inherited;
     // Respect an explicitly configured AspectRatio if both keys are present.
     // Reject invalid settings before changing the user's file.
-    if(aspect)(void)configured_aspect_ratio(ini);
-    if(vsync)(void)configured_vsync(ini);
+    if(aspect)(void)configured_aspect_ratio(settings);
+    if(vsync)(void)configured_vsync(settings);
     const std::string migrated_aspect=(!aspect && force &&
-        read_ini_flag(ini,"Graphics","Force4x3")) ? "4:3" : "Auto";
-    if(loading_duration)(void)configured_loading_transition_duration(ini);
-    if(loading_filter)(void)configured_loading_image_filter(ini);
-    if(vibration)(void)configured_gamepad_vibration(ini);
+        read_ini_flag(settings,"Graphics","Force4x3")) ? "4:3" : "Auto";
+    if(loading_duration)(void)configured_loading_transition_duration(settings);
+    if(loading_filter)(void)configured_loading_image_filter(settings);
+    if(vibration)(void)configured_gamepad_vibration(settings);
     if(aspect && vsync && loading_filter && !force && skip && dialogue && cinematic && music && vibration && loading_duration &&
        !old_early_theme && !old_skip_learn10 && !legacy &&
        !obsolete_resolution && !obsolete_skip_comments)return;
@@ -588,16 +609,16 @@ bool finish_first_session_logging(const fs::path& ini) {
     return true;
 }
 
-void synchronize_rayman2_ubi_ini(const fs::path& game_dir, Startup& startup) {
+bool synchronize_rayman2_ubi_ini(const fs::path& game_dir, Startup& startup) {
     const auto [w,h] = desktop_resolution();
     const fs::path target = game_dir / "ubi.ini";
     const auto original = fs::exists(target) ? lines_of(target) :
                                                std::vector<std::string>{};
-    const auto updated = generated_ubi(original, w, h);
-    atomically_install(target, updated);
+    const bool changed = atomically_install(target, generated_ubi(original));
     startup.log("CONFIG-UBI: renderer=Glide2"
                 " adapter=GliVd1 internal=1024x768x16 desktop_output=" +
                 std::to_string(w) + "x" + std::to_string(h) +
                 " (GameFrame GLIDE_SIZE; no user resolution override)");
+    return changed;
 }
 } // namespace r2fix

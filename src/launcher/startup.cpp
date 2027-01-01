@@ -537,36 +537,9 @@ void Startup::initialize(bool provision_files) {
 
     // Log only specific, public configuration enums. Do not expose arbitrary
     // INI strings (which may contain private filesystem paths or tokens).
-    auto option = [&](const std::string& section, const std::string& key) {
-        std::ifstream in(ini_path_, std::ios::binary);
-        std::string current, line;
-        bool first_line = true;
-        while (std::getline(in, line)) {
-            if (first_line && line.size() >= 3 &&
-                static_cast<unsigned char>(line[0]) == 0xEF &&
-                static_cast<unsigned char>(line[1]) == 0xBB &&
-                static_cast<unsigned char>(line[2]) == 0xBF)
-                line.erase(0, 3);
-            first_line = false;
-            const auto trim = [](std::string v) {
-                const auto first = v.find_first_not_of(" \t\r\n");
-                if (first == std::string::npos) return std::string();
-                return v.substr(first, v.find_last_not_of(" \t\r\n") - first + 1);
-            };
-            line = trim(line);
-            if (line.empty() || line[0] == ';' || line[0] == '#') continue;
-            if (line.front() == '[' && line.back() == ']') {
-                current = line.substr(1, line.size() - 2);
-                continue;
-            }
-            const auto equals = line.find('=');
-            if (current == section && equals != std::string::npos &&
-                trim(line.substr(0, equals)) == key)
-                return trim(line.substr(equals + 1));
-        }
-        return std::string();
-    };
-    const auto debug = option("Debug", "Log");
+    const bool have_ini = fs::exists(ini_path_);
+    const auto settings = have_ini ? IniSettings(ini_path_) : IniSettings{};
+    const auto debug = settings.get("Debug", "Log");
     logging_enabled_ = debug != "0";
     if (!logging_enabled_) {
         // Silent sessions leave the first installer/runtime diagnostics
@@ -583,25 +556,25 @@ void Startup::initialize(bool provision_files) {
     log("CONFIG: Debug.Log=" +
         std::string(debug == "1" ? "1" : "invalid or missing (default 1)"));
     log("CONFIG: Graphics.Output=primary desktop (automatic)");
-    const auto fps = option("Graphics", "FPSLimit");
+    const auto fps = settings.get("Graphics", "FPSLimit");
+    const bool numeric = fps.size() <= 3 && fps.find_first_not_of("0123456789") == std::string::npos;
     log("CONFIG: Graphics.FPSLimit=" +
-        (fps.empty() ? "60 (default)" : fps));
-    const bool have_ini=fs::exists(ini_path_);
-    log(std::string("CONFIG: Graphics.VSync=")+(!have_ini || configured_vsync(ini_path_)?"1":"0"));
-    log("CONFIG: Graphics.LoadingImageFilter="+(have_ini ? configured_loading_image_filter(ini_path_) : std::string("Lanczos3")));
+        (fps.empty() ? "60 (default)" : (numeric ? fps : std::string("invalid"))));
+    log(std::string("CONFIG: Graphics.VSync=")+(!have_ini || configured_vsync(settings)?"1":"0"));
+    log("CONFIG: Graphics.LoadingImageFilter="+(have_ini ? configured_loading_image_filter(settings) : std::string("Lanczos3")));
     log(std::string("CONFIG: Graphics.AspectRatio=") +
-        (have_ini ? configured_aspect_ratio(ini_path_) : "Auto"));
+        (have_ini ? configured_aspect_ratio(settings) : "Auto"));
     log(std::string("CONFIG: Features.SkipCinematics=") +
-        (have_ini && configured_skip_cinematics(ini_path_) ? "1" : "0"));
+        (have_ini && configured_skip_cinematics(settings) ? "1" : "0"));
     log(std::string("CONFIG: Features.RemoveDialogueBackgrounds=") +
-        (have_ini && configured_remove_dialogue_backgrounds(ini_path_) ? "1" : "0"));
+        (have_ini && configured_remove_dialogue_backgrounds(settings) ? "1" : "0"));
     log(std::string("CONFIG: Features.RemoveCinematicBars=") +
-        (have_ini && configured_remove_cinematic_bars(ini_path_) ? "1" : "0"));
+        (have_ini && configured_remove_cinematic_bars(settings) ? "1" : "0"));
     log(std::string("CONFIG: Features.MusicInPauseMenu=") +
-        (have_ini && configured_music_in_pause_menu(ini_path_) ? "1" : "0"));
+        (have_ini && configured_music_in_pause_menu(settings) ? "1" : "0"));
     log(std::string("CONFIG: Features.GamepadVibration=") +
-        (!have_ini || configured_gamepad_vibration(ini_path_) ? "1" : "0"));
-    log("CONFIG: Features.LoadingTransitionDuration=" + std::to_string(have_ini ? configured_loading_transition_duration(ini_path_) : kDefaultLoadingTransitionDuration));
+        (!have_ini || configured_gamepad_vibration(settings) ? "1" : "0"));
+    log("CONFIG: Features.LoadingTransitionDuration=" + std::to_string(have_ini ? configured_loading_transition_duration(settings) : kDefaultLoadingTransitionDuration));
     log("MODS: intro_logo=" + intro_logo_asset_status(root_) +
         " path=mods/textures/logo.rgba (header-only; replacement reported by GameFrame)");
 
