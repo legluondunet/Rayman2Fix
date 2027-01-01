@@ -11,6 +11,9 @@ Windows x86 executable.
 Released on 1 January 2027 for Windows and Linux with Wine. You need your
 own GOG offline installer for Rayman 2, including all matching BIN files.
 
+[![Windows x86 and Linux tests](https://github.com/legluondunet/Rayman2Fix/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/legluondunet/Rayman2Fix/actions/workflows/build.yml)
+[![Linux Wine compatible](https://img.shields.io/badge/Linux%20Wine-compatible-428b40?logo=linux&logoColor=white)](#installation)
+
 ## Features
 
 - Automatic installation from a supported GOG offline installer, verification
