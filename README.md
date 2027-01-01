@@ -6,10 +6,10 @@ Rayman2Fix is developed from scratch, not a fork of Ray2Fix. It combines
 a verified GOG offline installer, launcher and runtime compatibility fixes in one
 Windows x86 executable.
 
-> **Development status:** version 1.0.0 is being prepared; tested in gameplay under Wine. Automated Linux
-> and Windows x86 CI tests pass on the audited SDL3 integration. Native
-> Windows gameplay is not fully validated. No public release has been
-> authorized yet; the Actions artifacts are development builds.
+**[Download Rayman2Fix.exe 1.0.0](https://github.com/legluondunet/Rayman2Fix/releases/download/v1.0.0/Rayman2Fix.exe)** · [Release notes and source](https://github.com/legluondunet/Rayman2Fix/releases/tag/v1.0.0) · [Guide en français](docs/README.md)
+
+Released on 1 January 2027 for Windows and Linux with Wine. You need your
+own GOG offline installer for Rayman 2, including all matching BIN files.
 
 ## Features
 
@@ -20,7 +20,7 @@ Windows x86 executable.
 - Optional centered 4:3 output, configurable FPS limit (60 by default),
   and vertical synchronization (enabled by default).
 - Original loading artwork restored to RGB24 when positively identified,
-  centered 4:3 presentation, linear filtering and configurable, skippable pacing.
+  centered 4:3 presentation, Lanczos3 filtering by default and skippable pacing.
 - SDL3 controller support, automatic controller selection and an integrated
   illustrated Controls page with live button indicators.
 - Read-only Video information in the main and pause Options menus, showing
@@ -33,9 +33,9 @@ Windows x86 executable.
 
 ## Installation
 
-1. Obtain the standard `Rayman2Fix-Windows-x86-bootstrap` artifact from a
-   successful [GitHub Actions build](https://github.com/legluondunet/Rayman2Fix/actions).
-   Extract `Rayman2Fix.exe` to a new empty directory.
+1. Download [Rayman2Fix.exe](https://github.com/legluondunet/Rayman2Fix/releases/download/v1.0.0/Rayman2Fix.exe)
+   and save it in a new, empty folder. You can verify the download against
+   [SHA256SUMS.txt](https://github.com/legluondunet/Rayman2Fix/releases/download/v1.0.0/SHA256SUMS.txt).
 2. Place **one original GOG offline setup EXE and all its matching BIN files**
    next to the launcher. No separate game executable, Galaxy, or system
    extractor is required. Rayman2Fix uses bundled innoextract and never
@@ -44,13 +44,14 @@ Windows x86 executable.
    Linux). The launcher installs, verifies and launches automatically.
    If necessary, it displays an installation error dialog.
 
-Use a clean directory: no automatic migration of older installation layouts.
-The approved original game executable and source installer files are retained.
+Keep previous installations and saves separate. The launcher leaves the
+original GOG installer files unchanged.
+
 On first installation the console shows the selected GOG setup, the space
 needed, extraction, copying and verification. It reports file counts, sizes
 and sample filenames even with `Log=0`. Use `--verbose` for every reported
 file. If a BIN cannot be opened, the console identifies the part requested
-by the extractor. The original setup files are never modified.
+by the extractor.
 
 The launcher hides its own private console before starting the game.
 Existing terminals stay open. Subsequent launches verify the local receipt
@@ -61,11 +62,11 @@ and executable without repeating installation progress.
 Version 1.0.0 supports the **GOG offline edition only**. Support for the
 original PC CD edition is deferred. Normal verified game launch requires
 the approved GOG executable profile below and its local installation receipt.
-GOG offline extraction, gameplay and repeat launch have been tested under
-Wine, including intro skips. GOG installer names, language, and package
-hashes are not an allowlist: product identification, extraction integrity,
-required resources and the approved executable profile are checked
-independently. Not every localized GOG package has been tested.
+Testing covered a fresh installation and repeat launch with the French GOG
+package under Wine and a fresh installation, gameplay and clean exit with
+the German GOG package on Windows 11. Both used GOG build 86383. Other
+languages may work. The launcher checks the GOG product, archive integrity,
+required files and game executable independently of the setup filename.
 
 | Executable | Bytes | SHA-256 |
 |---|---:|---|
@@ -214,10 +215,13 @@ Do not upload commercial game binaries or images.
 
 ## Development and license
 
-C++17 and CMake; the game runtime requires Windows x86. See the
+The project uses C++17 and CMake. The game runtime targets Windows x86. See the
 [pinned dependency build workflow](.github/workflows/build.yml) for the
-complete build, audit and tests. The standard artifact is retained for
-seven days. See [CHANGELOG](CHANGELOG.md), [roadmap](docs/roadmap.md), [user guide](docs/README.md),
+complete build, audit and tests. Standard CI artifacts expire after seven days.
+The [stable release](https://github.com/legluondunet/Rayman2Fix/releases/tag/v1.0.0) includes the launcher, checksums, licenses
+and a [source archive](https://github.com/legluondunet/Rayman2Fix/releases/download/v1.0.0/Rayman2Fix-1.0.0-source.zip).
+
+See [CHANGELOG](CHANGELOG.md), [roadmap](docs/roadmap.md), [user guide](docs/README.md),
 [architecture](docs/architecture.md), [testing](docs/testing.md),
 [controller policy](docs/sdl3-gamepad-policy.md) and
 [Video technical notes](docs/standalone-video-page.md).
@@ -240,7 +244,7 @@ build workflow (including local GameFrame modifications in `tools/gameframe/`),
 [pinned GameFrame source](https://github.com/tanepiper/game-frame/tree/f195a074a63cc150673c38becdec696163b0b3d1),
 [SDL 3.4.20 source release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20),
 and [innoextract 1.9 source release](https://github.com/dscharrer/innoextract/releases/tag/1.9).
-The release tag must identify the exact published launcher source.
+The [v1.0.0 tag](https://github.com/legluondunet/Rayman2Fix/tree/v1.0.0) identifies the exact source of the published launcher.
 No copyrighted game assets, commercial executables or private patch
 payloads are distributed in the public build.
 

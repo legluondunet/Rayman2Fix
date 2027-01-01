@@ -1,8 +1,10 @@
 # Changelog
 
-## 1.0.0 — release candidate (unpublished)
+## [1.0.0](https://github.com/legluondunet/Rayman2Fix/releases/tag/v1.0.0) — 2027-01-01
 
 ### Added
+
+- First-install progress shows all eight steps, space requirements, filenames and file counts. If the extractor cannot read a BIN file, the console identifies the required part (#104).
 - Configurable VSync (enabled by default), independent of the FPS cap.
 - Configurable loading-screen pacing (1500 ms by default), with a fresh keyboard or gamepad press to skip extra pacing.
 - Bounded frame-timing and loading-art diagnostics in normal logged sessions.
@@ -17,6 +19,8 @@
 - Rayman2Fix menu caption and official repository link, with early caption replacement during initial loading.
 
 ### Changed
+
+- Existing GOG installations receive one complete file check per unchanged launch. Rewriting `ubi.ini` triggers another check. Controller polling and loading screen filtering do less repeated work (#104).
 - The standard 1.0.0 launcher supports verified GOG offline installations only. Original CD installation is deferred; the experimental code remains available for local maintainer research builds.
 - Native installation error dialogs, private-console handling for graphical launches, and GOG-focused diagnostics (#98).
 - Automatic verified SDL3 deployment and separate zlib notice; strict archive, DLL, notice and runtime-export audits.
@@ -25,6 +29,7 @@
 - The legacy passive resolution diagnostic runs only in explicit research builds. Normal Video functionality is independent of logging.
 
 ### Fixed
+
 - Silent launches (`Log=0`) no longer append optional intro logo diagnostics to a previous session's game log.
 - Loading artwork: guarded RGB24 restoration from the installed original archive and direct output-size Lanczos3 filtering (default), with Original and Bicubic alternatives. Native progress overlays and unsupported-frame fallback are preserved. The first recognized Ubisoft startup image is held for the configured duration (1500 ms by default). Owner visually validated loading artwork, progress bars and startup hold on 8 December 2026 (workflow 2211); keyboard/gamepad interruption was not separately confirmed in that session. PR #74 merged; standard build 2212 passed CI.
 - Repeated Jail_20 intro skips after restarting from the Pause menu, with a guarded single-bit reset and native level transition; preserve Learn_10 F248 restoration and the original no-movies flag.

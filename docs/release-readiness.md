@@ -1,7 +1,22 @@
 # Rayman2Fix — release readiness
 
-Updated 4 December 2026. CI artifacts are development builds, not a
-public release.
+## 1.0.0 published on 1 January 2027
+
+[Rayman2Fix 1.0.0](https://github.com/legluondunet/Rayman2Fix/releases/tag/v1.0.0) supports the GOG offline edition. The
+[release tag](https://github.com/legluondunet/Rayman2Fix/tree/v1.0.0) points to `26678d66`. The shipped executable
+comes from [build #2356](https://github.com/legluondunet/Rayman2Fix/actions/runs/53178264072).
+All 62 Windows x86 and 61 Linux CTest cases passed.
+
+- The maintainer verified a fresh installation of the German GOG package on
+  Windows 11 with build #2355. The console showed all eight steps. The
+  launcher verified the installation and the game exited with code 0.
+  Builds #2355 and #2356 used identical source trees.
+- The French package was previously tested under Wine, including repeat launch.
+- The release includes the matching source, project license, third-party notices
+  and checksums. The published executable matches the tested main build.
+- SHA-256 of `Rayman2Fix.exe` is `a519582a1bb3c81a8963cf6e10eb8db734a1c46ce749d289d0c50eb86688ed09`.
+
+The following sections record the development milestones that led to this release.
 
 ## Completed engineering work
 
@@ -22,7 +37,7 @@ public release.
   248332c4 (workflow 2102), four native transitions of 388 ms, three scoped
   replay resets, original F248 slot restored after the first Learn_10 visit.
 
-## Remaining priorities
+## Pre-release priorities
 
 1. #45 — owner validated both replay cinematic fixes in build d88a8501
    (workflow 2116): six successful Jail_20 exits, five replay resets,
@@ -37,7 +52,7 @@ public release.
    CD log 20261127-010554: 2095 files verified, approved EXE and backup,
    successful game exit; GOG installation and repeat verification passed earlier.
    A separate CD process relaunch is not captured in the first-session logs.
-   Check release source availability and dependency notices before publication.
+   Release sources and dependency notices were checked on 1 January 2027.
    No commercial assets are distributed.
 
 ## Platform validation policy
@@ -55,8 +70,6 @@ Use [the functional regression protocol](gameplay-regression.md) for
 reported progression and timing issues (#65). Advanced research requiring
 Daybreak is deferred; preserve evidence and do not bypass restrictions.
 
-No public release is authorized by these engineering milestones alone.
-
 ## Targeted controller validation candidate
 
 The existing mapping remains unchanged. South (A/Cross) supplies native IPT10/15/21, left trigger supplies IPT13/14, and D-pad Up/Down share the PC DIK_F1 route. A new bounded `RUNTIME-SDL3-TARGET` trace with Log=1 distinguishes physical edges, accepted actions and the first verified native route per accepted activation. The four actions have independent budgets; focus/device/scene boundaries clear route evidence. A native predicate result or keyboard-buffer merge is not proof of swimming movement, opening a screen, or hearing music. Validate those effects visually/audibly. No new setting or game memory write is introduced.
@@ -65,7 +78,7 @@ The existing mapping remains unchanged. South (A/Cross) supplies native IPT10/15
 
 The owner confirmed visual/gameplay integrity after six cinematic tests. The same runtime log records three D-pad Up and one D-pad Down activations reaching the verified DIK_F1 merge in Learn_10 (lines 1064–1091); original IPT22/23 positive states are observed on the first three activations. No generic menu opening or paired audio continuation attributable to those four presses is recorded. This establishes delivery, not the native screen effect. Jump reaches IPT10/15/21, but no swimming-specific movement is established and no target/dive press appears. Test F1 in an eligible gameplay situation (including sustained hold) and compare physical keyboard F1 to the two pad directions. Test LT/L2 and South in actual water. The validated d88a8501 artifact already contains the required input and audio traces; reuse it rather than rebuilding solely for documentation changes. Leave pending labels unchanged until the owner confirms the actual effects.
 
-## Current release preparation — 4 December 2026
+## Release preparation — 4 December 2026
 
 - Shared CD/GOG runtime validation is sufficient for common functionality;
   use edition-specific checks for actual installation or edition-specific defects.
@@ -73,9 +86,8 @@ The owner confirmed visual/gameplay integrity after six cinematic tests. The sam
   unless reproduced in normal play (#65).
 - Loading artwork and controller confirmations: #66, #67 and #40. No new
   defect reported in owner session 20261204-095429.
-- Before public release: confirm version, corresponding source availability
-  and dependency notices; perform a normal final smoke test. No public release
-  has been authorized. No exhaustive hardware matrix is claimed.
+- At this checkpoint, final distribution checks and the Windows smoke test
+  were still pending. The 1 January release record above covers both.
 
 ## 1.0.0 release candidate — distribution review
 
@@ -86,10 +98,8 @@ GameFrame/SDL3 notices and audited innoextract dependency notices embedded.
 Upstream GameFrame commit f195a074a63cc150673c38becdec696163b0b3d1 and
 SDL 3.4.20 / innoextract 1.9 release source pages were confirmed available.
 The README links the exact dependency versions and local GameFrame patch
-scripts. Verify the final CI binary and license deployment; keep corresponding
-source available at its eventual immutable release tag. The original game
-assets and private patch payload must not be part of the public distribution.
-This is a release candidate, not publication authorization or a legal certification.
+scripts. The release tag preserves the corresponding project source. No game
+assets or private patch payload were included in the published files.
 
 ## Maintainer scope decision — approved enhancements
 
@@ -116,6 +126,5 @@ confirmed the second launch succeeded without additional logs.
 
 Public 1.0.0 verified installation and launch are scoped to GOG; historical CD
 installation code and synthetic tests are preserved for explicit local
-research builds. Remaining: final native Windows GOG smoke test, final
-distribution/licensing audit and maintainer publication approval.
-Other proposals are not selected; do not start them without new approval.
+research builds. The native Windows smoke test and distribution checks
+were completed on 1 January 2027.
