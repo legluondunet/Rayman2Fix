@@ -6740,7 +6740,8 @@ bool sdl_context_matches(r2fix::PadContext expected) noexcept {
 }
 std::uint32_t sdl_fresh_actions(r2fix::PadContext expected) noexcept {
     if (g_sdl_input_owner.load(std::memory_order_acquire) != GetCurrentThreadId() ||
-        !game_window_is_foreground() || g_sdl_input_context != expected ||
+        !g_sdl_input_actions || g_sdl_input_context != expected ||
+        !game_window_is_foreground() ||
         DWORD(GetTickCount() - g_sdl_input_tick) > 100u ||
         !sdl_context_matches(expected))
         return 0;
@@ -6896,26 +6897,35 @@ bool ipt_read(std::uintptr_t at,void* out,SIZE_T bytes) noexcept {
         ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(at),
                           out,bytes,&got) && got==bytes;
 }
-bool ipt_live_entry(void* entry,r2fix::IptActionReadback& row,
-                    unsigned& index,std::array<char,64>& name) noexcept {
+template<class Candidate>
+bool ipt_live_entry_if(void* entry,r2fix::IptActionReadback& row,
+                    unsigned& index,std::array<char,64>& name,Candidate candidate) noexcept {
     using namespace r2fix;
     const auto base=intro_game_base();
     IptTableHeader h{},after{};
     const auto at=reinterpret_cast<std::uintptr_t>(entry);
     const auto hdr=base+kIptCandidateRva+kIptTableHeaderOffset;
-    IptReadbacks rows{};
     if(!base || !ipt_read(hdr,&h,sizeof(h)) || !ipt_header_plausible(h) ||
        at<h.table || (at-h.table)%sizeof(row) ||
-       (at-h.table)/sizeof(row)>=h.count ||
-       !ipt_read(h.table,rows.data(),sizeof(rows)) ||
+       (at-h.table)/sizeof(row)>=h.count) return false;
+    const unsigned slot=unsigned((at-h.table)/sizeof(row));
+    // Reject unrelated predicates before reading the full table. Never
+    // reuse an earlier fingerprint, even during the same controller poll.
+    if(!candidate(slot))return false;
+    IptReadbacks rows{};
+    if(!ipt_read(h.table,rows.data(),sizeof(rows)) ||
        !ipt_retail_structure(h,rows) ||
        !ipt_read(at,&row,sizeof(row)) || !ipt_entry_plausible(row) ||
        !(row.active == 1u) || !ipt_read(hdr,&after,sizeof(after)) ||
        h.count!=after.count || h.table!=after.table) return false;
-    index=unsigned((at-h.table)/sizeof(row));
+    index=slot;
     if(row.name && (!ipt_read(row.name,name.data(),name.size()) ||
                     !ipt_name_plausible(name)))return false;
     return true;
+}
+bool ipt_live_entry(void* entry,r2fix::IptActionReadback& row,
+                    unsigned& index,std::array<char,64>& name) noexcept {
+    return ipt_live_entry_if(entry,row,index,name,[](unsigned){return true;});
 }
 #if RAYMAN2FIX_LEARN10_F248_FEATURE
 // Read-only correlation: the two authenticated C45 button nodes in
@@ -6982,8 +6992,8 @@ unsigned char __cdecl ipt_gameplay_predicate(void* entry) {
         }
     }
 #endif
-    if(native || !g_sdl_input_actions ||
-       g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId())return native;
+    if(native || g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||
+       !g_sdl_input_actions)return native;
     using r2fix::PadContext;
     using r2fix::PadAction;
     const auto context=g_sdl_input_context;
@@ -6997,7 +7007,10 @@ unsigned char __cdecl ipt_gameplay_predicate(void* entry) {
     r2fix::IptActionReadback row{};
     std::array<char,64> name{};
     unsigned index=0;
-    if(!ipt_live_entry(entry,row,index,name)) return native;
+    const auto candidate=[context](unsigned slot) noexcept {
+        return r2fix::pad_ipt_candidate(context,slot,g_sdl_input_actions);
+    };
+    if(!ipt_live_entry_if(entry,row,index,name,candidate)) return native;
     // The approved CD has stripped names. Match the entire observed
     // 28-entry structural fingerprint and exact table membership first.
     // Reference action indices remain subject to hardware confirmation.
@@ -9784,6 +9797,9 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     g_sdl_input_tick = GetTickCount();
     g_sdl_input_owner.store(tid, std::memory_order_release);
     if(keyboard_refresh)++g_bonus_keyboard_refresh_serial;
+    // Only the optional diagnostic sample remains. Preserve all native
+    // state, including the bonus keyboard refresh serial, above this gate.
+    if(!g_log || bonus || reports>=128u)return;
     // Abstract gameplay diagnostics only; native output stays scoped.
     auto diagnostic = sample;
     diagnostic.context = r2fix::PadContext::gameplay;
@@ -9797,7 +9813,7 @@ void poll_sdl3_native(bool keyboard_refresh=false) noexcept {
     // Diagnostics only, bounded to avoid flooding the original render thread.
     // Bonux has its own aggregate keyboard-read timing trace; do not
     // perform synchronous per-direction disk logging in the fast route.
-    if (g_log && !bonus && changed && reports < 128 && (!reports || DWORD(now-last_report)>=50)) {
+    if (changed && (!reports || DWORD(now-last_report)>=50)) {
         char msg[256]{};
         std::snprintf(msg, sizeof(msg),
             "RUNTIME-SDL3-SAMPLE: id=%u foreground=%u actions=0x%04x lx=%d ly=%d rx=%d lt=%d rt=%d context=%u native-actions=0x%04x scene=%u",
@@ -12946,18 +12962,12 @@ std::uint32_t r2fix_sdl_f1_actions() noexcept {
 std::uint32_t r2fix_sdl_menu_actions(bool video) noexcept {
     if(r2fix_sdl_controller_page())return sdl_fresh_actions(r2fix::PadContext::controller_info);
     if(video) return sdl_fresh_actions(r2fix::PadContext::video);
-    if(sdl_native_context()==r2fix::PadContext::pause_menu)
-        return sdl_fresh_actions(r2fix::PadContext::pause_menu) |
-            ((sdl_fresh_actions(r2fix::PadContext::pause_menu) &
-              r2fix::pad_action_bit(r2fix::PadAction::pause)) ?
-                r2fix::pad_action_bit(r2fix::PadAction::cancel):0u);
-    if(sdl_native_context()==r2fix::PadContext::gameplay)
-        return r2fix::pad_gameplay_keyboard_actions(g_sdl_input_scene,
-            sdl_fresh_actions(r2fix::PadContext::gameplay));
-    if(sdl_native_context()==r2fix::PadContext::world_map)
-        return sdl_fresh_actions(r2fix::PadContext::world_map) &
-            ~r2fix::pad_action_bit(r2fix::PadAction::pause);
-    return sdl_fresh_actions(r2fix::PadContext::menu);
+    if(g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId())return 0;
+    // sdl_fresh_actions validates both the current native context and
+    // scene. Use that single observation for the entire keyboard merge.
+    const auto context=g_sdl_input_context;
+    const auto actions=sdl_fresh_actions(context);
+    return r2fix::pad_keyboard_bridge_actions(context,g_sdl_input_scene,actions);
 }
 bool r2fix_sdl_refresh_bonus_keyboard() noexcept {
     if(g_sdl_input_owner.load(std::memory_order_acquire)!=GetCurrentThreadId() ||

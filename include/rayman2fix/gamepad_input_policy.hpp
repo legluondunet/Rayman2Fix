@@ -67,6 +67,23 @@ constexpr const PadIptBinding* pad_world_map_ipt_binding(unsigned index,
         pad_gameplay_ipt_binding(index,actions) : nullptr;
 }
 
+// Only a negative filter. Actual delivery still requires a fresh input,
+// the full live table fingerprint, active entry and native name checks.
+constexpr bool pad_ipt_candidate(PadContext context,unsigned index,
+                                 std::uint32_t actions) noexcept {
+    switch(context) {
+        case PadContext::gameplay:
+            return pad_gameplay_ipt_binding(index,actions)!=nullptr;
+        case PadContext::world_map:
+            return pad_world_map_ipt_binding(index,actions)!=nullptr;
+        case PadContext::first_cinematic:
+        case PadContext::learn_cinematic:
+            return (index==20u || index==21u) && (actions & pad_action_bit(PadAction::skip));
+        default:
+            return false;
+    }
+}
+
 // Exact PC scene catalog, cross-checked against the PC depot and map
 // classification documented in docs/sdl3-gamepad-policy.md. Names alone
 // do not authorize input: the live Playing/pause/IPT guards still apply.
@@ -125,6 +142,24 @@ constexpr std::uint32_t pad_gameplay_keyboard_actions(std::uint32_t scene,
     return pause | (actions & (bit(PadAction::left)|bit(PadAction::right))) |
         ((actions & bit(PadAction::confirm)) ? bit(PadAction::bonus_start) : 0u);
 }
+// Specialized video and controller pages have their own guarded routes.
+constexpr std::uint32_t pad_keyboard_bridge_actions(PadContext context,
+        std::uint32_t scene,std::uint32_t actions) noexcept {
+    const auto pause=pad_action_bit(PadAction::pause);
+    switch(context) {
+        case PadContext::pause_menu:
+            return actions | ((actions & pause) ? pad_action_bit(PadAction::cancel) : 0u);
+        case PadContext::gameplay:
+            return pad_gameplay_keyboard_actions(scene,actions);
+        case PadContext::world_map:
+            return actions & ~pause;
+        case PadContext::menu:
+            return actions;
+        default:
+            return 0;
+    }
+}
+
 constexpr bool pad_gameplay_scene_ready(std::uint32_t scene, bool playing,
                                         bool pause_clear, bool learn_handover) noexcept {
     return scene > 0 && scene <= sizeof(kPadPlayableScenes)/sizeof(kPadPlayableScenes[0]) &&

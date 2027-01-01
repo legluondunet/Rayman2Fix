@@ -183,7 +183,7 @@ constexpr bool pad_on_segment(PadInfoPoint a,PadInfoPoint b,PadInfoPoint c) noex
 constexpr bool pad_segments_intersect(PadInfoPoint a,PadInfoPoint b,
                                       PadInfoPoint c,PadInfoPoint d) noexcept {
     const int p=pad_turn(a,b,c),q=pad_turn(a,b,d),r=pad_turn(c,d,a),s=pad_turn(c,d,b);
-    return ((p<0&&q>0)||(p>0&&q<0))&&((r<0&&s>0)||(r>0&&s<0)) ||
+    return (((p<0&&q>0)||(p>0&&q<0))&&((r<0&&s>0)||(r>0&&s<0))) ||
         pad_on_segment(a,b,c)||pad_on_segment(a,b,d)||pad_on_segment(c,d,a)||pad_on_segment(c,d,b);
 }
 constexpr bool pad_callouts_disjoint(PadLabelFamily family) noexcept {
