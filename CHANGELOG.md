@@ -3,7 +3,7 @@
 ## 1.0.0 — release candidate (unpublished)
 
 ### Added
-- Ten optional butterfly pairs at the wall jump in The Woods of Light, using the local GOG animation bank and a blue tint for three of the pairs. Enable with `DreamcastButterflies=1` in `[Features]`.
+- Ten optional butterfly pairs at the wall jump in The Woods of Light, using the local GOG animation bank with seven gold pairs and three blue pairs. Enable with `DreamcastButterflies=1` in `[Features]`.
 - Configurable VSync (enabled by default), independent of the FPS cap.
 - Configurable loading-screen pacing (1500 ms by default), with a fresh keyboard or gamepad press to skip extra pacing.
 - Bounded frame-timing and loading-art diagnostics in normal logged sessions.
