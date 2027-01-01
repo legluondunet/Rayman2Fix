@@ -22,6 +22,10 @@ Maintainer scope decisions, updated 1 January 2027.
   test the opt-in cave butterflies before the GOG release audit. Defer the
   purple Lum until there is a route to Globox Village. The PC scene lacks
   the landing ledge and the village entrance.
+- [#103 — Globox Village and the five Dreamcast bonus destinations](https://github.com/legluondunet/Rayman2Fix/issues/103):
+  investigate the route from The Woods of Light, local import, progression
+  and return trips after 1.0.0. Track Globox Disc, Weblums, Pyralums, Lift
+  and Invade separately from the butterfly test.
 
 ## Completed and deferred work
 

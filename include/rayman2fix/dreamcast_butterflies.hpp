@@ -1,10 +1,22 @@
 #pragma once
+#include "rayman2fix/intro_skip.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 
 namespace r2fix::butterflies {
+// GOG keeps the destination string after a world-map transfer. Take only
+// the engine mode and current name, stopping before that stale field.
+struct SceneSnapshot {
+    static constexpr std::uint8_t playing=9;
+    std::uint8_t mode;
+    char current[30];
+    bool active() const {
+        return mode==playing && r2fix::is_first_playable_level(current);
+    }
+};
+
 struct Vec {
     float x{},y{},z{};
     constexpr Vec operator+(Vec b) const { return {x+b.x,y+b.y,z+b.z}; }

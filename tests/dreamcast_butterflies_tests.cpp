@@ -1,4 +1,5 @@
 #include "rayman2fix/dreamcast_butterflies.hpp"
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -8,6 +9,24 @@ void check(bool ok,const char* why) { if(!ok)throw std::runtime_error(why); }
 bool close(float a,float b) { return std::abs(a-b)<.0001f; }
 
 int main() {
+    // Replay the contiguous GOG fields across a mapmonde -> Learn_10 load.
+    struct Engine { std::uint8_t mode; char current[30],destination[30]; };
+    auto active=[](const Engine& engine) {
+        SceneSnapshot scene{};
+        static_assert(sizeof(scene)==31);
+        std::memcpy(&scene,&engine,sizeof(scene));
+        return scene.active();
+    };
+    check(!active({9,"mapmonde","Learn_10"}),"world map has no cave");
+    check(!active({5,"Learn_10","Learn_10"}),"do not render while loading");
+    check(active({9,"Learn_10","Learn_10"}),"world-map replay retains destination");
+    check(active({9,"Learn_10","learn_10$1"}),"retained destination with entry suffix");
+    check(active({9,"LEARN_10",""}),"first visit with empty destination");
+    check(!active({6,"Learn_10","mapmonde"}),"stop on departure");
+    check(!active({9,"learn_100",""}),"exact scene name only");
+    Engine broken{9,"",""};
+    std::memset(broken.current,'x',sizeof(broken.current));
+    check(!active(broken),"unterminated name");
     check(!nearby({29,298,-8}) && !nearby({26,108,26}),"exclude opening and finale");
     check(!nearby({std::numeric_limits<float>::quiet_NaN(),170,-7}),"bad player");
     for(const auto& patch:cave) {

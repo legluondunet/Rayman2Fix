@@ -9913,28 +9913,41 @@ void draw_learn10_butterflies() {
     static thread_local bf::Glide glide{};
     static thread_local unsigned reports=0;
     static thread_local bool entered=false,drawn=false;
+    static thread_local bool located=false,waiting=false;
     const auto base=intro_game_base();
     if(!base || GetCurrentThreadId()!=g_game_camera_thread_id.load(std::memory_order_acquire))return;
-    char level[30]{};
+    // GOG world-map loads retain the requested name at 0x50039F even
+    // after returning to Playing. Only the live scene controls rendering.
+    static_assert(bf::SceneSnapshot::playing==kIntroEnginePlaying);
+    static_assert(sizeof(bf::SceneSnapshot)==kIntroNextLevelRva-kIntroEngineModeRva);
+    bf::SceneSnapshot scene{};
     SIZE_T got=0;
-    if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(base+kLevelNameRva),
-           level,sizeof(level),&got) || got!=sizeof(level) ||
-       !std::memchr(level,0,sizeof(level)) || !r2fix::is_first_playable_level(level) ||
-       intro_next_level_status(base)!=0) {
-        swarm={};entered=false;drawn=false;
+    if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(base+kIntroEngineModeRva),
+           &scene,sizeof(scene),&got) || got!=sizeof(scene) || !scene.active()) {
+        swarm={};entered=false;drawn=false;located=false;waiting=false;
         return;
     }
     std::uint8_t pause=1;
-    if(intro_native_engine_mode(base)!=int(kIntroEnginePlaying) ||
-       !read_u8(base+0xB9BC8u,pause) || pause || !game_window_is_foreground()) {
+    if(!read_u8(base+0xB9BC8u,pause) || pause || !game_window_is_foreground()) {
         swarm.suspend();return;
     }
     std::uint32_t ray=0;
     float pos[3]{};
     if(!read_u32(base+kRaymanSuperObjectRva,ray) || !read_superobject_position(ray,pos)) {
+        if(g_log && !waiting && reports<32) {
+            log_line("RUNTIME-BUTTERFLIES: learn_10 waiting for player position");
+            ++reports;waiting=true;
+        }
         swarm.suspend();return;
     }
     const bf::Vec player{pos[0],pos[1],pos[2]};
+    if(g_log && !located && reports<32) {
+        char msg[180]{};
+        std::snprintf(msg,sizeof(msg),
+            "RUNTIME-BUTTERFLIES: learn_10 playing=1 next_slot=%d ray=(%.2f,%.2f,%.2f)",
+            intro_next_level_status(base),double(player.x),double(player.y),double(player.z));
+        log_line(msg);++reports;located=true;
+    }
     if(!bf::nearby(player)) {
         swarm={};entered=false;drawn=false;
         return;
