@@ -9912,7 +9912,7 @@ void draw_learn10_butterflies() {
     static thread_local bf::Swarm swarm{};
     static thread_local bf::Glide glide{};
     static thread_local unsigned reports=0;
-    static thread_local bool entered=false,drawn=false;
+    static thread_local bool entered=false,drawn=false,textured=false;
     static thread_local bool located=false,waiting=false;
     const auto base=intro_game_base();
     if(!base || GetCurrentThreadId()!=g_game_camera_thread_id.load(std::memory_order_acquire))return;
@@ -9924,12 +9924,23 @@ void draw_learn10_butterflies() {
     SIZE_T got=0;
     if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(base+kIntroEngineModeRva),
            &scene,sizeof(scene),&got) || got!=sizeof(scene) || !scene.active()) {
-        swarm={};entered=false;drawn=false;located=false;waiting=false;
+        swarm={};entered=false;drawn=false;textured=false;located=false;waiting=false;
         return;
     }
     std::uint8_t pause=1;
     if(!read_u8(base+0xB9BC8u,pause) || pause || !game_window_is_foreground()) {
         swarm.suspend();return;
+    }
+    // Decode the local bank once, outside the take-off path. No asset
+    // addresses are retained between levels.
+    static bf::ButterflyAnimation animation{};
+    static const bool loaded=bf::load_animation(animation);
+    if(!loaded) {
+        if(g_log && !waiting && reports<32) {
+            log_line("RUNTIME-BUTTERFLIES: skipped, incompatible or missing learn_10.gpt");
+            ++reports;waiting=true;
+        }
+        return;
     }
     std::uint32_t ray=0;
     float pos[3]{};
@@ -9944,12 +9955,13 @@ void draw_learn10_butterflies() {
     if(g_log && !located && reports<32) {
         char msg[180]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-BUTTERFLIES: learn_10 playing=1 next_slot=%d ray=(%.2f,%.2f,%.2f)",
+            "RUNTIME-BUTTERFLIES: learn_10 playing=1 bank=gog pairs=7+3 next_slot=%d ray=(%.2f,%.2f,%.2f)",
             intro_next_level_status(base),double(player.x),double(player.y),double(player.z));
         log_line(msg);++reports;located=true;
     }
+    const unsigned triggered=swarm.step(player,GetTickCount());
     if(!bf::nearby(player)) {
-        swarm={};entered=false;drawn=false;
+        entered=false;drawn=false;
         return;
     }
     bf::Camera camera{};
@@ -9963,25 +9975,28 @@ void draw_learn10_butterflies() {
         }
         swarm.suspend();return;
     }
-    const unsigned triggered=swarm.step(player,GetTickCount());
+    bf::PcWings wings{};
     bf::Batch batch(glide,camera);
-    for(unsigned i=0;i<bf::cave.size();i++) {
-        if(swarm.flights[i].age>=4.6f)continue;
-        for(unsigned j=0;j<2;j++)
-            bf::mesh(bf::pose(swarm,i,j),[&](bf::Point a,bf::Point b,bf::Point c) {
-                batch.emit(a,b,c);
-            });
+    const bool native=bf::read_pc_wings(base,wings,bf::copy_game) && batch.bind_wings(wings);
+    const auto emit=[&](bf::Point a,bf::Point b,bf::Point c){batch.emit(a,b,c);};
+    for(const auto& butterfly:bf::ordered(camera,animation,swarm)) {
+        if(native) {
+            batch.palette(butterfly.blue);
+            bf::textured_mesh(butterfly,wings,emit);
+        } else {
+            bf::untextured_mesh(butterfly,emit);
+        }
     }
-    if(g_log && reports<32 && (!entered || triggered || (!drawn && batch.count))) {
+    if(g_log && reports<32 && (!entered || triggered || (!drawn && batch.count) || native!=textured)) {
         char msg[280]{};
         std::snprintf(msg,sizeof(msg),
-            "RUNTIME-BUTTERFLIES: learn_10 ray=(%.2f,%.2f,%.2f) trigger_mask=0x%03X triangles=%u depth=%u camera=(%.1f,%.1f,%.1f,%.1f)",
-            double(player.x),double(player.y),double(player.z),triggered,batch.count,
+            "RUNTIME-BUTTERFLIES: learn_10 ray=(%.2f,%.2f,%.2f) trigger_mask=0x%03X triangles=%u wings=%s depth=%u camera=(%.1f,%.1f,%.1f,%.1f)",
+            double(player.x),double(player.y),double(player.z),triggered,batch.count,native?"gog":"vector",
             unsigned(batch.state[16]),double(camera.cx),double(camera.cy),
             double(camera.scale_x),double(camera.scale_y));
         log_line(msg);++reports;
     }
-    entered=true;drawn=drawn || batch.count>0;
+    entered=true;textured=native;drawn=drawn || batch.count>0;
 }
 
 // Keep the original two-argument return/ABI and 1999 GLI flip order.

@@ -73,6 +73,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Murfy glyph art unit tests failed' }
           python tools/gameframe/apply_controller_hd.py third_party/game-frame
           if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame controller HD patch failed' }
+          python tools/gameframe/apply_butterfly_tint.py third_party/game-frame
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned GameFrame butterfly palette patch failed' }
           $env:RUSTFLAGS = "-C link-arg=/DEF:$def"
           cargo build -p glide --release --target i686-pc-windows-msvc --manifest-path $manifest
           if ($LASTEXITCODE -ne 0) { throw 'GameFrame x86 compilation failed' }

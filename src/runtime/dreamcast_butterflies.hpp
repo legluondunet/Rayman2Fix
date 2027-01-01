@@ -1,26 +1,38 @@
 #pragma once
-#include "rayman2fix/dreamcast_butterflies.hpp"
+#include "rayman2fix/butterfly_wings.hpp"
 #include <windows.h>
 #include <array>
 #include <cstdint>
 #include <cstring>
 
 namespace r2fix::butterflies {
+inline bool copy_game(std::uintptr_t address,void* dest,SIZE_T length) {
+    SIZE_T n=0;
+    return address>=0x10000 && length<=0xffffu && address<=0xffffffffu-length &&
+        ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),
+                          dest,length,&n) && n==length;
+}
+
+inline bool load_animation(ButterflyAnimation& bank) noexcept {
+    try {
+        std::wstring exe(32768,L'\0');
+        const auto n=GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size()));
+        if(!n || n>=exe.size())return false;
+        exe.resize(n);
+        return bank.load(std::filesystem::path(exe).parent_path() /
+                         L"data/world/levels/learn_10/learn_10.gpt");
+    } catch(...) {return false;}
+}
+
 // GOG camera 1, the world view used by the game. It is refreshed more
 // often than the FOV adjustment callback. Never keep a borrowed pointer.
 inline bool read_camera(std::uintptr_t base,Camera& cam) {
-    auto copy=[](std::uintptr_t address,void* dest,SIZE_T length) {
-        SIZE_T n=0;
-        return address>=0x10000 && address<=0xffffffffu-length &&
-            ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),
-                              dest,length,&n) && n==length;
-    };
     std::uint32_t list=0,world=0,screen=0;
-    if(!copy(base+0x100550u,&list,4) || list>0xfffffff0u ||
-       !copy(list+8u,&world,4) || !copy(base+0x10054cu,&screen,4) ||
+    if(!copy_game(base+0x100550u,&list,4) || list>0xfffffff0u ||
+       !copy_game(list+8u,&world,4) || !copy_game(base+0x10054cu,&screen,4) ||
        !world || world==screen)return false;
     std::array<unsigned char,0x8c> data{};
-    if(!copy(world,data.data(),data.size()))return false;
+    if(!copy_game(world,data.data(),data.size()))return false;
     std::uint32_t type=0;
     std::memcpy(&type,data.data()+8,4);
     if(type!=102 && type!=103)return false;
@@ -43,7 +55,8 @@ inline bool read_camera(std::uintptr_t base,Camera& cam) {
 }
 
 // The bundled GameFrame owns OpenGL on another thread. Submit only
-// ordinary, texture-free Glide geometry from the original render thread.
+// Glide geometry from the original render thread. Reuse resident TMU
+// data without writing any texture memory.
 struct Vertex {
     float x,y,z,r,g,b,ooz,a,oow;
     float tmu[2][3];
@@ -55,13 +68,17 @@ struct Glide {
     using Combine=void(WINAPI*)(unsigned,unsigned,unsigned,unsigned,unsigned);
     using Blend=void(WINAPI*)(unsigned,unsigned,unsigned,unsigned);
     using Mask=void(WINAPI*)(unsigned,unsigned);
+    using TexSource=void(WINAPI*)(unsigned,unsigned,unsigned,const unsigned*);
+    using TextureMode=void(WINAPI*)(unsigned,unsigned,unsigned);
     using Bias=void(WINAPI*)(int);
     using Triangle=void(WINAPI*)(const Vertex*,const Vertex*,const Vertex*);
     HMODULE handle{};
     State get{},restore{};
     Combine rgb{},alpha{};
     Blend blend{},clip{};
-    Mask colour_mask{};
+    Mask colour_mask{},texture_combine{};
+    TextureMode tex_clamp{},tex_filter{};
+    TexSource tex_source{};
     Bias bias{};
     Mode cull{},fog{},chroma{},depth{},compare{},depth_mask{},origin{},test{};
     Triangle triangle{};
@@ -72,6 +89,10 @@ struct Glide {
         if(dll==handle)return true;
         handle=nullptr;
         if(!GetProcAddress(dll,"_r2fixDrawControllerOverlay@40"))return false;
+        tex_source=reinterpret_cast<TexSource>(GetProcAddress(dll,"_grTexSource@16"));
+        tex_clamp=reinterpret_cast<TextureMode>(GetProcAddress(dll,"_grTexClampMode@12"));
+        tex_filter=reinterpret_cast<TextureMode>(GetProcAddress(dll,"_grTexFilterMode@12"));
+        texture_combine=reinterpret_cast<Mask>(GetProcAddress(dll,"_grTexCombineFunction@8"));
         get=reinterpret_cast<State>(GetProcAddress(dll,"_grGlideGetState@4"));
         restore=reinterpret_cast<State>(GetProcAddress(dll,"_grGlideSetState@4"));
         rgb=reinterpret_cast<Combine>(GetProcAddress(dll,"_grColorCombine@20"));
@@ -101,7 +122,8 @@ struct Batch {
     const Camera& cam;
     std::array<std::uint32_t,64> state{};
     unsigned count{};
-    bool changed{};
+    bool changed{},blue{};
+    const PcWings* texture{};
     explicit Batch(Glide& api,const Camera& camera):gl(api),cam(camera){}
     Batch(const Batch&)=delete;
     Batch& operator=(const Batch&)=delete;
@@ -123,11 +145,37 @@ struct Batch {
         gl.depth_mask(0);
         return true;
     }
+    bool bind_wings(const PcWings& wings) {
+        if(!gl.tex_source || !gl.tex_clamp || !gl.tex_filter || !gl.texture_combine)return false;
+        if(!changed && !begin())return false;
+        // Shadow::restore can only rebind a previous texture if one was set.
+        if(state[37]!=1u)return false;
+        texture=&wings;
+        gl.tex_source(wings.tmu,wings.start,wings.mask,wings.info.data());
+        gl.tex_clamp(0,1,1);
+        gl.tex_filter(0,1,1);
+        gl.texture_combine(0,1);
+        gl.rgb(3,8,0x523259u,1,0);
+        gl.alpha(3,8,0,1,0);
+        gl.blend(1,5,4,0);
+        return true;
+    }
+    void palette(bool cyan) {
+        if(blue==cyan)return;
+        // Private local-colour selector in apply_butterfly_tint.py.
+        gl.rgb(3,8,cyan?0x523242u:0x523259u,1,0);
+        blue=cyan;
+    }
     bool project(Point p,Vertex& out) const {
         Vec q{};
         if(!cam.project(p.p,q))return false;
         out={q.x,q.y,0.f,float((p.colour>>16)&255u),float((p.colour>>8)&255u),
              float(p.colour&255u),65535.f*q.z,255.f,q.z,{}};
+        if(texture) {
+            out.tmu[0][0]=p.u*127.f*q.z;
+            out.tmu[0][1]=p.v*255.f*q.z;
+            out.tmu[0][2]=q.z;
+        }
         return true;
     }
     void emit(Point a,Point b,Point c) {

@@ -133,8 +133,9 @@ state/
 
 - `[Features] DreamcastButterflies=0` (par défaut). Passez à `1` et relancez
   le jeu pour voir les papillons s’envoler à votre approche, au pied de la
-  paroi à escalader dans la Sylve Fraîche. Cette option fonctionne avec
-  l’installation GOG seule.
+  paroi à escalader dans la Sylve Fraîche. Les dix paires décollent au fur
+  et à mesure puis continuent de voler dans la grotte. Les animations
+  proviennent de l’installation GOG. Aucun disque Dreamcast requis.
 
 - `[Features] LoadingTransitionDuration=1500` (défaut) : durée indicative
   des écrans de chargement en millisecondes, de 0 à 10000. 0 désactive

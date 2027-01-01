@@ -27,15 +27,15 @@ inline bool finite(Vec v) {
 }
 inline float dot(Vec a, Vec b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 
-struct Patch { Vec home; float radius; };
-// Ten cave groups, in PC world units. The other butterflies in Learn_10
-// belong to the native scene. The trigger compares horizontal distance.
+struct Patch { Vec home; float radius; bool blue; };
+// Each actor plays both channels of a paired animation. The positions
+// use the PC world origin. Distance to the player is measured in XY.
 inline constexpr std::array<Patch,10> cave{{
-    {{ 1.05f,175.95f,-6.09f},10}, {{ 3.85f,172.66f,-6.38f},11},
-    {{ 1.42f,168.83f,-5.88f},10}, {{11.92f,163.67f,-7.30f},10},
-    {{ 5.82f,163.66f,-6.92f},11}, {{25.59f,170.82f,-7.18f}, 8},
-    {{21.87f,163.95f,-7.41f},12}, {{15.93f,166.92f,-7.66f},11},
-    {{15.42f,172.62f,-7.39f},10}, {{ 9.90f,171.27f,-7.03f},10}
+    {{ 1.053f,175.950f,-6.085f},10,false}, {{ 3.853f,172.664f,-6.382f},11,false},
+    {{ 1.419f,168.827f,-5.879f},10,false}, {{11.920f,163.672f,-7.295f},10,false},
+    {{ 5.822f,163.664f,-6.924f},11,true }, {{25.589f,170.815f,-7.184f}, 8,false},
+    {{21.869f,163.945f,-7.409f},12,true }, {{15.925f,166.923f,-7.661f},11,false},
+    {{15.422f,172.618f,-7.385f},10,true }, {{ 9.898f,171.269f,-7.025f},10,false}
 }};
 inline bool nearby(Vec p) {
     return finite(p) && p.x>=-26 && p.x<=52 && p.y>=132 && p.y<=211 &&
@@ -45,61 +45,35 @@ inline bool approaches(const Patch& patch, Vec p) {
     const float x=p.x-patch.home.x,y=p.y-patch.home.y;
     return x*x+y*y<patch.radius*patch.radius;
 }
-struct Flight { bool started{}; float age{}; Vec away{}; };
+struct Flight {
+    bool started{};
+    std::uint64_t at{};
+};
 struct Swarm {
     std::array<Flight,cave.size()> flights{};
     std::uint32_t last{};
     bool running{};
-    float clock{};
+    std::uint64_t clock_ms{};
     // Only advance time on gameplay frames. A pause, level load, lost
-    // foreground or a clock gap must never finish a take-off in one frame.
+    // foreground or a long gap must never finish a take-off in one frame.
     void suspend() { running=false; }
+    double seconds(unsigned i) const {
+        return double(clock_ms-flights[i].at)*.001;
+    }
     unsigned step(Vec player, std::uint32_t now) {
         const std::uint32_t interval=now-last;
-        float dt=running && interval<=250 ? float(interval)*.001f : 0.f;
+        if(running && interval<=250)clock_ms+=interval;
         last=now; running=true;
-        clock=std::fmod(clock+dt,1000.f);
         unsigned triggered=0;
+        if(!nearby(player))return triggered;
         for(unsigned i=0;i<cave.size();++i) {
-            auto& f=flights[i];
-            const Patch& patch=cave[i];
-            if(f.started) { f.age=std::min(5.f,f.age+dt); continue; }
-            if(!approaches(patch,player))continue;
-            const float dx=patch.home.x-player.x,dy=patch.home.y-player.y;
-            const float d=std::sqrt(dx*dx+dy*dy);
-            f.started=true;
-            f.away=d>.01f ? Vec{dx/d,dy/d,0} : Vec{0,-1,0};
+            if(flights[i].started || !approaches(cave[i],player))continue;
+            flights[i]={true,clock_ms};
             triggered|=1u<<i;
         }
         return triggered;
     }
 };
-struct Pose { Vec centre; float yaw,fold,span; unsigned colour; };
-inline Pose pose(const Swarm& swarm,unsigned i,unsigned mate) {
-    const auto& f=swarm.flights[i];
-    const float seed=float(i)*2.39996f+float(mate)*3.61f;
-    const float delay=mate ? .105f+.035f*float(i%4) : 0.f;
-    float t=std::max(0.f,f.age-delay);
-    const float phase=seed+swarm.clock*(1.9f+.21f*float(i%4));
-    const float cs=std::cos(seed),sn=std::sin(seed);
-    Vec centre=cave[i].home+Vec{.30f*cs,.30f*sn,.05f*std::sin(phase)};
-    float yaw=seed+.09f*std::sin(phase);
-    float fold=.82f+.36f*std::sin(phase*1.6f);
-    if(t>0.f) {
-        const float turn=std::min(1.f,t*4.f);
-        const float side=mate ? 1.f : -1.f;
-        const float rise=t*(2.5f+.18f*float((3*i+mate)%5));
-        centre=centre+f.away*(1.45f*t)+Vec{
-            .66f*t*cs+.54f*turn*std::sin(3.2f*t+seed),
-            .71f*t*sn+.46f*turn*std::cos(2.4f*t+seed),
-            rise+turn*(.24f*std::sin(7*t+seed)+.26f*std::sin(2.9f*t))};
-        yaw+=side*(.66f*t+turn*.42f*std::sin(t*3.f));
-        const float wave=std::sin(t*(38.f+float(i%5))+seed);
-        fold+=turn*(.46f+.88f*wave-fold);
-    }
-    const float fade=std::clamp((4.25f-t)*1.25f,0.f,1.f);
-    return {centre,yaw,fold,(.355f+.027f*float((i+mate)%4))*fade,(i+mate*2u)%4u};
-}
 
 // GLI stores the world-to-view transform by columns. Use the actual
 // adjusted camera coefficients, including the native Hor+ / 4:3 choice.
@@ -128,34 +102,5 @@ struct Camera {
     }
 };
 using Colour=std::uint32_t;
-struct Point { Vec p; Colour colour; };
-// Original paired, hinged wings. All positions are in world space.
-// Draw two separate lobes on each side, with a bright patch and dark tips.
-template<class Emit>
-void mesh(const Pose& b,Emit&& emit) {
-    if(b.span<.014f)return;
-    const float c=std::cos(b.yaw),s=std::sin(b.yaw);
-    const Vec forward{c,s,0};
-    const Vec left{-s,c,0};
-    const Vec up{0,0,1};
-    const Vec along=forward*b.span;
-    const Vec across=left*b.span;
-    const Vec root=b.centre;
-    constexpr Colour body=0x392745,tip=0x382050;
-    constexpr Colour base[]={0xff932d,0x1daeff,0xfd668f,0x8658ee};
-    constexpr Colour shine[]={0xffef87,0x86fff9,0xffdac0,0xe4c3ff};
-    const auto colour=base[b.colour],light=shine[b.colour];
-    for(float side:{-1.f,1.f}) {
-        const Vec wing=across*(std::cos(b.fold)*side)+up*(b.span*std::sin(b.fold));
-        const auto v=[&](float a,float w,Colour rgb) { return Point{root+along*a+wing*w,rgb}; };
-        const auto hinge=v(0,0,body),ridge=v(.23f,.58f,light);
-        const auto front=v(.37f,.09f,colour),top=v(.79f,.84f,light);
-        const auto edge=v(.52f,1.04f,tip),notch=v(-.02f,.75f,colour);
-        emit(hinge,front,ridge);emit(front,top,ridge);
-        emit(top,edge,ridge);emit(edge,notch,ridge);emit(notch,hinge,ridge);
-        const auto tail=v(-.64f,.43f,tip),lower=v(-.41f,.78f,light);
-        emit(hinge,notch,lower);emit(hinge,lower,tail);emit(hinge,tail,v(-.32f,0,colour));
-        emit(v(-.53f,0,body),v(.41f,0,body),v(.20f,.094f,body));
-    }
-}
+struct Point { Vec p; Colour colour; float u{},v{}; };
 } // namespace r2fix::butterflies
