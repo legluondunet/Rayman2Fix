@@ -1,5 +1,6 @@
 #include "rayman2fix/gog_extractor.hpp"
 #include "rayman2fix/sha256.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -56,13 +57,33 @@ std::string read_capture(const fs::path& path) {
         throw std::runtime_error("cannot read bounded extractor output");
     return data;
 }
+
+// Read only the bounded snapshot observed by this poll. Report failures
+// disable the preview without abandoning a running extractor or changing
+// the final capture used for verification.
+bool forward_stdout(HANDLE reader, LONGLONG end, LONGLONG& offset,
+                    const OutputChunk& on_output) noexcept {
+    char bytes[8192];
+    while (offset < end) {
+        const auto count = static_cast<DWORD>(std::min<LONGLONG>(end - offset, sizeof(bytes)));
+        DWORD got = 0;
+        if (!ReadFile(reader, bytes, count, &got, nullptr) || !got) return false;
+        offset += got;
+        try {
+            on_output(std::string_view(bytes, got));
+        } catch (...) {
+            return false;
+        }
+    }
+    return true;
+}
 #endif
 } // namespace
 
 ExtractorResult run_verified_extractor(
     const fs::path& executable, std::string_view expected_sha256,
     const Args& args, const fs::path& capture_dir,
-    std::chrono::seconds timeout) {
+    std::chrono::seconds timeout, const OutputChunk& on_output) {
     if (expected_sha256.size() != 64 || timeout.count() <= 0 ||
         timeout > std::chrono::minutes(30))
         throw std::runtime_error("invalid extractor pin or timeout");
@@ -90,6 +111,13 @@ ExtractorResult run_verified_extractor(
                              &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (!out.valid() || !err.valid() || !in.valid())
             throw std::runtime_error("cannot create extractor capture handles");
+        // A separate non-inheritable handle has its own file position.
+        // Keep both child streams file-backed so neither can fill a pipe.
+        Handle reader(on_output ? CreateFileW(out_path.c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr) : INVALID_HANDLE_VALUE);
+        bool preview = reader.valid();
+        LONGLONG forwarded = 0;
         HANDLE allowed[]{in.value, out.value, err.value};
         AttributeList attributes;
         if (!UpdateProcThreadAttribute(attributes.ptr, 0,
@@ -129,6 +157,8 @@ ExtractorResult run_verified_extractor(
                 WaitForSingleObject(process.value, 5000);
                 throw std::runtime_error("extractor timed out or exceeded output limit");
             }
+            if (preview && nout.QuadPart > forwarded)
+                preview = forward_stdout(reader.value, nout.QuadPart, forwarded, on_output);
             if (wait == WAIT_OBJECT_0) {
                 if (!GetExitCodeProcess(process.value, &code))
                     throw std::runtime_error("cannot obtain extractor exit code");
@@ -140,6 +170,7 @@ ExtractorResult run_verified_extractor(
     }
 #else
     (void)args;
+    (void)on_output;
     throw std::runtime_error("extractor execution is supported by the Windows launcher only");
 #endif
 }

@@ -317,7 +317,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(gog_source_policy_tests tests/gog_source_policy_tests.cpp src/launcher/gog_extractor.cpp src/launcher/gog_offline.cpp)
+  add_executable(gog_source_policy_tests tests/gog_source_policy_tests.cpp
+    src/launcher/gog_extractor.cpp src/launcher/gog_offline.cpp
+    src/launcher/extraction_console.cpp)
   target_link_libraries(gog_source_policy_tests PRIVATE rayman2_crypto)
   target_include_directories(gog_source_policy_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   if(WIN32 AND RAYMAN2FIX_INNOEXTRACT_DIR)
@@ -402,6 +404,7 @@ if(BUILD_TESTING)
   # never executed, even when the rest of the CD receipt looks valid.
   add_executable(game_launch_tests
     tests/game_launch_tests.cpp
+    src/launcher/extraction_console.cpp
     src/launcher/gog_extractor.cpp
     src/launcher/gog_offline.cpp
     src/launcher/game_launch.cpp

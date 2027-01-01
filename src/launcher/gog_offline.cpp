@@ -83,11 +83,12 @@ OfflineWorkspace::OfflineWorkspace(const fs::path& root) {
 }
 OfflineWorkspace::~OfflineWorkspace() { if (!workspace_.empty()) cleanup(workspace_); }
 
-ExtractorResult OfflineWorkspace::run(const Args& args, std::chrono::seconds timeout) {
+ExtractorResult OfflineWorkspace::run(const Args& args, std::chrono::seconds timeout,
+                                      const OutputChunk& on_output) {
     const auto capture = workspace_ / ("capture-" + std::to_string(++invocation_));
     if (!fs::create_directory(capture))
         throw std::runtime_error("cannot create private GOG output capture");
-    return run_verified_extractor(executable_, pin, args, capture, timeout);
+    return run_verified_extractor(executable_, pin, args, capture, timeout, on_output);
 }
 
 Probe OfflineWorkspace::probe(const fs::path& candidate,
@@ -127,15 +128,62 @@ Probe OfflineWorkspace::probe(const fs::path& candidate,
     return Probe::unreadable;
 }
 
+void ManifestPreview::feed(std::string_view chunk) {
+    for (const char ch : chunk) {
+        if (ch != '\n') {
+            if (partial_.size() <= 8193) partial_ += ch;
+            continue;
+        }
+        std::string line;
+        line.swap(partial_);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto sep = line.find(' ');
+        if (line.size() > 8192 || sep == std::string::npos) continue;
+        auto name = ascii_lower(line.substr(sep + 1));
+        std::replace(name.begin(), name.end(), '\\', '/');
+        const auto entry = expected_.find(name);
+        if (entry == expected_.end() || line.substr(0, sep) != std::to_string(entry->second) ||
+            !seen_.insert(name).second) continue;
+        console_.file(entry->first, entry->second);
+    }
+}
+
+std::string extraction_error(std::string_view phase, const ExtractorResult& result) {
+    auto diagnostic = result.errors.substr(0, 2048);
+    for (auto& ch : diagnostic)
+        if (static_cast<unsigned char>(ch) < 32 || ch == 127) ch = ' ';
+    // Report the actual slice requested by innoextract. Renamed or
+    // self-contained setups need not follow any particular naming scheme.
+    const auto slice = diagnostic.find("could not open slice ");
+    if (slice != std::string::npos) {
+        const auto first = diagnostic.find('"', slice);
+        if (first != std::string::npos) {
+            const auto last = diagnostic.find('"', first + 1);
+            if (last != std::string::npos) {
+                auto name = diagnostic.substr(first + 1, last - first - 1);
+                name.erase(0, name.find_last_of("/\\") + 1);
+                if (safe_component(name) && name.size() > 4 &&
+                    ascii_lower(name.substr(name.size()-4)) == ".bin")
+                    return "GOG extraction stopped. Cannot open \"" + name +
+                        "\". Keep all matching BIN files next to the GOG setup EXE "
+                        "with their original names and check read access.";
+            }
+        }
+    }
+    return "GOG " + std::string(phase) + " failed (exit " +
+           std::to_string(result.exit_code) + "): " + diagnostic;
+}
+
 fs::path OfflineWorkspace::extract(const fs::path& setup,
-                                const std::function<void(const std::string&)>& log) {
+                                const std::function<void(const std::string&)>& log,
+                                GogInstallConsole* console) {
     const auto target = workspace_ / "payload";
     const auto report = [&](const std::string& line) { if (log) log(line); };
     const auto checked_run = [&](const Args& args, std::chrono::seconds timeout,
-                                 const char* phase) {
+                                 const char* phase, const OutputChunk& on_output = {}) {
         const auto started = std::chrono::steady_clock::now();
         report(std::string("GOG-EXTRACT: phase=") + phase + " started");
-        auto result = run(args, timeout);
+        auto result = run(args, timeout, on_output);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now()-started).count();
         report(std::string("GOG-EXTRACT: phase=") + phase +
@@ -148,9 +196,7 @@ fs::path OfflineWorkspace::extract(const fs::path& setup,
             report(std::string("GOG-EXTRACT: diagnostic=") + diagnostic);
         }
         if (result.exit_code != 0)
-            throw std::runtime_error(std::string("GOG ") + phase +
-                " failed (exit " + std::to_string(result.exit_code) + "): " +
-                result.errors.substr(0,2048));
+            throw std::runtime_error(extraction_error(phase, result));
         return result;
     };
     // No archive bytes are written during the first manifest pass.
@@ -166,18 +212,30 @@ fs::path OfflineWorkspace::extract(const fs::path& setup,
     // Reserve the declared full size twice plus a modest staging margin.
     const auto required = installation_space_required(total, 2);
     const auto available = fs::space(workspace_).available;
+    if (console) console->plan(expected.size(), total, required, available);
     report(installation_space_report("GOG-SPACE", required, available));
     require_installation_space("GOG extraction and staging", required, available);
     if (!fs::create_directory(target))
         throw std::runtime_error("GOG extraction target already exists");
+    std::optional<ManifestPreview> preview;
+    OutputChunk on_output;
+    if (console) {
+        console->step(3, "Extracting and testing GOG files...");
+        console->begin(expected.size(), total);
+        preview.emplace(expected, *console);
+        on_output = [&](std::string_view chunk) { preview->feed(chunk); };
+    }
     const auto result = checked_run(extract_args(setup,target),
-                                    std::chrono::minutes(15),"extract-and-test");
+                                    std::chrono::minutes(15),"extract-and-test",on_output);
+    if (preview) preview->feed("\n");
+    if (console) console->detail("Checking extracted files against the archive and approved game executable...");
     const auto files = inventory(target);
     verify_extraction_manifest(expected, parse_extraction_manifest(result.output));
     FileSizes actual;
     for (const auto& item : files) actual.emplace(item.normalized,item.bytes);
     verify_extraction_manifest(expected, actual);
     validate_payload(target, files);
+    if (console) console->detail("Archive verified. " + std::to_string(files.size()) + " files extracted.");
     report("GOG-EXTRACT: manifest verified; approved game executable verified");
     return target;
 }
@@ -244,6 +302,26 @@ bool native_file(std::string_view name) {
     const auto kind = role(name);
     return kind == FileRole::game || kind == FileRole::config;
 }
+bool install_file(std::string_view name) {
+    // Never install existing saves or options from a repacked installer.
+    return native_file(name) && name.rfind("data/savegame/",0) != 0 &&
+           name.rfind("data/options/",0) != 0;
+}
+bool receipt_file(std::string_view name) {
+    return native_file(name) && !mutable_file(name);
+}
+void begin_progress(GogInstallConsole* console, const std::vector<InventoryEntry>& files,
+                    bool (*include)(std::string_view)) {
+    if (!console) return;
+    std::size_t count = 0;
+    std::uintmax_t bytes = 0;
+    for (const auto& file : files) {
+        if (!include(file.normalized)) continue;
+        ++count;
+        bytes += file.bytes;
+    }
+    console->begin(count, bytes);
+}
 bool safe_ancestry(const fs::path& root, const fs::path& relative) {
     auto current = root;
     if (!safe_entry(current)) return false;
@@ -268,18 +346,15 @@ bool required_immutable(const std::set<std::string>& names) {
     return true;
 }
 }
-void stage_payload(const fs::path& extracted, const fs::path& staging) {
+void stage_payload(const fs::path& extracted, const fs::path& staging, GogInstallConsole* console) {
     const auto files = inventory(extracted);
     validate_payload(extracted, files);
+    begin_progress(console, files, install_file);
     if (!fs::create_directory(staging))
         throw std::runtime_error("GOG game staging already exists");
     try {
         for (const auto& item : files) {
-            if (!native_file(item.normalized)) continue;
-            // Do not install existing save slots, even from a repacked
-            // installer; the game may create its own mutable files later.
-            if (item.normalized.rfind("data/savegame/",0) == 0 ||
-                item.normalized.rfind("data/options/",0) == 0) continue;
+            if (!install_file(item.normalized)) continue;
             const auto dest = staging / fs::u8path(item.normalized);
             fs::create_directories(dest.parent_path());
             fs::copy_file(item.path, dest);
@@ -287,6 +362,7 @@ void stage_payload(const fs::path& extracted, const fs::path& staging) {
                 sha256_file(dest) != sha256_file(item.path))
                 throw std::runtime_error("GOG staged copy verification failed");
             fs::permissions(dest, fs::perms::owner_write, fs::perm_options::add);
+            if (console) console->file(item.normalized, item.bytes);
         }
         fs::create_directories(staging / "data" / "options");
         fs::create_directories(staging / "data" / "savegame");
@@ -301,8 +377,9 @@ bool has_receipt(const fs::path& game) {
     return fs::exists(path) || fs::is_symlink(path);
 }
 
-void write_receipt(const fs::path& staged) {
+void write_receipt(const fs::path& staged, GogInstallConsole* console) {
     const auto files = inventory(staged);
+    begin_progress(console, files, receipt_file);
     std::set<std::string> names;
     for (const auto& item : files) names.insert(item.normalized);
     if (!has_required_files(names) ||
@@ -317,9 +394,10 @@ void write_receipt(const fs::path& staged) {
         if (!out) throw std::runtime_error("cannot write GOG receipt");
         out << receipt_header << '\n' << receipt_product << '\n';
         for (const auto& item : files) {
-            if (!native_file(item.normalized) || mutable_file(item.normalized)) continue;
+            if (!receipt_file(item.normalized)) continue;
             out << "FILE\t" << item.bytes << '\t' << sha256_file(item.path)
                 << '\t' << item.normalized << '\n';
+            if (console) console->file(item.normalized, item.bytes);
         }
         out.close();
         if (!out) throw std::runtime_error("cannot complete GOG receipt");
@@ -329,8 +407,9 @@ void write_receipt(const fs::path& staged) {
     }
 }
 
-bool verify_receipt(const fs::path& game, std::string& problem) {
+bool verify_receipt(const fs::path& game, std::string& problem, GogInstallConsole* console) {
     try {
+        if (console) console->restart();
         const auto state = layout::state_for_game(game);
         const auto receipt = state / receipt_name;
         if (!safe_entry(state) || !regular(receipt) ||
@@ -363,13 +442,15 @@ bool verify_receipt(const fs::path& game, std::string& problem) {
             if (size.empty() || size.size() > 20 ||
                 !std::all_of(size.begin(),size.end(),[](char c){return c>='0' && c<='9';}) ||
                 !lower_sha(hash) || normalized_path(relative) != name ||
-                !native_file(name) || mutable_file(name) ||
+                !receipt_file(name) ||
                 !names.insert(name).second || names.size() > max_files)
                 throw std::runtime_error("invalid or duplicate GOG receipt entry");
             const auto file = game / relative;
+            const auto bytes = std::stoull(size);
             if (!safe_ancestry(game,relative) || !regular(file) ||
-                fs::file_size(file) != std::stoull(size) || sha256_file(file) != hash)
+                fs::file_size(file) != bytes || sha256_file(file) != hash)
                 throw std::runtime_error("GOG file changed or missing: " + name);
+            if (console) console->file(name, bytes);
         }
         if (in.bad() || !required_immutable(names))
             throw std::runtime_error("incomplete GOG receipt");

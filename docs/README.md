@@ -18,6 +18,18 @@ Cet exécutable ne contient pas les fichiers commerciaux du jeu.
    L'option `--install-only` est facultative : elle sert uniquement à
    installer ou vérifier **sans lancer le jeu**.
 
+Lors de la première installation, la console affiche le nom de l’installateur
+GOG, l’espace nécessaire, l’extraction, la copie et les contrôles d’intégrité.
+Elle indique le nombre de fichiers, le volume traité et des noms de fichiers
+au fil de chaque étape, même avec `Log=0`. L’option `--verbose` affiche
+chaque fichier signalé. Le total de l’archive inclut des fichiers que le
+lanceur écarte lors de la copie. Le dernier contrôle porte sur les fichiers
+du jeu qui doivent rester inchangés.
+
+Si un fichier `.bin` est absent ou illisible, la console indique le nom
+demandé par l’extracteur. Conserver les noms d’origine et placer toutes
+les parties de la même édition à côté du programme d’installation GOG.
+
 Le lanceur refuse les versions inconnues de l'exécutable ou un installateur
 GOG incompatible. L'exécutable original et les fichiers d'installation
 GOG sont conservés sans modification. Aucune copie d'un ancien jeu ou de
@@ -168,11 +180,12 @@ Aucune DLL de substitution `winmm.dll` n'est distribuée par Rayman2Fix.
   personnels.
 
 En lancement normal, les erreurs d'installation donnent lieu à une boîte
-de dialogue, même avec `Log=0`. Pour suivre la progression dans la console,
-lancer depuis un terminal ou utiliser `--verbose`. Pour un diagnostic
-supplémentaire, activer `[Debug] Log=1` et transmettre les journaux
-disponibles et le message exact ; une erreur très précoce peut se produire
-avant l'ouverture du journal d'installation.
+de dialogue, même avec `Log=0`. Après une installation réussie, le lanceur
+masque sa propre console au démarrage du jeu. Un terminal déjà ouvert
+reste visible. Les lancements suivants vérifient le jeu sans répéter
+l’affichage de la première installation. Pour un diagnostic supplémentaire,
+activer `[Debug] Log=1` et transmettre les journaux disponibles et le message
+exact. Une erreur très précoce peut se produire avant l’ouverture du journal.
 
 ## Manettes
 

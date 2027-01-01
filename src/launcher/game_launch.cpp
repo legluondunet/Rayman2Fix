@@ -131,7 +131,7 @@ struct Handle {
 #endif
 } // namespace
 
-int verify_gog_installation(Startup& startup) {
+int verify_gog_installation(Startup& startup, GogInstallConsole* console) {
     const auto& root = startup.game_dir();
     if (!gog::has_receipt(root)) {
         startup.log("VERIFY-GOG: missing GOG receipt or unsupported installed edition");
@@ -140,7 +140,7 @@ int verify_gog_installation(Startup& startup) {
         return 2;
     }
     std::string problem;
-    if (!gog::verify_receipt(root, problem)) {
+    if (!gog::verify_receipt(root, problem, console)) {
         startup.log("VERIFY-GOG: " + problem);
         std::cerr << "GOG installation verification failed: " << problem << '\n';
         return 2;
@@ -543,22 +543,30 @@ static int launch_game(Startup& startup, bool verify, const GameLaunchPreflight&
     return 0;
 }
 
-int finish_gog_installation(Startup& startup, bool install_only, AutomaticFailure* failure) {
+int finish_gog_installation(Startup& startup, bool install_only, AutomaticFailure* failure,
+                            GogInstallConsole* console) {
     if (failure) *failure = AutomaticFailure::verification;
-    if (verify_gog_installation(startup) != 0) return 2;
+    if (verify_gog_installation(startup, console) != 0) return 2;
 
     // Unchanged configurations need just one full integrity pass. If a
     // write occurred, check the installed tree again before proceeding.
-    if (synchronize_rayman2_ubi_ini(startup.game_dir(), startup) &&
-        verify_gog_installation(startup) != 0) return 2;
+    if (synchronize_rayman2_ubi_ini(startup.game_dir(), startup)) {
+        if (console) console->detail("Rechecking files after updating ubi.ini...");
+        if (verify_gog_installation(startup, console) != 0) return 2;
+    }
 
     if (install_only) {
+        if (console) console->complete();
         if (failure) *failure = AutomaticFailure::none;
         startup.log("INSTALL-ONLY: GOG installation checked, game not launched");
         std::cout << "Installation verified. Game not launched (--install-only).\n";
         return 0;
     }
     const auto decision = check_runtime(startup.game_dir(), true);
+    if (decision.allowed && console) {
+        console->complete();
+        startup.show_install_console(false);
+    }
     if (decision.allowed && failure) *failure = AutomaticFailure::none;
     return launch_game(startup, true, decision);
 }

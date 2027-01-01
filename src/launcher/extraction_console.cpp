@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <limits>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -16,6 +17,63 @@ std::string mib(std::uint64_t bytes) {
     return value.str();
 }
 } // namespace
+
+GogInstallConsole::GogInstallConsole(std::ostream& output, bool every_file)
+    : out_(output), every_file_(every_file), start_(std::chrono::steady_clock::now()) {}
+
+void GogInstallConsole::step(unsigned number, const char* description) {
+    out_ << '[' << number << "/8] " << description << '\n' << std::flush;
+}
+
+void GogInstallConsole::detail(std::string_view message) {
+    out_ << "  ";
+    for (unsigned char ch : message.substr(0, 512))
+        out_.put(ch < 32 || ch == 127 ? '?' : static_cast<char>(ch));
+    out_ << '\n' << std::flush;
+}
+
+void GogInstallConsole::plan(std::size_t files, std::uintmax_t bytes,
+                             std::uintmax_t required, std::uintmax_t available) {
+    out_ << "  Archive: " << files << " files, " << mib(bytes)
+         << " unpacked\n  Disk space: " << mib(required) << " required, "
+         << (available == (std::numeric_limits<std::uintmax_t>::max)()
+             ? "free space unknown" : mib(available) + " free") << '\n' << std::flush;
+}
+
+void GogInstallConsole::begin(std::size_t files, std::uintmax_t bytes) {
+    total_files_ = files;
+    total_bytes_ = bytes;
+    restart();
+}
+
+void GogInstallConsole::restart() {
+    files_ = 0;
+    bytes_ = 0;
+    next_percent_ = 10;
+}
+
+void GogInstallConsole::file(std::string_view path, std::uintmax_t bytes) {
+    ++files_;
+    bytes_ += bytes;
+    // Archive lines announce work. They do not prove successful extraction.
+    // Reserve 100% for the final verified installation.
+    const unsigned percent = total_bytes_
+        ? static_cast<unsigned>(std::min(bytes_,total_bytes_) * 100 / total_bytes_) : 0;
+    if (!every_file_ && files_ != 1 && files_ != total_files_ && percent < next_percent_) return;
+    next_percent_ = (percent / 10 + 1) * 10;
+    out_ << "  " << files_ << '/' << total_files_ << " files | "
+         << mib(bytes_) << " / " << mib(total_bytes_) << " |";
+    detail(path);
+}
+
+void GogInstallConsole::complete() {
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_);
+    std::ostringstream line;
+    line << "GOG installation complete (100%). Verified " << files_ << " files ("
+         << mib(bytes_) << ") in game/. Elapsed: " << std::fixed
+         << std::setprecision(1) << elapsed.count() << " s.";
+    out_ << line.str() << '\n' << std::flush;
+}
 
 ExtractionConsole::ExtractionConsole(std::ostream& output)
     : out_(output), start_(std::chrono::steady_clock::now()) {}
