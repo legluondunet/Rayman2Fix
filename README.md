@@ -55,23 +55,95 @@ Screenshots from development and validation of version 1.0.0 (French game interf
 
 ## Features
 
-- Automatic installation from a supported GOG offline installer, verification
-  and launch.
-- Pinned GameFrame Glide 2 renderer, DPI-aware borderless fullscreen at
-  desktop resolution, widescreen Hor+ world rendering and centered 4:3 HUD.
-- Optional centered 4:3 output, configurable FPS limit (60 by default),
-  and vertical synchronization (enabled by default).
-- Original loading artwork restored to RGB24 when positively identified,
-  centered 4:3 presentation, Lanczos3 filtering by default and skippable pacing.
-- SDL3 controller support, automatic controller selection and an integrated
-  illustrated Controls page with live button indicators.
-- Read-only Video information in the main and pause Options menus, showing
-  GPU, driver, output and internal resolution, aspect ratio and build.
-- Optional removal of native dialogue backgrounds and cinematic bars;
-  native viewport-based cinematic handling (scene coverage may vary).
-- Deliberate skips of the second and third opening cinematics
-  (`jail_20` and `learn_10`) and continued native music in the pause menu.
-- One user-maintained INI and non-cumulative diagnostic logs.
+### Display and graphics
+
+- **Modern renderer and fullscreen:** bundled GameFrame Glide 2, DPI-aware
+  borderless fullscreen at the desktop resolution, with Alt+Tab support.
+- **Widescreen:** Hor+ field of view (including 16:9 and 16:10), centered
+  4:3 HUD and menus, and an optional classic centered 4:3 mode.
+- **Frame rate and synchronization:** configurable FPS cap (15–240,
+  60 by default, or 0 to disable the cap) and independent VSync
+  (enabled by default).
+- **Loading screens:** recognizable original 24-bit artwork restored from
+  the local game archives, centered 4:3 presentation, configurable filtering
+  (Lanczos3 by default), preserved native progress indicators and configurable,
+  skippable loading-screen pacing.
+- **Dialogue and cinematics:** optional removal of dialogue backgrounds and
+  cinematic bars, preserved text proportions and full-width world transitions.
+  Cinematic viewport handling is scene-dependent.
+- **Optional HD opening logo:** support for a compatible, user-provided local
+  title-logo atlas. No replacement artwork is bundled.
+
+### Controls and gameplay enhancements
+
+- **Modern controller support:** SDL3, proportional analog movement, automatic
+  controller selection and handover, hotplug and focus handling, with keyboard
+  input preserved. No separate controller setup is required.
+- **Controller vibration:** optional, enabled by default, with feedback for
+  damage, deaths, impacts, helicopter movement, riding and flying shells,
+  rocket barrels, the Russian seat, trampolines, breakable planks, climbing
+  surfaces and other authenticated gameplay events.
+- **Dynamic Murfy tutorials:** recognized instructions adapt to keyboard,
+  Xbox or PlayStation controls, including prompts already visible when
+  switching input devices. Supported localized text is preserved; unknown
+  prompts retain the original text.
+- **Skippable opening cinematics:** keyboard or gamepad skips for the second
+  and third intro sequences (`jail_20` and `learn_10`).
+- **Music during pause:** optional continuation of the native level music
+  while the Escape pause menu is open.
+
+### Installation, menus and compatibility
+
+- **Single-EXE GOG installer and launcher:** automatic extraction, SHA-256
+  verification and deployment of the bundled runtime dependencies; detailed
+  first-install progress and actionable error messages.
+- **Integrated Controls menu:** illustrated Xbox, PlayStation and generic
+  mappings with live button and stick indicators, available from the main
+  and pause Options menus.
+- **Integrated Video menu:** read-only information about the GPU, driver,
+  output and internal resolution, aspect ratio, renderer and fix version,
+  replacing the obsolete native video settings in the recognized menus.
+- **Windows and Linux/Wine integration:** native game window icon and Wine
+  audio-latency mitigation for the validated crackling issue.
+- **Simple configuration and diagnostics:** one user-maintained INI,
+  non-cumulative session logs and system/hardware information for troubleshooting.
+
+## Bugs resolved
+
+### Original PC game engine
+
+The following correction addresses a defect already present in the original
+engine, rather than a regression introduced during development of Rayman2Fix.
+
+| Original defect | Correction in Rayman2Fix 1.0.0 |
+|---|---|
+| Unsafe input-options loading: unknown or truncated input names can crash the native reader; missing terminators or truncated values can make it hang. Out-of-range keyboard indices can also be accepted. | Validate reads, names, lookups and keyboard indices before committing values. Stop on malformed entries, preserve successfully read settings and keep the original caller contract. |
+
+See the reproduction results and validation in [issue #65](https://github.com/legluondunet/Rayman2Fix/issues/65).
+The failures were reproduced in the isolated original CD engine routine;
+the correction passed portable and live runtime parser tests. Installation
+and execution of the guarded reader were also confirmed in the supported
+GOG executable on Windows. End-to-end testing with a malformed original
+options file and real nonempty custom bindings remains unverified.
+
+### Modern-system compatibility issues addressed
+
+These are separate from defects proven in the original PC game engine.
+
+- Audio crackling on the tested Wine/PipeWire setup: automatic host audio
+  latency mitigation ([#39](https://github.com/legluondunet/Rayman2Fix/issues/39)).
+- Screen tearing on the tested native Windows setup: explicit configurable
+  VSync ([#68](https://github.com/legluondunet/Rayman2Fix/issues/68)).
+- Loading-art quality loss and overly brief presentation with the modern
+  renderer: guarded original RGB24 recovery, direct filtering and adjustable
+  pacing ([#66](https://github.com/legluondunet/Rayman2Fix/issues/66)).
+
+Historical gameplay reports, including the Umber jump, ledge-climbing
+failures, Clark's switch and the missing-CD interruption in Top of the World,
+remain tracked in [#65](https://github.com/legluondunet/Rayman2Fix/issues/65)
+and the [gameplay regression notes](docs/gameplay-regression.md). They are
+not claimed as fixed in 1.0.0. Experimental CD support and Dreamcast content
+are also outside this release's scope.
 
 ## Installation
 
@@ -306,5 +378,6 @@ and refuses unknown executable fingerprints. Do not save an experimental
 session over a normal game: skipped earlier story events may leave game
 progress incomplete. This does not load an existing save or teleport to
 arbitrary coordinates inside a map. Arrival is logged in the runtime log.
-Only the native request function has been statically verified; actual
-map entry and playability still require Windows/Wine tests.
+Map entry and the required story powers have been validated on selected
+maps ([#94](https://github.com/legluondunet/Rayman2Fix/pull/94)); this is
+not a complete playability test for every map or platform.
